@@ -63,6 +63,7 @@ impl Checker {
             }
             StmtKind::Return(value) => self.ret(value.as_ref(), stmt.span),
             StmtKind::Break | StmtKind::Continue | StmtKind::Pass | StmtKind::Nonlocal(_) => Ok(()),
+            StmtKind::DelName(name) => self.variable(&name.name, name.span).map(drop),
             StmtKind::Expr(e) => self.expr(e).map(drop),
             StmtKind::Del { value, index } => {
                 let out = self.subst.fresh();

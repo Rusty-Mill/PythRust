@@ -1,0 +1,13 @@
+def run() -> int:
+    x = 1
+
+    def get() -> int:
+        return x
+
+    first = get()
+    del x
+    x = 10
+    return first + get()
+
+
+print(run())

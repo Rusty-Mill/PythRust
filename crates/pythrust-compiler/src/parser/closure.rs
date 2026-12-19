@@ -99,6 +99,7 @@ impl Parser<'_> {
             }
         }
         let celled = check_captures(&captures, &declared, &own, body, params, lifted)?;
+        reject_del(body, &celled, &own)?;
         add_captures(body, lifted, &captures, &celled)
     }
 }
@@ -269,6 +270,31 @@ fn reject_nonlocal(body: &Block) -> Result<()> {
         )),
         None => Ok(()),
     }
+}
+
+/// The error for a `del` of a name no closure captures (D215 (6)).
+pub(super) const DEL_NAME: &str = "`del` of a name is not supported yet";
+
+/// Refuses each `del NAME` in `body` of a name that is not a cell (`celled`):
+/// only a captured name's cell can be emptied, and a `nonlocal` name of the
+/// function is the enclosing function's, so it cannot be deleted here.
+fn reject_del(body: &Block, celled: &BTreeSet<String>, own: &BTreeSet<String>) -> Result<()> {
+    let mut bad: Option<(Span, String)> = None;
+    scope::walk(body, &mut |s| {
+        let StmtKind::DelName(n) = &s.kind else {
+            return;
+        };
+        let msg = match (own.contains(&n.name), celled.contains(&n.name)) {
+            (true, _) => format!(
+                "`del` of the `nonlocal` name `{}` is not supported yet",
+                n.name
+            ),
+            (false, false) => DEL_NAME.to_string(),
+            (false, true) => return,
+        };
+        bad.get_or_insert((n.span, msg));
+    });
+    bad.map_or(Ok(()), |(at, msg)| Err(error(at, msg)))
 }
 
 const TEMPERED: &str = "a closure inside a tempered function is not supported yet (step 6-3b-2)";
@@ -505,7 +531,10 @@ fn binding_counts(body: &Block, params: &[Param]) -> BTreeMap<String, usize> {
     scope::walk_looped(body, false, &mut |s, looped| {
         let always = matches!(
             s.kind,
-            StmtKind::For { .. } | StmtKind::With { .. } | StmtKind::Try { .. }
+            StmtKind::For { .. }
+                | StmtKind::With { .. }
+                | StmtKind::Try { .. }
+                | StmtKind::DelName(_)
         );
         let weight = if looped || always { 2 } else { 1 };
         for name in bindings(s) {
@@ -577,7 +606,7 @@ fn bindings(s: &Stmt) -> Vec<String> {
         StmtKind::AnnAssign { target, .. } => {
             out.insert(target.name.clone());
         }
-        StmtKind::With { binding, .. } => {
+        StmtKind::With { binding, .. } | StmtKind::DelName(binding) => {
             out.insert(binding.name.clone());
         }
         StmtKind::Try { handlers, .. } => {
