@@ -1,0 +1,16 @@
+# A __repr__ that passes the dict being printed to an int-keyed function only reads it.
+class K:
+    def __init__(self, n: int):
+        self.n = n
+
+    def __repr__(self) -> str:
+        return "K" + str(size(d))
+
+
+def size(m: dict[int, K]) -> int:
+    return len(m)
+
+
+d: dict[int, K] = {1: K(1)}
+print(d)
+print(d)
