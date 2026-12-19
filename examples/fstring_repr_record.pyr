@@ -1,0 +1,11 @@
+# `{p!r}` of a record: `run` prints it, `build` names it a gap (D217).
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class P:
+    x: int
+    y: str
+
+p = P(1, "a")
+print(f"{p} {p!s}")
+print(f"{p!r}")

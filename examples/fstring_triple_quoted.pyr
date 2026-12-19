@@ -1,0 +1,6 @@
+# deviation: triple-quoted strings are not supported yet, f-strings included; CPython accepts them.
+# expect-exit: 1
+# expect-error: triple-quoted strings are not supported yet
+
+x = 5
+print(f"""{x}""")

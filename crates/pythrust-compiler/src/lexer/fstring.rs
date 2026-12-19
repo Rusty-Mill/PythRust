@@ -122,7 +122,8 @@ impl Lexer<'_> {
                     depth -= 1;
                     self.pos += 1;
                 }
-                b'}' | b':' => return Ok(b),
+                b'}' => return Ok(b),
+                b':' if depth == 0 => return Ok(b),
                 b'!' if depth == 0 && self.peek_at(1) != Some(b'=') => return Ok(b),
                 b'#' => return Err(self.hash_error()),
                 b'=' if depth == 0 && self.is_debug() => return Err(self.debug_error()),
@@ -177,7 +178,10 @@ impl Lexer<'_> {
             start: self.pos,
             end: self.pos + 1,
         };
-        error(span, "the `=` debug form of an f-string is not supported yet")
+        error(
+            span,
+            "the `=` debug form of an f-string is not supported yet",
+        )
     }
 
     fn hash_error(&self) -> Diagnostic {

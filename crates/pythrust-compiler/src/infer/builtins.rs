@@ -307,12 +307,18 @@ impl Checker {
     /// known yet ([`Need::Format`]).
     fn format(&mut self, args: &[Arg], span: Span) -> Result<Type> {
         let [value, conv, spec] = args else {
-            return Err(error(span, "internal: a malformed f-string field".to_string()));
+            return Err(error(
+                span,
+                "internal: a malformed f-string field".to_string(),
+            ));
         };
         let t = self.expr(&value.value)?;
         let (ExprKind::Str(conv), ExprKind::Str(spec)) = (&conv.value.kind, &spec.value.kind)
         else {
-            return Err(error(span, "internal: a malformed f-string field".to_string()));
+            return Err(error(
+                span,
+                "internal: a malformed f-string field".to_string(),
+            ));
         };
         let need = Need::Format {
             value: t,

@@ -1,0 +1,7 @@
+# deviation: a nested format spec `{x:{width}}` is not supported yet (D217); CPython accepts it.
+# expect-exit: 1
+# expect-error: a nested format spec
+
+x = 5
+width = 4
+print(f"{x:{width}}")

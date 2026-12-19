@@ -1,0 +1,13 @@
+# An unannotated function's f-string is checked per use: the spec must suit each argument's type.
+def pad(x):
+    return f"[{x:>6}]"
+
+def both(x, y):
+    return f"{x} and {y!r}"
+
+def bare(x):
+    return f"<{x}>"
+
+print(pad(42), pad("ab"), pad(1.5), pad(True))
+print(both(1, "one"), both("two", 2.5), both([1], (2, 3)))
+print(bare(1), bare("s"), bare(None), bare([1.5]))

@@ -12,10 +12,10 @@ use crate::diag::{DiagKind, Diagnostic, Result};
 use crate::span::Span;
 
 use super::methods;
-use crate::fmt::Kind;
 use super::records::Record;
 use super::subst::{Clash, Subst};
 use super::ty::{Type, TypeVar, View};
+use crate::fmt::Kind;
 
 /// What a constraint requires.
 #[derive(Debug, Clone, PartialEq)]
@@ -444,12 +444,20 @@ fn format_field(
         (None, Type::Float) => Kind::Float,
         _ if spec.is_empty() => return Ok(Step::Done(vec![shown])),
         _ => {
-            let msg = format!("unsupported format string passed to {}.__format__", s.zonk(&t));
+            let name = match s.zonk(&t) {
+                Type::None => "NoneType".to_string(),
+                other => other.to_string(),
+            };
+            let msg = format!("unsupported format string passed to {name}.__format__");
             return Err(error(c, msg));
         }
     };
     crate::fmt::check(kind, spec).map_err(|m| error(c, m))?;
-    Ok(Step::Done(if kind == Kind::Str && conv.is_none() { vec![] } else { vec![shown] }))
+    Ok(Step::Done(if kind == Kind::Str && conv.is_none() {
+        vec![]
+    } else {
+        vec![shown]
+    }))
 }
 
 /// [`Need::Printable`]: a plain object shows its `__str__`, else its

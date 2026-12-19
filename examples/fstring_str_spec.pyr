@@ -1,0 +1,7 @@
+# f-string format specs for str: width counts code points; checked against CPython 3.13.
+for s in ["", "a", "abc", "héllo", "日本語テキスト", "🙂🙂x", "e\u0301", "tab\there"]:
+    print(f"[{s:5}] [{s:<5}] [{s:>7}] [{s:^8}] [{s:*^9}] [{s:é>6}] [{s:🙂<6}] [{s:s}]")
+    print(f"[{s:.0}] [{s:.1}] [{s:.2}] [{s:7.2}] [{s:>7.3}] [{s:*^9.4s}] [{s:09}] [{s:<09}] [{s:^08}]")
+    print(f"[{s!r}] [{s!r:>14}] [{s!r:<14.4}] [{s!s:^10}] [{s!r:*^16}]")
+    print(f"[{s:3}{s:3}] [{s + s:^12}]")
+print(f"[{'ab':3}] [{'ab':>3}]")

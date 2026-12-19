@@ -1,0 +1,6 @@
+# deviation: the `!a` conversion is not supported yet (D217); CPython accepts it.
+# expect-exit: 1
+# expect-error: the `!a` conversion is not supported yet
+
+x = "é"
+print(f"{x!a}")

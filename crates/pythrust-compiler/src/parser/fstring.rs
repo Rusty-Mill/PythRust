@@ -39,7 +39,11 @@ impl<'a> Parser<'a> {
     fn format_call(&mut self, field: &'a FField) -> Result<Expr> {
         let value = self.field_value(field)?;
         let conv = field.conv.map_or(String::new(), String::from);
-        let args = vec![value, str_expr(&conv, field.span), str_expr(&field.spec, field.span)];
+        let args = vec![
+            value,
+            str_expr(&conv, field.span),
+            str_expr(&field.spec, field.span),
+        ];
         let func = Box::new(Expr {
             kind: ExprKind::Name(FORMAT.to_string()),
             span: field.span,
@@ -62,7 +66,9 @@ impl<'a> Parser<'a> {
         };
         let saved = (self.tokens, self.eof, self.pos, self.last);
         (self.tokens, self.eof, self.pos) = (tokens, eof, 0);
-        let value = self.expr_list().and_then(|e| self.field_end(field).map(|()| e));
+        let value = self
+            .expr_list()
+            .and_then(|e| self.field_end(field).map(|()| e));
         (self.tokens, self.eof, self.pos, self.last) = saved;
         value
     }

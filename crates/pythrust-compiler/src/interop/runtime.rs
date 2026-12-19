@@ -27,12 +27,12 @@ pub const EMBEDDED: &[(&str, &str)] = &[
         include_str!("../../../pythrust-rt/src/exc.rs"),
     ),
     (
-        "src/fsum.rs",
-        include_str!("../../../pythrust-rt/src/fsum.rs"),
-    ),
-    (
         "src/fmt.rs",
         include_str!("../../../pythrust-rt/src/fmt.rs"),
+    ),
+    (
+        "src/fsum.rs",
+        include_str!("../../../pythrust-rt/src/fsum.rs"),
     ),
     ("src/gc.rs", include_str!("../../../pythrust-rt/src/gc.rs")),
     (

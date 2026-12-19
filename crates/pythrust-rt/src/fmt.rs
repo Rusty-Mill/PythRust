@@ -91,7 +91,11 @@ impl Chars<'_> {
             let d = c as usize - '0' as usize;
             let big = || "Too many decimal digits in format string".to_string();
             let v = n.unwrap_or(0).checked_mul(10).ok_or_else(big)?;
-            n = Some(v.checked_add(d).filter(|v| *v <= isize::MAX as usize).ok_or_else(big)?);
+            n = Some(
+                v.checked_add(d)
+                    .filter(|v| *v <= isize::MAX as usize)
+                    .ok_or_else(big)?,
+            );
         }
         Ok(n)
     }
@@ -150,7 +154,11 @@ fn parse(text: &str, kind: Kind) -> Result<Spec, String> {
     }
     if s.zero {
         s.fill = Some('0');
-        s.align = s.align.or(Some(if kind == Kind::Str { Align::Left } else { Align::Sign }));
+        s.align = s.align.or(Some(if kind == Kind::Str {
+            Align::Left
+        } else {
+            Align::Sign
+        }));
     }
     Ok(s)
 }
@@ -184,7 +192,9 @@ fn validate(kind: Kind, s: &Spec) -> Result<(), String> {
     if let Some(t) = s.ty {
         if !allowed(kind).contains(t) {
             let name = kind.name();
-            return Err(format!("Unknown format code '{t}' for object of type '{name}'"));
+            return Err(format!(
+                "Unknown format code '{t}' for object of type '{name}'"
+            ));
         }
     }
     match kind {
@@ -199,7 +209,9 @@ fn validate_int(s: &Spec) -> Result<(), String> {
         return Err("Precision not allowed in integer format specifier".to_string());
     }
     if s.zero_neg {
-        return Err("Negative zero coercion (z) not allowed in integer format specifier".to_string());
+        return Err(
+            "Negative zero coercion (z) not allowed in integer format specifier".to_string(),
+        );
     }
     if s.ty == Some('c') {
         return Err("format code 'c' is not supported yet".to_string());
@@ -256,7 +268,7 @@ fn group(digits: &str, sep: char, size: usize) -> String {
     let n = digits.len();
     let mut out = String::with_capacity(n + n / size);
     for (i, d) in digits.chars().enumerate() {
-        if i > 0 && (n - i) % size == 0 {
+        if i > 0 && (n - i).is_multiple_of(size) {
             out.push(sep);
         }
         out.push(d);
@@ -283,7 +295,9 @@ fn layout(n: &Number, s: &Spec, group_size: usize) -> String {
     let mut digits = n.digits.clone();
     let grouped = |d: &str| sep.map_or_else(|| d.to_string(), |g| group(d, g, group_size));
     if zero_pad {
-        let room = s.width.saturating_sub(head.chars().count() + n.rest.chars().count());
+        let room = s
+            .width
+            .saturating_sub(head.chars().count() + n.rest.chars().count());
         while grouped(&digits).chars().count() < room {
             digits.insert(0, '0');
         }
@@ -375,17 +389,29 @@ fn float_with(x: f64, s: &Spec) -> Result<String, String> {
         finite(x.abs(), s)
     } else {
         let word = if x.is_nan() { "nan" } else { "inf" };
-        let word = if upper { word.to_uppercase() } else { word.to_string() };
+        let word = if upper {
+            word.to_uppercase()
+        } else {
+            word.to_string()
+        };
         Number {
             sign: "",
             prefix: "",
             digits: word,
-            rest: if s.ty == Some('%') { "%".to_string() } else { String::new() },
+            rest: if s.ty == Some('%') {
+                "%".to_string()
+            } else {
+                String::new()
+            },
         }
     };
     let negative = x.is_sign_negative() && !x.is_nan();
     let zero = scaled.is_finite()
-        && num.digits.bytes().chain(num.rest.bytes()).all(|b| !b.is_ascii_digit() || b == b'0');
+        && num
+            .digits
+            .bytes()
+            .chain(num.rest.bytes())
+            .all(|b| !b.is_ascii_digit() || b == b'0');
     num.sign = sign_of(negative && !(s.zero_neg && zero), s);
     Ok(layout_float(&num, s))
 }
@@ -395,7 +421,14 @@ fn layout_float(n: &Number, s: &Spec) -> String {
     if n.digits.bytes().all(|b| b.is_ascii_digit()) {
         return layout(n, s, 3);
     }
-    layout(n, &Spec { group: None, ..s.clone() }, 3)
+    layout(
+        n,
+        &Spec {
+            group: None,
+            ..s.clone()
+        },
+        3,
+    )
 }
 
 /// The digits of `x` (finite, not negative) in `s`'s notation.
@@ -496,4 +529,161 @@ fn shortest(x: f64) -> Parts {
         return dot_zero((i, f.trim_end_matches('0').to_string(), None));
     }
     (d[..1].to_string(), d[1..].to_string(), Some(e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Expected values are CPython 3.13's `format(value, spec)`.
+    #[test]
+    fn ints_match_cpython() {
+        let cases: [(i64, &str, &str); 13] = [
+            (1234567, ",d", "1,234,567"),
+            (-42, "+08", "-0000042"),
+            (255, "#010x", "0x000000ff"),
+            (255, "_b", "1111_1111"),
+            (5, "^7", "   5   "),
+            (-5, "*<6", "-5****"),
+            (1, "04,", "0,001"),
+            (255, "#_x", "0xff"),
+            (3, ".2f", "3.00"),
+            (7, "%", "700.000000%"),
+            (0, "b", "0"),
+            (i64::MIN, "x", "-8000000000000000"),
+            (65, "5", "   65"),
+        ];
+        for (n, spec, want) in cases {
+            assert_eq!(format_int(n, spec).as_deref(), Ok(want), "{n} {spec:?}");
+        }
+    }
+
+    #[test]
+    fn floats_match_cpython() {
+        let cases: [(f64, &str, &str); 22] = [
+            (2.5, ".0f", "2"),
+            (0.5, ".0f", "0"),
+            (1e16, "", "1e+16"),
+            (1e-5, "", "1e-05"),
+            (123456.789, ".3", "1.23e+05"),
+            (100.0, ".3", "1e+02"),
+            (12.0, ".3", "12.0"),
+            (f64::INFINITY, "010", "0000000inf"),
+            (f64::NAN, "+", "+nan"),
+            (-0.0, "z.1f", "0.0"),
+            (-0.0, "", "-0.0"),
+            (1234.5, "010,.1f", "0,001,234.5"),
+            (1e22, "g", "1e+22"),
+            (1.2345e-5, ".3g", "1.23e-05"),
+            (1.5, "#.0f", "2."),
+            (0.1, ".20f", "0.10000000000000000555"),
+            (2.675, ".2f", "2.67"),
+            (1.0, "%", "100.000000%"),
+            (12345.6789, "e", "1.234568e+04"),
+            (5e-324, ".3e", "4.941e-324"),
+            (99999.5, ".0f", "100000"),
+            (f64::NEG_INFINITY, ">6.1f", "  -inf"),
+        ];
+        for (x, spec, want) in cases {
+            assert_eq!(format_float(x, spec).as_deref(), Ok(want), "{x} {spec:?}");
+        }
+    }
+
+    /// Width and precision count code points, not bytes.
+    #[test]
+    fn strs_count_code_points() {
+        let cases = [
+            ("héllo", "^9", "  héllo  "),
+            ("日本語", "*>5", "**日本語"),
+            ("abcdef", ".3", "abc"),
+            ("ab", "05", "ab000"),
+            ("🙂", "<3", "🙂  "),
+        ];
+        for (text, spec, want) in cases {
+            assert_eq!(
+                format_str(text, spec).as_deref(),
+                Ok(want),
+                "{text} {spec:?}"
+            );
+        }
+    }
+
+    /// A spec the type refuses reports CPython's message.
+    #[test]
+    fn refused_specs_say_why() {
+        let cases = [
+            (
+                Kind::Str,
+                "d",
+                "Unknown format code 'd' for object of type 'str'",
+            ),
+            (
+                Kind::Str,
+                "+",
+                "Sign not allowed in string format specifier",
+            ),
+            (
+                Kind::Str,
+                "=5",
+                "'=' alignment not allowed in string format specifier",
+            ),
+            (Kind::Str, ",", "Cannot specify ',' with 's'."),
+            (
+                Kind::Int,
+                ".2",
+                "Precision not allowed in integer format specifier",
+            ),
+            (Kind::Int, ",x", "Cannot specify ',' with 'x'."),
+            (Kind::Int, ",_", "Cannot specify both ',' and '_'."),
+            (
+                Kind::Int,
+                "z",
+                "Negative zero coercion (z) not allowed in integer format specifier",
+            ),
+            (
+                Kind::Int,
+                "s",
+                "Unknown format code 's' for object of type 'int'",
+            ),
+            (Kind::Int, "5.", "Format specifier missing precision"),
+            (
+                Kind::Float,
+                "d",
+                "Unknown format code 'd' for object of type 'float'",
+            ),
+            (
+                Kind::Float,
+                "5ff",
+                "Invalid format specifier '5ff' for object of type 'float'",
+            ),
+            (
+                Kind::Float,
+                "99999999999999999999",
+                "Too many decimal digits in format string",
+            ),
+        ];
+        for (kind, spec, why) in cases {
+            assert_eq!(check(kind, spec), Err(why.to_string()), "{kind:?} {spec:?}");
+        }
+    }
+
+    #[test]
+    fn accepted_neighbours() {
+        for (kind, spec) in [
+            (Kind::Str, "<5"),
+            (Kind::Int, "5d"),
+            (Kind::Int, "_x"),
+            (Kind::Int, ".2f"),
+            (Kind::Float, "z.2f"),
+            (Kind::Float, ""),
+        ] {
+            assert_eq!(check(kind, spec), Ok(()), "{kind:?} {spec:?}");
+        }
+    }
+
+    #[test]
+    fn int_type_c_is_a_named_gap() {
+        let gap = "format code 'c' is not supported yet".to_string();
+        assert_eq!(check(Kind::Int, "c"), Err(gap));
+    }
 }

@@ -2370,3 +2370,57 @@ fn a_capture_bound_once_before_the_closure_is_accepted() {
         assert!(src_parse(src).is_ok(), "{src}: {:?}", src_parse(src).err());
     }
 }
+
+// f-strings (D217): the parser writes them as `+` of literals and
+// `<format>(value, conv, spec)` calls.
+
+fn fstring_sx(src: &str) -> String {
+    let m = src_parse(src).unwrap_or_else(|d| panic!("{src:?}: {d}"));
+    join(m.body.iter().map(sx_stmt))
+}
+
+#[test]
+fn an_fstring_is_literals_and_format_calls() {
+    assert_eq!(fstring_sx("f''\n"), "''");
+    assert_eq!(fstring_sx("f'a'\n"), "'a'");
+    assert_eq!(fstring_sx("f'{x}'\n"), "(call <format> x '' '')");
+    assert_eq!(
+        fstring_sx("f'a{x!r:>5}b'\n"),
+        "(+ (+ 'a' (call <format> x 'r' '>5')) 'b')"
+    );
+    assert_eq!(
+        fstring_sx("f'{a + 1}{b}'\n"),
+        "(+ (call <format> (+ a 1) '' '') (call <format> b '' ''))"
+    );
+}
+
+#[test]
+fn an_fstring_field_is_parsed_in_place() {
+    // A tuple, a call and a conditional; imports resolve inside a field.
+    assert_eq!(
+        fstring_sx("f'{1, 2}'\n"),
+        "(call <format> (tuple 1 2) '' '')"
+    );
+    assert_eq!(
+        fstring_sx("import sys\nf'{len(sys.argv)}'\n"),
+        "(= sys.argv (call sys.__argv__)) (call <format> (call len sys.argv) '' '')"
+    );
+    assert_eq!(
+        fstring_sx("f'{f'{x}'}'\n"),
+        "(call <format> (call <format> x '' '') '' '')"
+    );
+}
+
+#[test]
+fn an_fstring_field_must_be_one_expression() {
+    for src in ["f'{x y}'\n", "f'{x +}'\n", "f'{)}'\n"] {
+        assert!(src_parse(src).is_err(), "{src}");
+    }
+}
+
+/// Many fields stay within the expression height bound.
+#[test]
+fn a_wide_fstring_parses() {
+    let src = format!("x = 1\ny = f'{}'\n", "{x}".repeat(2000));
+    assert!(src_parse(&src).is_ok());
+}
