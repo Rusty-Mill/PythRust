@@ -531,6 +531,7 @@ const NATIVE: &[&str] = &[
     "conditional_expr",
     "default_eval_error",
     "dict_bool_key",
+    "repr_reads_table",
     "dict_changed_size",
     "dict_lookups",
     "dict_view_changed_size",

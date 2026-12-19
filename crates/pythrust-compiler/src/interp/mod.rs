@@ -845,10 +845,13 @@ impl<'m> Interp<'m, '_> {
     /// `span` types so, turning any `bool` key it holds into its int.
     /// Generic code leaves the type open, so a table it makes is tagged
     /// where a caller passes or receives it with a concrete type, or
-    /// when it stores an `int`.
+    /// when it stores an `int`. A table already borrowed is being read
+    /// (a `__repr__` run by the printer holding it), so it is left as is.
     fn tag(&self, v: &Value<'m>, span: Span) {
         if let (Value::Dict(t) | Value::Set(t), true) = (v, self.int_keyed(span)) {
-            t.borrow_mut().int_keyed();
+            if let Ok(mut t) = t.try_borrow_mut() {
+                t.int_keyed();
+            }
         }
     }
 
