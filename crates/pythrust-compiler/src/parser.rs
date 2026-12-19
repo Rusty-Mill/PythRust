@@ -1291,6 +1291,10 @@ impl<'a> Parser<'a> {
             TokenKind::Int(value) => ExprKind::Int(int_literal(*value, tok.span)?),
             TokenKind::Float(value) => ExprKind::Float(*value),
             TokenKind::Str(value) => ExprKind::Str(value.clone()),
+            TokenKind::FStr(pieces) => {
+                self.bump();
+                return self.fstring(pieces, tok.span);
+            }
             TokenKind::True => ExprKind::Bool(true),
             TokenKind::False => ExprKind::Bool(false),
             TokenKind::None => ExprKind::None,
@@ -1684,6 +1688,7 @@ fn starts_expr(kind: &TokenKind) -> bool {
             | TokenKind::Int(_)
             | TokenKind::Float(_)
             | TokenKind::Str(_)
+            | TokenKind::FStr(_)
             | TokenKind::True
             | TokenKind::False
             | TokenKind::None
@@ -1751,6 +1756,7 @@ fn describe(kind: &TokenKind) -> String {
         TokenKind::Int(value) => return format!("integer `{value}`"),
         TokenKind::Float(value) => return format!("float `{value}`"),
         TokenKind::Str(_) => return "a string".to_string(),
+        TokenKind::FStr(_) => return "an f-string".to_string(),
         TokenKind::Newline => return "newline".to_string(),
         TokenKind::Indent => return "indent".to_string(),
         TokenKind::Dedent => return "dedent".to_string(),
@@ -1828,6 +1834,7 @@ fn describe(kind: &TokenKind) -> String {
 mod class;
 mod closure;
 mod exc_class;
+mod fstring;
 mod imports;
 mod init;
 mod key;

@@ -38,6 +38,8 @@ pub(super) enum Builtin {
     /// `enumerate` and `zip`: the interpreter steps them (`Interp::lazy`).
     Enumerate,
     Zip,
+    /// An f-string's field (D217): `Interp::format`.
+    Format,
     Exception(ExcKind),
     /// A module function; the interpreter calls it (`Interp::std`).
     Std(StdFn),
@@ -73,6 +75,7 @@ impl Builtin {
             "all" => Builtin::All,
             "enumerate" => Builtin::Enumerate,
             "zip" => Builtin::Zip,
+            crate::ast::FORMAT => Builtin::Format,
             _ => {
                 if let Some(f) = StdFn::from_name(name) {
                     return Some(Builtin::Std(f));
@@ -104,6 +107,7 @@ impl Builtin {
             Builtin::All => "all",
             Builtin::Enumerate => "enumerate",
             Builtin::Zip => "zip",
+            Builtin::Format => crate::ast::FORMAT,
             Builtin::Exception(kind) => kind.name(),
             Builtin::Std(f) => f.name(),
         }
@@ -173,7 +177,7 @@ pub(super) fn call<'m>(b: Builtin, args: Args<'m>, out: &mut dyn Write) -> Exec<
                 arg,
             }))
         }
-        Builtin::Std(_) | Builtin::Enumerate | Builtin::Zip => {
+        Builtin::Std(_) | Builtin::Enumerate | Builtin::Zip | Builtin::Format => {
             let msg = format!("internal: `{}` needs the interpreter", b.name());
             return Err(rt_err(span, msg).into());
         }

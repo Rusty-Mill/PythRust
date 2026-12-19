@@ -904,6 +904,9 @@ impl<'a> FnBuilder<'_, 'a> {
         if name == "open" {
             return self.open(args, &ops, span);
         }
+        if name == crate::ast::FORMAT {
+            return self.format_field(args, &ops, span);
+        }
         if let Some(stub) = self.cx.stubs.get(name).copied() {
             return self.rust(stub, args, ops, span);
         }
@@ -966,6 +969,36 @@ impl<'a> FnBuilder<'_, 'a> {
                 }
             }
         }
+    }
+
+    /// An f-string's field `<format>(value, conv, spec)` (D217): the
+    /// value as `str` or `repr` shows it, then the spec's layout; a
+    /// number or string with a spec goes to the runtime's formatter.
+    fn format_field(&mut self, args: &[Arg], ops: &[Operand], span: Span) -> Result<Operand> {
+        let ([value, ..], [_, conv, spec]) = (ops, args) else {
+            return Err(super::internal(span, "a malformed f-string field"));
+        };
+        let literal = |a: &Arg| match &a.value.kind {
+            ExprKind::Str(s) => s.clone(),
+            _ => String::new(),
+        };
+        let (conv, spec) = (literal(conv), literal(spec));
+        let text = match (conv.as_str(), self.ty(*value)) {
+            ("r", Ty::Str) => self.std(StdFn::Repr, vec![*value], span)?,
+            ("r", Ty::Int | Ty::Float | Ty::Bool | Ty::None | Ty::List(_) | Ty::Tuple(_)) => {
+                self.unary_builtin("str", &[*value], span)?
+            }
+            ("r", _) => return Err(unsupported(span, "`!r` of this type in an f-string")),
+            ("s", _) => self.unary_builtin("str", &[*value], span)?,
+            (_, Ty::Bool) if !spec.is_empty() => self.as_int(*value, span),
+            (_, Ty::Int | Ty::Float | Ty::Str) if !spec.is_empty() => *value,
+            _ => self.unary_builtin("str", &[*value], span)?,
+        };
+        if spec.is_empty() {
+            return Ok(text);
+        }
+        let spec = self.temp(Ty::Str, Rvalue::StrLit(spec), span);
+        self.std(StdFn::Format, vec![text, spec], span)
     }
 
     /// `open(path, mode, encoding=...)`: the path, the mode literal and

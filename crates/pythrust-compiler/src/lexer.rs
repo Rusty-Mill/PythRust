@@ -30,6 +30,8 @@ pub fn lex(src: &str) -> Result<Vec<Token>> {
 const RESERVED: &[&str] = &["assert", "yield", "async", "await", "global", "shared"];
 
 /// Python string prefixes, rejected with a clear message.
+mod fstring;
+
 const STRING_PREFIXES: &[&str] = &["r", "u", "b", "f", "br", "rb", "fr", "rf"];
 
 struct Lexer<'a> {
@@ -41,6 +43,8 @@ struct Lexer<'a> {
     /// Open brackets: the opening byte and its span.
     brackets: Vec<(u8, Span)>,
     at_line_start: bool,
+    /// How many f-string fields enclose the text being lexed.
+    depth: usize,
 }
 
 impl<'a> Lexer<'a> {
@@ -52,6 +56,7 @@ impl<'a> Lexer<'a> {
             indents: Vec::new(),
             brackets: Vec::new(),
             at_line_start: true,
+            depth: 0,
         }
     }
 
@@ -252,6 +257,9 @@ impl<'a> Lexer<'a> {
         };
         let text = &self.src[start..self.pos];
         let followed_by_quote = matches!(self.peek(), Some(b'\'' | b'"'));
+        if followed_by_quote && matches!(text, "f" | "F") {
+            return self.fstring(start);
+        }
         if followed_by_quote && STRING_PREFIXES.contains(&text.to_ascii_lowercase().as_str()) {
             return Err(error(
                 span,

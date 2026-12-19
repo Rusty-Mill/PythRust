@@ -12,6 +12,7 @@ use crate::diag::{DiagKind, Diagnostic, Result};
 use crate::span::Span;
 
 use super::methods;
+use crate::fmt::Kind;
 use super::records::Record;
 use super::subst::{Clash, Subst};
 use super::ty::{Type, TypeVar, View};
@@ -81,6 +82,15 @@ pub(super) enum Need {
     Printable {
         value: Type,
         nested: bool,
+    },
+    /// An f-string field `{value!conv:spec}` (D217): with a `conv`, the
+    /// spec formats the `str` it gives; without one, a spec needs an
+    /// `int`, `bool`, `float` or `str` it suits, and an empty spec is
+    /// `str(value)`.
+    Format {
+        value: Type,
+        conv: Option<char>,
+        spec: String,
     },
     /// `==` on a value of this type: no dict view inside it.
     Comparable(Type),
@@ -277,6 +287,11 @@ pub(super) fn rename(s: &Subst, need: &Need, map: &HashMap<TypeVar, Type>) -> Ne
             value: r(value),
             nested: *nested,
         },
+        Need::Format { value, conv, spec } => Need::Format {
+            value: r(value),
+            conv: *conv,
+            spec: spec.clone(),
+        },
         Need::Comparable(t) => Need::Comparable(r(t)),
         Need::Key { key, index } => Need::Key {
             key: r(key),
@@ -332,6 +347,7 @@ fn need_types(need: &Need) -> Vec<&Type> {
         | Need::SliceBound(t)
         | Need::Hashable(t)
         | Need::Printable { value: t, .. }
+        | Need::Format { value: t, .. }
         | Need::Comparable(t)
         | Need::ToNumber { arg: t, .. } => {
             vec![t]
@@ -383,6 +399,7 @@ fn step(s: &mut Subst, records: &HashMap<String, Record>, c: &Constraint) -> Res
         Need::Unpack { value, elems } => unpack(s, c, value, elems),
         Need::Hashable(t) => hashable(s, records, c, t),
         Need::Printable { value, nested } => printable(s, records, c, value, *nested),
+        Need::Format { value, conv, spec } => format_field(s, c, value, *conv, spec),
         Need::Comparable(t) => comparable(s, c, t),
         Need::OrNone { value, out } => or_none(s, c, value, out),
         Need::Probe { container, item } => probe(s, container, item),
@@ -402,6 +419,37 @@ fn step(s: &mut Subst, records: &HashMap<String, Record>, c: &Constraint) -> Res
             out,
         } => method(s, c, name, receiver, args, out),
     }
+}
+
+/// [`Need::Format`]. A spec the type refuses is a compile error with
+/// CPython's message (CPython raises `ValueError` as it runs): the spec
+/// is a literal and the type static.
+fn format_field(
+    s: &mut Subst,
+    c: &Constraint,
+    value: &Type,
+    conv: Option<char>,
+    spec: &str,
+) -> Result<Step> {
+    let Some(t) = known(s, value) else {
+        return Ok(Step::Waiting);
+    };
+    let shown = Need::Printable {
+        value: t.clone(),
+        nested: conv == Some('r'),
+    };
+    let kind = match (conv, &t) {
+        (Some(_), _) | (None, Type::Str) => Kind::Str,
+        (None, Type::Int | Type::Bool) => Kind::Int,
+        (None, Type::Float) => Kind::Float,
+        _ if spec.is_empty() => return Ok(Step::Done(vec![shown])),
+        _ => {
+            let msg = format!("unsupported format string passed to {}.__format__", s.zonk(&t));
+            return Err(error(c, msg));
+        }
+    };
+    crate::fmt::check(kind, spec).map_err(|m| error(c, m))?;
+    Ok(Step::Done(if kind == Kind::Str && conv.is_none() { vec![] } else { vec![shown] }))
 }
 
 /// [`Need::Printable`]: a plain object shows its `__str__`, else its

@@ -585,6 +585,51 @@ pub unsafe extern "C" fn pt_str_repr(s: *const PtStr) -> *mut PtStr {
     into_ptr(PtStr::new(repr(s.text()).into()))
 }
 
+/// A formatted value as a new string. The spec was checked at compile
+/// time for the value's type, so a refusal is a bug in generated code.
+fn formatted(result: Result<String, String>) -> *mut PtStr {
+    match result {
+        Ok(text) => into_ptr(PtStr::new(text.into())),
+        Err(why) => crate::internal(&format!("a format spec checked at compile time: {why}")),
+    }
+}
+
+/// `format(n, spec)` of an `int` (D217): a new string.
+///
+/// # Safety
+///
+/// `spec` is a live string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_fmt_int(n: i64, spec: *const PtStr) -> *mut PtStr {
+    // SAFETY: guaranteed by the caller.
+    let spec = unsafe { borrow(spec) };
+    formatted(crate::fmt::format_int(n, spec.text()))
+}
+
+/// `format(x, spec)` of a `float` (D217): a new string.
+///
+/// # Safety
+///
+/// `spec` is a live string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_fmt_float(x: f64, spec: *const PtStr) -> *mut PtStr {
+    // SAFETY: guaranteed by the caller.
+    let spec = unsafe { borrow(spec) };
+    formatted(crate::fmt::format_float(x, spec.text()))
+}
+
+/// `format(s, spec)` of a `str` (D217): a new string.
+///
+/// # Safety
+///
+/// `s` and `spec` are live strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_fmt_str(s: *const PtStr, spec: *const PtStr) -> *mut PtStr {
+    // SAFETY: guaranteed by the caller.
+    let (s, spec) = unsafe { (borrow(s), borrow(spec)) };
+    formatted(crate::fmt::format_str(s.text(), spec.text()))
+}
+
 /// Writes `s` to stdout.
 ///
 /// # Safety
