@@ -571,6 +571,7 @@ const NATIVE: &[&str] = &[
     "fstring_float_spec",
     "fstring_generic",
     "fstring_int_spec",
+    "fstring_nested",
     "fstring_order",
     "fstring_str_spec",
     "float_parse_error",

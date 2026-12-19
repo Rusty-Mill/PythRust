@@ -1,0 +1,10 @@
+# A nested f-string may reuse the outer quote, and its fields keep their own spans.
+x= [9]
+print(f"{f'{1 + 2}'}")
+print(x)
+print(f"{f"{1 + 2}" + f'{len(x)}'}")
+print(f"{f"{'}'}"}")
+print(x)
+print(f"{f"{"a"}"}")
+print(f"{f"{"}"}"}")
+print(f"{f"{"{"}"}")

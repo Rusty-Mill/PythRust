@@ -113,6 +113,7 @@ impl Lexer<'_> {
             };
             match b {
                 b'\n' | b'\r' => return Err(error(self.rest_of(start), "unterminated string")),
+                b'\'' | b'"' if self.is_fstring_open() => self.skip_fstring(start)?,
                 b'\'' | b'"' => self.skip_quoted(start)?,
                 b'(' | b'[' | b'{' => {
                     depth += 1;
@@ -137,6 +138,65 @@ impl Lexer<'_> {
             start,
             end: self.pos,
         }
+    }
+
+    /// Whether the quote at `self.pos` opens an f-string: an `f` or `F`
+    /// (maybe after `r`) that does not end a longer name.
+    fn is_fstring_open(&self) -> bool {
+        let bytes = &self.src.as_bytes()[..self.pos];
+        let prefix = bytes
+            .iter()
+            .rev()
+            .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+            .count();
+        let word = &bytes[bytes.len() - prefix..];
+        matches!(word.len(), 1 | 2)
+            && word.iter().any(|b| b"fF".contains(b))
+            && word.iter().all(|b| b"fFrR".contains(b))
+    }
+
+    /// Skips a nested f-string, field by field: a quote inside a field's
+    /// expression is a string, not the end of this one.
+    fn skip_fstring(&mut self, start: usize) -> Result<()> {
+        let quote = self.src.as_bytes()[self.pos];
+        self.pos += 1;
+        loop {
+            match self.peek() {
+                None | Some(b'\n' | b'\r') => {
+                    return Err(error(self.rest_of(start), "unterminated string"))
+                }
+                Some(b'\\') => self.pos += 2,
+                Some(b) if b == quote => {
+                    self.pos += 1;
+                    return Ok(());
+                }
+                Some(b'{' | b'}') if self.peek_at(1) == self.peek() => self.pos += 2,
+                Some(b'{') => {
+                    self.pos += 1;
+                    if self.scan_expr(start)? != b'}' {
+                        self.skip_spec(start, quote)?;
+                    }
+                    self.pos += 1;
+                }
+                Some(_) => self.pos += 1,
+            }
+        }
+    }
+
+    /// Moves to the `}` that ends a nested field's conversion and spec.
+    fn skip_spec(&mut self, start: usize, quote: u8) -> Result<()> {
+        while !matches!(self.peek(), Some(b'}')) {
+            match self.peek() {
+                None | Some(b'\n' | b'\r') => {
+                    return Err(error(self.rest_of(start), "unterminated string"))
+                }
+                Some(b) if b == quote => {
+                    return Err(error(self.rest_of(start), "f-string: expecting '}'"))
+                }
+                Some(_) => self.pos += 1,
+            }
+        }
+        Ok(())
     }
 
     /// Skips a string literal inside a field, which may reuse the
@@ -213,13 +273,7 @@ impl Lexer<'_> {
             span: shift(d.span, base),
             ..d
         })?;
-        Ok(tokens
-            .into_iter()
-            .map(|t| Token {
-                span: shift(t.span, base),
-                ..t
-            })
-            .collect())
+        Ok(tokens.into_iter().map(|t| shift_token(t, base)).collect())
     }
 
     /// `!s` or `!r`, at the `!`.
@@ -282,6 +336,30 @@ impl Lexer<'_> {
 fn flush(pieces: &mut Vec<FPiece>, lit: &mut String) {
     if !lit.is_empty() {
         pieces.push(FPiece::Lit(std::mem::take(lit)));
+    }
+}
+
+/// A token moved by `by`, with the fields of a nested f-string moved too.
+fn shift_token(t: Token, by: usize) -> Token {
+    let kind = match t.kind {
+        TokenKind::FStr(pieces) => TokenKind::FStr(
+            pieces
+                .into_iter()
+                .map(|p| match p {
+                    FPiece::Field(f) => FPiece::Field(FField {
+                        tokens: f.tokens.into_iter().map(|t| shift_token(t, by)).collect(),
+                        span: shift(f.span, by),
+                        ..f
+                    }),
+                    lit => lit,
+                })
+                .collect(),
+        ),
+        kind => kind,
+    };
+    Token {
+        kind,
+        span: shift(t.span, by),
     }
 }
 
