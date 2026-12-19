@@ -486,7 +486,13 @@ impl<'a> Parser<'a> {
                 })
             }
             ExprKind::Slice { .. } => "`del` of a slice is not supported yet",
-            ExprKind::Name(_) => "`del` of a name is not supported yet",
+            ExprKind::Name(n) if self.in_func => {
+                return Ok(StmtKind::DelName(Ident {
+                    name: n,
+                    span: target.span,
+                }))
+            }
+            ExprKind::Name(_) => closure::DEL_NAME,
             ExprKind::Tuple(_) => "`del` of several targets is not supported yet",
             ExprKind::Attr { .. } => "`del` of an attribute is not supported yet",
             _ => "cannot delete this; `del` takes an item, as in `del xs[i]` or `del d[k]`",

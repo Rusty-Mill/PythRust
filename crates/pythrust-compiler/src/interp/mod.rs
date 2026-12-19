@@ -258,6 +258,7 @@ impl<'m> Interp<'m, '_> {
             StmtKind::Break => return Ok(Flow::Break(stmt.span)),
             StmtKind::Continue => return Ok(Flow::Continue(stmt.span)),
             StmtKind::Pass | StmtKind::Nonlocal(_) => {}
+            StmtKind::DelName(name) => self.del_name(&name.name, name.span)?,
             StmtKind::Expr(e) => {
                 self.eval(e)?;
             }
@@ -710,6 +711,27 @@ impl<'m> Interp<'m, '_> {
                 self.globals.insert(name, v);
             }
         };
+    }
+
+    /// `del x` of a name a closure captures (D215 (6)): its cell is emptied,
+    /// not dropped, as closures share it; a plain variable is removed. Deleting
+    /// a name with no value is `UnboundLocalError`, as in CPython.
+    fn del_name(&mut self, name: &'m str, span: Span) -> Result<()> {
+        let unbound = || {
+            let msg = format!("UnboundLocalError: cannot access local variable '{name}' where it is not associated with a value");
+            rt_err(span, msg)
+        };
+        let Some(frame) = self.frames.last_mut() else {
+            return Err(rt_err(
+                span,
+                "`del` of a name outside a function".to_string(),
+            ));
+        };
+        match frame.vars.get(name) {
+            Some(Value::Cell(cell)) => cell.take().map(drop).ok_or_else(unbound),
+            Some(_) => frame.vars.remove(name).map(drop).ok_or_else(unbound),
+            None => Err(unbound()),
+        }
     }
 
     /// `<cell>(x)` (D209): `x`'s slot, made from its value the first time a

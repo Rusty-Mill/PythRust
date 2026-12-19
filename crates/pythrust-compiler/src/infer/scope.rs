@@ -23,6 +23,10 @@ pub(crate) fn assigned(block: &[Stmt]) -> BTreeSet<String> {
         StmtKind::With { binding, .. } => {
             out.insert(binding.name.clone());
         }
+        // `del x` makes `x` local, as in Python.
+        StmtKind::DelName(name) => {
+            out.insert(name.name.clone());
+        }
         StmtKind::Try { handlers, .. } => {
             let bindings = handlers.iter().filter_map(|h| h.binding.as_ref());
             out.extend(bindings.map(|b| b.name.clone()));
@@ -293,7 +297,8 @@ pub(crate) fn own_exprs(s: &Stmt) -> Vec<&Expr> {
         | StmtKind::Break
         | StmtKind::Continue
         | StmtKind::Pass
-        | StmtKind::Nonlocal(_) => Vec::new(),
+        | StmtKind::Nonlocal(_)
+        | StmtKind::DelName(_) => Vec::new(),
     }
 }
 
@@ -610,7 +615,8 @@ fn stmt_names<'a>(stmt: &'a Stmt, out: &mut Vec<(&'a str, Span)>) {
         | StmtKind::Break
         | StmtKind::Continue
         | StmtKind::Pass
-        | StmtKind::Nonlocal(_) => {}
+        | StmtKind::Nonlocal(_)
+        | StmtKind::DelName(_) => {}
     }
 }
 

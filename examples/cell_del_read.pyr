@@ -1,0 +1,14 @@
+# expect-exit: 1
+
+def run() -> int:
+    x = 1
+
+    def get() -> int:
+        return x
+
+    print(get())
+    del x
+    return get()
+
+
+print(run())
