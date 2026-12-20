@@ -1,0 +1,10 @@
+def run() -> int:
+    thunk = lambda: target()
+
+    def target() -> int:
+        return 7
+
+    return thunk()
+
+
+print(run())
