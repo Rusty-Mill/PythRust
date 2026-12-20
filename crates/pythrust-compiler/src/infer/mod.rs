@@ -246,9 +246,15 @@ impl Checker {
     }
 
     /// A lambda read as a value takes its types from where it is used
-    /// (D194): none may be left open.
+    /// (D194): none may be left open. A lambda inside another lambda is
+    /// decided by the outer one's type, which holds its own (D216 (2)).
     fn lambdas_decided(&self) -> Result<()> {
-        for (t, span) in &self.lambda_values {
+        let outer = |span: &Span| {
+            self.lambda_values
+                .iter()
+                .any(|(_, o)| o != span && scope::within(*span, *o))
+        };
+        for (t, span) in self.lambda_values.iter().filter(|(_, s)| !outer(s)) {
             let mut free = std::collections::BTreeSet::new();
             self.subst.free_vars(t, &mut free);
             if !free.is_empty() {

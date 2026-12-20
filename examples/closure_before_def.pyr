@@ -1,6 +1,5 @@
-# deviation: a nested def used before its def, or by an earlier one, is not supported (D202); CPython raises at run time.
-# expect-exit: 1
-# expect-error: `later` is used before its `def`
+from collections.abc import Callable
+
 
 def run() -> int:
     def first() -> int:
@@ -12,4 +11,20 @@ def run() -> int:
     return first()
 
 
+def mutual(n: int) -> list[bool]:
+    def even(k: int) -> bool:
+        if k == 0:
+            return True
+        return odd(k - 1)
+
+    def odd(k: int) -> bool:
+        if k == 0:
+            return False
+        return even(k - 1)
+
+    fs: list[Callable[[int], bool]] = [even, odd]
+    return [f(n) for f in fs]
+
+
 print(run())
+print(mutual(5), mutual(4))

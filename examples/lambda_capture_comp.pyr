@@ -1,6 +1,4 @@
-# deviation: a lambda reading a comprehension's own name needs closures (D195); CPython captures it.
-# expect-exit: 1
-# expect-error: lambda uses `i`, which belongs to the enclosing comprehension
+from collections.abc import Callable
 
 i = 100
 
@@ -9,4 +7,15 @@ def scaled(xs: list[int]) -> list[list[int]]:
     return [sorted(xs, key=lambda x: x * i) for i in [1, -1]]
 
 
-print(scaled([3, 1, 2]))
+def late() -> list[int]:
+    fs: list[Callable[[], int]] = [lambda: j for j in range(3)]
+    return [f() for f in fs]
+
+
+def pairs(n: int) -> list[int]:
+    return [(lambda: a * 10 + b)() for a in range(n) for b in range(n) if a != b]
+
+
+print(scaled([3, 1, 2]), i)
+print(late())
+print(pairs(3))

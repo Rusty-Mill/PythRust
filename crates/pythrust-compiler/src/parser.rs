@@ -1413,10 +1413,12 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// No lambda inside the comprehension starting at `start` reads a name
-    /// it binds (D195). Lambdas in its first iterable run outside it.
+    /// A lambda inside the comprehension starting at `start` that reads a
+    /// name it binds reads the comprehension's own variable (D216 (2)):
+    /// the name is renamed to it, and the enclosing function captures it as
+    /// a cell. Lambdas in its first iterable run outside it.
     fn no_comp_capture(
-        &self,
+        &mut self,
         clauses: &[CompFor],
         names: &BTreeSet<String>,
         start: Span,
@@ -1425,9 +1427,10 @@ impl<'a> Parser<'a> {
         let outside = |s: &Span| first.is_some_and(|f| f.start <= s.start && s.start < f.end);
         let inside = self
             .lifted
-            .iter()
+            .iter_mut()
             .filter(|l| l.span.start >= start.start && !outside(&l.span));
-        lambda::no_capture(inside, names, "the enclosing comprehension")
+        lambda::capture_comp(inside, names, start.start);
+        Ok(())
     }
 
     /// `'for' target_list 'in' or_expr ('if' or_expr)*`
