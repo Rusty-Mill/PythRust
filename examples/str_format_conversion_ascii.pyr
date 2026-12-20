@@ -1,0 +1,5 @@
+# deviation: the `!a` conversion is not supported yet in str.format either (D217).
+# expect-exit: 1
+# expect-error: not supported yet
+
+print("{!a}".format("é"))

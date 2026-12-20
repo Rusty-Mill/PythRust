@@ -239,6 +239,12 @@ impl Checker {
                 return Err(error(attr.span, msg));
             }
         }
+        if name == "format" && matches!(self.subst.resolve(&receiver), Type::Str) {
+            let msg = "`str.format` needs a string literal as its template; a variable or a call \
+                       is not supported yet (D217)"
+                .to_string();
+            return Err(error(attr.span, msg));
+        }
         if matches!(name, "__enter__" | "__exit__") && lookup(&METHODS, name, None).is_none() {
             return Err(error(
                 attr.span,

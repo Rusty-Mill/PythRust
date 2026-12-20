@@ -1,0 +1,6 @@
+# deviation: a missing keyword argument is a compile error here; CPython raises KeyError as the call runs (D217).
+# expect-exit: 1
+# expect-error: KeyError: 'b'
+
+print("before")
+print("{a} {b}".format(a=1))

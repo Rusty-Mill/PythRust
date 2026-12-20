@@ -2396,6 +2396,42 @@ fn an_fstring_is_literals_and_format_calls() {
 }
 
 #[test]
+fn str_format_of_a_literal_is_the_fstring_it_stands_for() {
+    assert_eq!(fstring_sx("'a'.format()\n"), "'a'");
+    assert_eq!(
+        fstring_sx("'a{}b{n!r:>5}'.format(x, n=y)\n"),
+        "(+ (+ 'a' (call <format> x '' '')) (+ 'b' (call <format> y 'r' '>5')))"
+    );
+    assert_eq!(
+        fstring_sx("'{0}{0}{1}'.format(x, 1)\n"),
+        "(+ (+ (call <format> x '' '') (call <format> x '' '')) (call <format> 1 '' ''))"
+    );
+    // a call on the result, and a template that is not a literal, stay calls
+    assert_eq!(
+        fstring_sx("'{}'.format(x).upper()\n"),
+        "(call (. (call <format> x '' '') upper))"
+    );
+    assert_eq!(fstring_sx("t.format(x)\n"), "(call (. t format) x)");
+}
+
+#[test]
+fn str_format_refuses_a_bad_template_or_order() {
+    let cases = [
+        ("'{}'.format()\n", "Replacement index 0 out of range"),
+        ("'{a}'.format(b=1)\n", "KeyError: 'a'"),
+        ("'{} {0}'.format(1)\n", "cannot switch"),
+        ("'{0.x}'.format(1)\n", "not supported yet"),
+        ("'{0}{0}'.format(f())\n", "used once, in order"),
+        ("'{1}{0}'.format(f(), g())\n", "used once, in order"),
+    ];
+    for (src, want) in cases {
+        let err = src_parse(src).expect_err(src).to_string();
+        assert!(err.contains(want), "{src:?}: {err}");
+    }
+    assert!(src_parse("'{}{}'.format(f(), g())\n").is_ok());
+}
+
+#[test]
 fn an_fstring_field_is_parsed_in_place() {
     // A tuple, a call and a conditional; imports resolve inside a field.
     assert_eq!(

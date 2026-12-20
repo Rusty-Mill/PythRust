@@ -26,35 +26,14 @@ impl<'a> Parser<'a> {
                 FPiece::Field(field) => self.format_call(field)?,
             });
         }
-        if parts.is_empty() {
-            return Ok(str_expr("", span));
-        }
-        while parts.len() > 1 {
-            parts = join_pairs(parts, span)?;
-        }
-        Ok(parts.remove(0))
+        join_parts(parts, span)
     }
 
-    /// `<format>(value, conv, spec)`.
+    /// `<format>(value, conv, spec)` for a field.
     fn format_call(&mut self, field: &'a FField) -> Result<Expr> {
         let value = self.field_value(field)?;
         let conv = field.conv.map_or(String::new(), String::from);
-        let args = vec![
-            value,
-            str_expr(&conv, field.span),
-            str_expr(&field.spec, field.span),
-        ];
-        let func = Box::new(Expr {
-            kind: ExprKind::Name(FORMAT.to_string()),
-            span: field.span,
-        });
-        bounded(Expr {
-            kind: ExprKind::Call {
-                func,
-                args: args.into_iter().map(positional).collect(),
-            },
-            span: field.span,
-        })
+        format_expr(value, &conv, &field.spec, field.span)
     }
 
     /// The field's expression: its own tokens parsed in place, so imports
@@ -84,6 +63,33 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// `<format>(value, conv, spec)`: one field, shared with `str.format`.
+pub(super) fn format_expr(value: Expr, conv: &str, spec: &str, span: Span) -> Result<Expr> {
+    let args = vec![value, str_expr(conv, span), str_expr(spec, span)];
+    let func = Box::new(Expr {
+        kind: ExprKind::Name(FORMAT.to_string()),
+        span,
+    });
+    bounded(Expr {
+        kind: ExprKind::Call {
+            func,
+            args: args.into_iter().map(positional).collect(),
+        },
+        span,
+    })
+}
+
+/// The parts added left to right as a balanced tree; none is `""`.
+pub(super) fn join_parts(mut parts: Vec<Expr>, span: Span) -> Result<Expr> {
+    if parts.is_empty() {
+        return Ok(str_expr("", span));
+    }
+    while parts.len() > 1 {
+        parts = join_pairs(parts, span)?;
+    }
+    Ok(parts.remove(0))
+}
+
 fn positional(value: Expr) -> Arg {
     Arg {
         name: None,
@@ -92,7 +98,7 @@ fn positional(value: Expr) -> Arg {
     }
 }
 
-fn str_expr(text: &str, span: Span) -> Expr {
+pub(super) fn str_expr(text: &str, span: Span) -> Expr {
     Expr {
         kind: ExprKind::Str(text.to_string()),
         span,

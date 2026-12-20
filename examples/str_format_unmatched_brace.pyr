@@ -1,0 +1,6 @@
+# deviation: an unmatched brace is a compile error here; CPython raises ValueError as the call runs (D217).
+# expect-exit: 1
+# expect-error: Single '}' encountered in format string
+
+print("before")
+print("a}".format(1))

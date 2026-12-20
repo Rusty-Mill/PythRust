@@ -1,0 +1,6 @@
+# deviation: a missing positional argument is a compile error here; CPython raises IndexError as the call runs (D217).
+# expect-exit: 1
+# expect-error: Replacement index 1 out of range for positional args tuple
+
+print("before")
+print("{} {}".format(1))

@@ -1,0 +1,44 @@
+# str.format on a string literal: auto and manual numbering, keywords, conversions, specs.
+x = 5
+s = "héllo"
+f = 2.5
+b = True
+xs = ["a", "b"]
+print("".format())
+print("plain".format())
+print("{{braces}} and {{{}}}".format(x))
+print("{} {} {} {} {}".format(x, s, f, b, None))
+print("{0} {1} {0}".format(x, s))
+print("{1} {0}".format("first", "second"))
+print("{name} is {age}".format(name="Zoë", age=41))
+print("{age} {name} {age}".format(name="Zoë", age=41))
+print("{} {n}".format(1, n=2))
+print("{!s} {!r} {!r} {!r}".format(s, s, xs, f))
+print("{:>6}|{:<6}|{:^6}|{:*^7}".format(x, x, x, x))
+print("{:+d} {:05d} {:,} {:_} {:#x} {:#b} {:o}".format(x, x, 1234567, 1234567, 255, 5, 64))
+print("{:.2f} {:10.3e} {:g} {:%} {:08.2f}".format(f, f, f, 0.25, -f))
+print("{:>9} {:.2} {:^9}".format(s, s, s))
+print("{0:>3}".format("a"))
+print("{x!r:>8}".format(x=s))
+print("{:>5}".format(True), "{}".format(True))
+print("{} {}".format(x + 1, f * 2))
+print("{}".format("a" + "b"), "{}{}".format("é", len(s)))
+print("{} {} {}".format(1, 2, 3))
+# a pure argument may be repeated and reordered
+n = 7
+print("{0}{0}{1}{0}".format(n, "z"))
+print("{b}{a}".format(a=1, b=2))
+# an unused argument is allowed
+print("{}".format(1, 2, 3))
+print("{}".format(x, unused=9))
+# a method on the result
+print("{} {}".format(1, 2).upper())
+# an unannotated function's call is checked per use
+def pad(v):
+    return "[{:>6}]".format(v)
+
+print(pad(42), pad("ab"), pad(1.5), pad(True))
+def both(v, w):
+    return "{} and {!r}".format(v, w)
+
+print(both(1, "one"), both("two", 2.5), both([1], (2, 3)))
