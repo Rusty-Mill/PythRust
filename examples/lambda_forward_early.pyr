@@ -1,0 +1,14 @@
+# expect-exit: 1
+
+def run() -> int:
+    thunk = lambda: target()
+    first = thunk()
+
+    def target() -> int:
+        return 7
+
+    return first + thunk()
+
+
+print("before")
+print(run())

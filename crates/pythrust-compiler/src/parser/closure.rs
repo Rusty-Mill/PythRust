@@ -38,7 +38,7 @@ impl Parser<'_> {
         start: usize,
     ) -> Result<()> {
         check_nonlocal_order(params, body)?;
-        let (nested, in_blocks) = extract(body)?;
+        let (nested, in_blocks) = extract(body, &self.lifted[start..])?;
         reject_def_of_nonlocal(nested.iter().chain(&in_blocks), body)?;
         reject_except_of_nonlocal(body)?;
         if !self.in_func {
@@ -318,7 +318,7 @@ const TEMPERED: &str = "a closure inside a tempered function is not supported ye
 /// def>` where they stood (D215 (7)), CPython's meaning: a def in a block,
 /// one that names itself as a value, and one used before its `def` or by an
 /// earlier sibling (D215 (8)), whose name is then a cell.
-fn extract(body: &mut Block) -> Result<(Vec<FuncDef>, Vec<FuncDef>)> {
+fn extract(body: &mut Block, lifted: &[Stmt]) -> Result<(Vec<FuncDef>, Vec<FuncDef>)> {
     let mut top = Vec::new();
     let mut rest = Vec::new();
     for stmt in std::mem::take(body) {
@@ -335,7 +335,7 @@ fn extract(body: &mut Block) -> Result<(Vec<FuncDef>, Vec<FuncDef>)> {
     }
     let mut block = Vec::new();
     lift_in_blocks(&mut rest, &mut block);
-    let values = value_defs(&rest, &top, &block);
+    let values = value_defs(&rest, &top, &block, lifted);
     let mut direct = Vec::new();
     let mut dropped = BTreeSet::new();
     for (at, def) in top {
@@ -364,8 +364,13 @@ fn extract(body: &mut Block) -> Result<(Vec<FuncDef>, Vec<FuncDef>)> {
 
 /// The top-level defs that must be variables: each reads its own name other
 /// than to call it, or is read before its `def` starts, in `rest` or in
-/// another def's body (names a def binds itself are not counted).
-fn value_defs(rest: &Block, top: &[(usize, FuncDef)], block: &[FuncDef]) -> BTreeSet<String> {
+/// another def's or lambda's body (names it binds itself are not counted).
+fn value_defs(
+    rest: &Block,
+    top: &[(usize, FuncDef)],
+    block: &[FuncDef],
+    lifted: &[Stmt],
+) -> BTreeSet<String> {
     let starts: BTreeMap<&str, usize> = top
         .iter()
         .map(|(_, d)| (d.name.name.as_str(), d.span.start))
@@ -391,7 +396,12 @@ fn value_defs(rest: &Block, top: &[(usize, FuncDef)], block: &[FuncDef]) -> BTre
         }
     };
     note(name_uses_in(rest), None);
-    for def in top.iter().map(|(_, d)| d).chain(block) {
+    // Lambdas already lifted from `rest` read names as it does (D215 (8)).
+    let lambdas = lifted.iter().filter_map(|s| match &s.kind {
+        StmtKind::FuncDef(d) => Some(d),
+        _ => None,
+    });
+    for def in top.iter().map(|(_, d)| d).chain(block).chain(lambdas) {
         note(name_uses_in(&def.body), Some(def));
     }
     found

@@ -1,0 +1,16 @@
+# deviation: a top-level nested def and a def in a block with the same name is a named error (D215 (7)); CPython rebinds.
+# expect-exit: 1
+# expect-error: `g` is a nested `def` and also assigned or a parameter
+
+def f(flag: bool) -> int:
+    def g() -> int:
+        return 1
+
+    if flag:
+        def g() -> int:
+            return 2
+
+    return g()
+
+
+print(f(True), f(False))
