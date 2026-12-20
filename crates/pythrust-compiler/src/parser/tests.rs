@@ -2424,6 +2424,8 @@ fn an_fstring_field_must_be_one_expression() {
 fn a_wide_fstring_parses() {
     let src = format!("x = 1\ny = f'{}'\n", "{x}".repeat(2000));
     assert!(src_parse(&src).is_ok());
+}
+
 // `del NAME` of a captured name (step 6-3b-2b-2, D215 (6)).
 
 #[test]
