@@ -1729,3 +1729,17 @@ fn an_empty_cell_is_free_in_a_capture_and_unbound_in_its_owner() {
     let top = "def pick() -> int:\n    def get() -> int:\n        return x\n    first = get()\n    x = 5\n    return first + x\nprint(pick())\n";
     assert_eq!(fails_src(top), free);
 }
+
+#[test]
+fn a_lambda_reading_a_def_early_stops_with_the_free_variable_error_and_late_returns() {
+    let free = "NameError: cannot access free variable 'target' where it is not associated with a value in enclosing scope";
+    let run = |early: bool| {
+        format!(
+            "def run(early: bool) -> int:\n    thunk = lambda: target()\n    if early:\n        thunk()\n    \
+             def target() -> int:\n        return 7\n    return thunk()\nprint(run({}))\n",
+            if early { "True" } else { "False" }
+        )
+    };
+    assert_eq!(fails_src(&run(true)), free);
+    assert_eq!(ok_src(&run(false)), "7\n");
+}
