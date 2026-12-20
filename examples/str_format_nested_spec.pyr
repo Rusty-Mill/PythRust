@@ -1,4 +1,4 @@
-# deviation: a nested format spec (`{:{w}}`) is not supported yet in str.format either (D217).
+# deviation: a nested format spec (`{:{w}}`) is not supported yet in str.format either (D220).
 # expect-exit: 1
 # expect-error: a nested format spec
 

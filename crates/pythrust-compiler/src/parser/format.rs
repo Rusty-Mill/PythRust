@@ -1,4 +1,4 @@
-//! `"...".format(...)` on a string literal (D217, D48): the parser writes
+//! `"...".format(...)` on a string literal (D220, D48): the parser writes
 //! it as the f-string it would be, so the checker, the interpreter and
 //! the native backend reuse the f-string engine and see no `str.format`:
 //!

@@ -1,4 +1,4 @@
-# deviation: the `!a` conversion is not supported yet in str.format either (D217).
+# deviation: the `!a` conversion is not supported yet in str.format either (D220).
 # expect-exit: 1
 # expect-error: not supported yet
 

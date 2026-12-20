@@ -1590,7 +1590,7 @@ fn check_args(args: &[Arg]) -> Result<()> {
     Ok(())
 }
 
-/// `"..."` of a `"...".format` callee: `str.format` of a literal (D217).
+/// `"..."` of a `"...".format` callee: `str.format` of a literal (D220).
 fn format_template(func: &Expr) -> Option<&str> {
     let ExprKind::Attr { value, attr } = &func.kind else {
         return None;

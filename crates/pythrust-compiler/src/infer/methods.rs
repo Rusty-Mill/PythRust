@@ -241,7 +241,7 @@ impl Checker {
         }
         if name == "format" && matches!(self.subst.resolve(&receiver), Type::Str) {
             let msg = "`str.format` needs a string literal as its template; a variable or a call \
-                       is not supported yet (D217)"
+                       is not supported yet (D220)"
                 .to_string();
             return Err(error(attr.span, msg));
         }

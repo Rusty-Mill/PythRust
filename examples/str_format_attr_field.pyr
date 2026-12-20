@@ -1,4 +1,4 @@
-# deviation: a field's attribute or index (`{0.real}`, `{0[1]}`) is not supported yet (D217).
+# deviation: a field's attribute or index (`{0.real}`, `{0[1]}`) is not supported yet (D220).
 # expect-exit: 1
 # expect-error: not supported yet
 

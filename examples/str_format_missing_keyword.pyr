@@ -1,4 +1,4 @@
-# deviation: a missing keyword argument is a compile error here; CPython raises KeyError as the call runs (D217).
+# deviation: a missing keyword argument is a compile error here; CPython raises KeyError as the call runs (D220).
 # expect-exit: 1
 # expect-error: KeyError: 'b'
 

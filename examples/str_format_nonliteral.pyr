@@ -1,4 +1,4 @@
-# deviation: str.format needs a string literal as its template (D217, D48); CPython accepts any str.
+# deviation: str.format needs a string literal as its template (D220, D48); CPython accepts any str.
 # expect-exit: 1
 # expect-error: a string literal
 

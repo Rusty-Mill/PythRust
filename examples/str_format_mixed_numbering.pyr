@@ -1,4 +1,4 @@
-# deviation: mixing automatic and manual numbering is a compile error here; CPython raises ValueError as the call runs (D217).
+# deviation: mixing automatic and manual numbering is a compile error here; CPython raises ValueError as the call runs (D220).
 # expect-exit: 1
 # expect-error: cannot switch from automatic field numbering to manual field specification
 

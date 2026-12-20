@@ -1,4 +1,4 @@
-# deviation: a spec the type refuses is a compile error, where CPython raises ValueError as the f-string runs (D217).
+# deviation: a spec the type refuses is a compile error, where CPython raises ValueError as the f-string runs (D219).
 # expect-exit: 1
 # expect-error: Precision not allowed in integer format specifier
 

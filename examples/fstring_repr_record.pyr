@@ -1,4 +1,4 @@
-# `{p!r}` of a record: `run` prints it, `build` names it a gap (D217).
+# `{p!r}` of a record: `run` prints it, `build` names it a gap (D219).
 from dataclasses import dataclass
 
 @dataclass(frozen=True)

@@ -1,4 +1,4 @@
-//! f-strings (D217): `f"text {expr!r:spec} text"`, one token whose pieces
+//! f-strings (D219): `f"text {expr!r:spec} text"`, one token whose pieces
 //! are literal text and fields. A field's expression is lexed on its own,
 //! with spans moved to where it stands, so the parser reads it like any
 //! other expression.
