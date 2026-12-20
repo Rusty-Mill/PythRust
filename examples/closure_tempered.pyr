@@ -1,0 +1,27 @@
+# A nested def in a `temper def` is tempered itself (D202, D210): fully annotated, called by name.
+temper def values(xs: list[int]) -> int:
+    def total() -> int:
+        return sum(xs)
+
+    return total()
+
+
+temper def scaled(n: int) -> int:
+    k = n * 2
+
+    def f(x: int) -> int:
+        return x + k
+
+    return f(1) + f(2)
+
+
+temper def rec(n: int) -> int:
+    def go(k: int) -> int:
+        if k <= 0:
+            return 0
+        return n + go(k - 1)
+
+    return go(n)
+
+
+print(values([1, 2]), scaled(3), rec(3))

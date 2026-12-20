@@ -1,0 +1,16 @@
+# deviation: a cell shared with a tempered function needs native closures (D210, step 6-3c); CPython runs the loosened program.
+# expect-exit: 1
+# expect-error: a variable a closure shares with its tempered function (a cell) needs native closures (step 6-3c): `count`
+
+temper def counter(n: int) -> int:
+    count = 0
+
+    def bump() -> int:
+        nonlocal count
+        count += 1
+        return count
+
+    return bump() + n
+
+
+print(counter(1))

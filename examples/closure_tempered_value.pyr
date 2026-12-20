@@ -1,0 +1,13 @@
+# deviation: a tempered function cannot make a closure value (D197, D210); CPython runs the loosened program.
+# expect-exit: 1
+# expect-error: a tempered function cannot make a closure value yet; call the closure by name
+
+temper def pick(n: int) -> int:
+    def f(x: int) -> int:
+        return x + n
+
+    g = f
+    return g(1)
+
+
+print(pick(1))

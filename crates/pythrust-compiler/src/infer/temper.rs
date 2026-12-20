@@ -30,7 +30,8 @@ pub(super) fn check(defs: &[&FuncDef], types: &Types) -> Result<()> {
 /// D1: each parameter, then the return, has a complete annotation.
 fn signature(f: &FuncDef, types: &Types) -> Result<()> {
     let name = &f.name.name;
-    for p in &f.params {
+    // A capture takes its type from the enclosing function (D210).
+    for p in f.params.iter().filter(|p| !f.is_capture(p)) {
         let param = &p.name.name;
         let what = match &p.annotation {
             None => format!("tempered `{name}` must annotate parameter `{param}`"),

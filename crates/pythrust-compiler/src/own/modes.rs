@@ -157,10 +157,19 @@ pub(super) fn func(def: &FuncDef, summary: &Summary) -> Result<()> {
             Mode::Owned => "owned",
             Mode::Mut | Mode::Read => "mut",
         };
-        let message = format!(
-            "{prefix}`{}` {verb} `{name}`{how}; write `{word} {name}`",
-            def.name.name
-        );
+        // A capture has no written mode to change (D210): the fix is a parameter.
+        let message = if def.is_capture(p) {
+            let outer = crate::ast::source_name(&def.name.name);
+            format!(
+                "{prefix}closure `{outer}` {verb} captured `{name}`{how}; \
+                 pass it as a parameter, written `{word} {name}`"
+            )
+        } else {
+            format!(
+                "{prefix}`{}` {verb} `{name}`{how}; write `{word} {name}`",
+                def.name.name
+            )
+        };
         return Err(Diagnostic {
             span: p.name.span,
             message,

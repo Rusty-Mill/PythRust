@@ -682,6 +682,7 @@ const NATIVE: &[&str] = &[
     "tasks_unmarked_walk",
     "tasks_values",
     "tempered",
+    "closure_tempered",
     "tuple_loops",
     "tuple_ordering",
     "tuple_scalar_return",

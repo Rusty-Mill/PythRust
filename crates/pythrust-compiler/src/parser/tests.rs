@@ -987,7 +987,7 @@ fn def_in_a_block_keeps_the_named_errors_of_a_top_def() {
         err(&format!(
             "temper def f ( ) : NL INDENT {block}{tail} DEDENT"
         )),
-        "a closure inside a tempered function is not supported yet (step 6-3b-2)"
+        "a `def` in a block of a tempered function is not supported yet (step 6-3b-2c)"
     );
     let nonlocal = "def f():\n    x = 1\n    def h():\n        nonlocal x\n        if x:\n            def x():\n                pass\n    h()\n";
     let m = src_parse(nonlocal)
@@ -2457,4 +2457,22 @@ fn a_lambda_may_read_a_comprehension_variable_or_a_lambda_parameter() {
     for src in [comp, nested] {
         assert!(src_parse(src).is_ok(), "{src}: {:?}", src_parse(src).err());
     }
+}
+
+// Nested defs in a `temper def` (step 6-3b-2c, D210).
+
+#[test]
+fn a_tempered_function_may_call_a_nested_def_that_captures() {
+    let src = "temper def f(n: int) -> int:\n    def g(x: int) -> int:\n        return x + n\n    return g(1)\n";
+    let m = src_parse(src).expect("parses");
+    let tempered = format!("{m:?}").matches("Tempered").count();
+    assert_eq!(tempered, 2, "the nested def is tempered too");
+}
+
+#[test]
+fn a_tempered_function_refuses_cells_and_closure_values() {
+    let cell = "temper def f() -> int:\n    c = 0\n    def g() -> int:\n        nonlocal c\n        c += 1\n        return c\n    return g()\n";
+    let value = "temper def f(n: int) -> int:\n    def g(x: int) -> int:\n        return x + n\n    h = g\n    return h(1)\n";
+    assert!(src_err(cell).contains("(a cell) needs native closures"));
+    assert!(src_err(value).contains("cannot make a closure value"));
 }

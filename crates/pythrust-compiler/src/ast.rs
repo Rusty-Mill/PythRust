@@ -215,6 +215,14 @@ pub struct FuncDef {
     pub span: Span,
 }
 
+impl FuncDef {
+    /// Whether `p` is a capture the parser prepended to a closure's
+    /// parameters (D201): it carries the def's own span, no source does.
+    pub fn is_capture(&self, p: &Param) -> bool {
+        p.span == self.span && p.annotation.is_none()
+    }
+}
+
 /// A frozen record (step 4, D129-D136): `@dataclass(frozen=True)
 /// class NAME:` with annotated fields, at a module's top level. Its
 /// methods follow it in the module's body as `def`s named by
