@@ -1,4 +1,4 @@
-//! f-strings (D217): the parser writes `f"a{x!r:>5}b"` as plain AST, so
+//! f-strings (D219): the parser writes `f"a{x!r:>5}b"` as plain AST, so
 //! no later stage knows f-strings exist:
 //!
 //! ```text

@@ -2372,7 +2372,7 @@ fn a_capture_bound_once_before_the_closure_is_accepted() {
     }
 }
 
-// f-strings (D217): the parser writes them as `+` of literals and
+// f-strings (D219): the parser writes them as `+` of literals and
 // `<format>(value, conv, spec)` calls.
 
 fn fstring_sx(src: &str) -> String {

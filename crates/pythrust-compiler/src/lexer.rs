@@ -1184,7 +1184,7 @@ mod tests {
         assert_err("RB'x'", 0, 2, "string prefix 'RB'");
     }
 
-    // ---- f-strings (D217) ----
+    // ---- f-strings (D219) ----
 
     fn lit(s: &str) -> FPiece {
         FPiece::Lit(s.to_string())

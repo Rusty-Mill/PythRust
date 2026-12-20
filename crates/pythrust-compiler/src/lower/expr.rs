@@ -971,7 +971,7 @@ impl<'a> FnBuilder<'_, 'a> {
         }
     }
 
-    /// An f-string's field `<format>(value, conv, spec)` (D217): the
+    /// An f-string's field `<format>(value, conv, spec)` (D219): the
     /// value as `str` or `repr` shows it, then the spec's layout; a
     /// number or string with a spec goes to the runtime's formatter.
     fn format_field(&mut self, args: &[Arg], ops: &[Operand], span: Span) -> Result<Operand> {

@@ -38,7 +38,7 @@ pub(super) enum Builtin {
     /// `enumerate` and `zip`: the interpreter steps them (`Interp::lazy`).
     Enumerate,
     Zip,
-    /// An f-string's field (D217): `Interp::format`.
+    /// An f-string's field (D219): `Interp::format`.
     Format,
     Exception(ExcKind),
     /// A module function; the interpreter calls it (`Interp::std`).

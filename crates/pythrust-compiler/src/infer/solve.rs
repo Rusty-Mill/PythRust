@@ -83,7 +83,7 @@ pub(super) enum Need {
         value: Type,
         nested: bool,
     },
-    /// An f-string field `{value!conv:spec}` (D217): with a `conv`, the
+    /// An f-string field `{value!conv:spec}` (D219): with a `conv`, the
     /// spec formats the `str` it gives; without one, a spec needs an
     /// `int`, `bool`, `float` or `str` it suits, and an empty spec is
     /// `str(value)`.
