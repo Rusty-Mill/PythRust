@@ -198,6 +198,14 @@ pub(super) fn desugar(template: &str, args: &[Arg], span: Span) -> Result<Expr> 
     }
     let impure: Vec<bool> = args.iter().map(|a| !is_plain(&a.value)).collect();
     check_order(&uses, &impure).map_err(|msg| error(span, msg))?;
+    if let Some(unused) = args
+        .iter()
+        .enumerate()
+        .find(|(i, a)| !uses.contains(i) && !is_literal(&a.value))
+    {
+        let msg = "str.format: an unused argument that is not a literal is not supported yet";
+        return Err(error(unused.1.span, msg));
+    }
     join_parts(parts, span)
 }
 
@@ -222,10 +230,15 @@ fn arg_index(slot: &Slot, args: &[Arg]) -> std::result::Result<usize, String> {
 
 /// A name or a literal: reading it again has no effect.
 fn is_plain(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Name(_)) || is_literal(e)
+}
+
+/// A literal: nothing to resolve, so an argument that is dropped loses
+/// no diagnostic (a dropped name would lose its undefined-name error).
+fn is_literal(e: &Expr) -> bool {
     matches!(
         e.kind,
-        ExprKind::Name(_)
-            | ExprKind::Int(_)
+        ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Str(_)
             | ExprKind::Bool(_)

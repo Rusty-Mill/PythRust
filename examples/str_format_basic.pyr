@@ -28,7 +28,7 @@ print("{} {} {}".format(1, 2, 3))
 n = 7
 print("{0}{0}{1}{0}".format(n, "z"))
 print("{b}{a}".format(a=1, b=2))
-# an unused argument is allowed
+# an unused literal argument is allowed
 print("{}".format(1, 2, 3))
 print("{}".format(x, unused=9))
 # a method on the result

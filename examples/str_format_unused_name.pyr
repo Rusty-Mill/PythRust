@@ -1,0 +1,6 @@
+# deviation: an unused argument that is not a literal is refused (D217): dropping it would hide its name resolution; CPython evaluates it.
+# expect-exit: 1
+# expect-error: unused argument
+
+print("before")
+print("literal".format(missing_name))

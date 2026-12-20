@@ -2421,6 +2421,8 @@ fn str_format_refuses_a_bad_template_or_order() {
         ("'{a}'.format(b=1)\n", "KeyError: 'a'"),
         ("'{} {0}'.format(1)\n", "cannot switch"),
         ("'{0.x}'.format(1)\n", "not supported yet"),
+        ("'x'.format(missing_name)\n", "unused argument"),
+        ("'{}'.format(1, y)\n", "unused argument"),
         ("'{0}{0}'.format(f())\n", "used once, in order"),
         ("'{1}{0}'.format(f(), g())\n", "used once, in order"),
     ];
@@ -2429,6 +2431,8 @@ fn str_format_refuses_a_bad_template_or_order() {
         assert!(err.contains(want), "{src:?}: {err}");
     }
     assert!(src_parse("'{}{}'.format(f(), g())\n").is_ok());
+    // an unused literal has nothing to resolve
+    assert!(src_parse("'{}'.format(1, 'a', 2.5, True, None, k=3)\n").is_ok());
 }
 
 #[test]
