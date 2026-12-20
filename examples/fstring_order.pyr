@@ -1,0 +1,21 @@
+# Fields evaluate left to right, each once: expression, then conversion, then spec.
+calls = [0]
+
+def tick(label: str) -> int:
+    calls[0] += 1
+    print("eval", label, calls[0])
+    return calls[0]
+
+def name(label: str) -> str:
+    print("name", label)
+    return label
+
+print(f"{tick('a')} {tick('b'):>3} {name('c')!r} {tick('d'):03d}")
+text = f"{name('x')}{name('y')}" + f"{name('z')}"
+print(text)
+items = [f"{tick('loop')}:{i}" for i in range(3)]
+print(items)
+try:
+    print(f"{int('nope')} {tick('never')}")
+except ValueError as e:
+    print("caught", e, calls[0])

@@ -1,0 +1,5 @@
+# deviation: the integer type `c` is not supported yet (D217); CPython accepts it.
+# expect-exit: 1
+# expect-error: format code 'c' is not supported yet
+
+print(f"{65:c}")

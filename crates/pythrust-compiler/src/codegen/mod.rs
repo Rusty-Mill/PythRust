@@ -242,6 +242,9 @@ enum Rt {
     StrFind,
     StrCount,
     StrCase,
+    FmtInt,
+    FmtFloat,
+    FmtStr,
     StrOrd,
     StrChr,
     SeqFsum,
@@ -253,7 +256,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 125] = [
+    const ALL: [Rt; 128] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -371,6 +374,9 @@ impl Rt {
         Rt::StrFind,
         Rt::StrCount,
         Rt::StrCase,
+        Rt::FmtInt,
+        Rt::FmtFloat,
+        Rt::FmtStr,
         Rt::StrOrd,
         Rt::StrChr,
         Rt::SeqFsum,
@@ -491,6 +497,9 @@ impl Rt {
             Rt::StrFind => "pt_str_find",
             Rt::StrCount => "pt_str_count",
             Rt::StrCase => "pt_str_case",
+            Rt::FmtInt => "pt_fmt_int",
+            Rt::FmtFloat => "pt_fmt_float",
+            Rt::FmtStr => "pt_fmt_str",
             Rt::StrOrd => "pt_str_ord",
             Rt::StrChr => "pt_str_chr",
             Rt::SeqFsum => "pt_seq_fsum",
@@ -606,6 +615,9 @@ impl Rt {
             Rt::StrFind => (vec![ptr, ptr, I8, I8, ptr, ptr, ptr, ptr], Some(I64)),
             Rt::StrCount => (vec![ptr, ptr], Some(I64)),
             Rt::StrCase => (vec![ptr, I8], Some(ptr)),
+            Rt::FmtInt => (vec![I64, ptr], Some(ptr)),
+            Rt::FmtFloat => (vec![F64, ptr], Some(ptr)),
+            Rt::FmtStr => (vec![ptr, ptr], Some(ptr)),
             Rt::StrOrd => (vec![ptr], Some(I64)),
             Rt::StrChr => (vec![I64, ptr, ptr, ptr, ptr], Some(ptr)),
             Rt::SeqFsum => (vec![ptr, F64], Some(F64)),

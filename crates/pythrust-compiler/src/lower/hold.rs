@@ -184,6 +184,8 @@ fn std_changes_lists(f: StdFn) -> bool {
         | StdFn::Count
         | StdFn::Upper
         | StdFn::Lower
+        | StdFn::Format
+        | StdFn::Repr
         | StdFn::Ord
         | StdFn::Chr
         | StdFn::FloatSum

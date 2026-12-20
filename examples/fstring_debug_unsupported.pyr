@@ -1,0 +1,6 @@
+# deviation: the `=` debug form `{x=}` is not supported yet (D217); CPython accepts it.
+# expect-exit: 1
+# expect-error: the `=` debug form of an f-string is not supported yet
+
+x = 5
+print(f"{x=}")

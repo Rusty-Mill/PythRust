@@ -15,6 +15,8 @@
 pub mod ast;
 pub mod diag;
 pub mod exc;
+#[path = "../../pythrust-rt/src/fmt.rs"]
+pub mod fmt;
 pub mod ir;
 #[path = "../../pythrust-rt/src/slice.rs"]
 mod slice;

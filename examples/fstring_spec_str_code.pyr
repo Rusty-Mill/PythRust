@@ -1,0 +1,7 @@
+# deviation: a spec the type refuses is a compile error, where CPython raises ValueError as the f-string runs (D217).
+# expect-exit: 1
+# expect-error: Unknown format code 'd' for object of type 'str'
+
+print("before")
+name = "ada"
+print(f"{name:d}")
