@@ -1167,7 +1167,9 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::RParen)?;
         check_args(&args)?;
         if let Some(template) = format_template(&func) {
-            return format::desugar(template, &args, self.span_from(func.span));
+            let template = template.to_string();
+            let span = self.span_from(func.span);
+            return self.str_format(&template, args, span);
         }
         let call = Expr {
             span: self.span_from(func.span),

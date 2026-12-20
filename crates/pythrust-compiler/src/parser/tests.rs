@@ -2415,24 +2415,22 @@ fn str_format_of_a_literal_is_the_fstring_it_stands_for() {
 }
 
 #[test]
-fn str_format_refuses_a_bad_template_or_order() {
+fn str_format_refuses_a_bad_template_and_lifts_effectful_arguments() {
     let cases = [
         ("'{}'.format()\n", "Replacement index 0 out of range"),
         ("'{a}'.format(b=1)\n", "KeyError: 'a'"),
         ("'{} {0}'.format(1)\n", "cannot switch"),
         ("'{0.x}'.format(1)\n", "not supported yet"),
-        ("'x'.format(missing_name)\n", "unused argument"),
-        ("'{}'.format(1, y)\n", "unused argument"),
-        ("'{0}{0}'.format(f())\n", "used once, in order"),
-        ("'{1}{0}'.format(f(), g())\n", "used once, in order"),
     ];
     for (src, want) in cases {
         let err = src_parse(src).expect_err(src).to_string();
         assert!(err.contains(want), "{src:?}: {err}");
     }
-    assert!(src_parse("'{}{}'.format(f(), g())\n").is_ok());
-    // an unused literal has nothing to resolve
-    assert!(src_parse("'{}'.format(1, 'a', 2.5, True, None, k=3)\n").is_ok());
+    // an argument that is not a name or literal is evaluated by a lifted call, once and first
+    let lifted = |src: &str| src_parse(src).unwrap().body.len();
+    assert_eq!(lifted("'{}'.format(x)\n"), 1);
+    assert_eq!(lifted("'{0}{0}'.format(f())\n"), 2);
+    assert_eq!(lifted("'x'.format(y)\n"), 2);
 }
 
 #[test]

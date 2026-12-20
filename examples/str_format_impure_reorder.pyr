@@ -1,9 +1,0 @@
-# deviation: an argument with side effects must be used once, in order (D217); CPython evaluates every argument once, left to right.
-# expect-exit: 1
-# expect-error: used once, in order
-
-def f() -> int:
-    print("f")
-    return 1
-
-print("{0} {0}".format(f()))

@@ -7,14 +7,21 @@
 //! ```
 //!
 //! The template is a literal so each field's spec can be read against
-//! its argument's static type, as an f-string's is. There is no temporary
-//! in the AST, so an argument written twice is evaluated twice: that is
-//! only allowed for a name or a literal, and when any argument has side
-//! effects every use must follow the call's own order (see [`check_order`]).
+//! its argument's static type, as an f-string's is.
+//!
+//! CPython evaluates every argument once, left to right, before it
+//! formats any field. When the arguments are only names (each used) and
+//! literals, nothing can run between a read and a format, so the fields
+//! are written in place. With any other argument, the call is lifted as a
+//! lambda is (D195): a hidden def `<format>`s its parameters and is called
+//! with the arguments, so they evaluate once, in order, before formatting.
 
-use super::error;
+use super::depth::bounded;
 use super::fstring::{format_expr, join_parts, str_expr};
-use crate::ast::{Arg, Expr, ExprKind};
+use super::{error, Parser};
+use crate::ast::{
+    comp_name, Arg, Expr, ExprKind, FuncDef, Ident, Mode, Param, ParamMode, Stmt, StmtKind,
+};
 use crate::diag::Result;
 use crate::span::Span;
 
@@ -180,33 +187,89 @@ fn slot(name: &str, numbering: &mut Numbering) -> std::result::Result<Slot, Stri
     Err(format!("the field name `{name}` is not supported yet"))
 }
 
-/// `template.format(args)` as the f-string it stands for.
-pub(super) fn desugar(template: &str, args: &[Arg], span: Span) -> Result<Expr> {
-    let pieces = parse_template(template).map_err(|msg| error(span, msg))?;
-    let mut parts = Vec::with_capacity(pieces.len());
-    let mut uses = Vec::new();
-    for piece in &pieces {
+impl Parser<'_> {
+    /// `template.format(args)` as the f-string it stands for.
+    pub(super) fn str_format(
+        &mut self,
+        template: &str,
+        args: Vec<Arg>,
+        span: Span,
+    ) -> Result<Expr> {
+        let pieces = parse_template(template).map_err(|msg| error(span, msg))?;
+        let mut uses = Vec::new();
+        for piece in &pieces {
+            if let Piece::Field { slot, .. } = piece {
+                uses.push(arg_index(slot, &args).map_err(|msg| error(span, msg))?);
+            }
+        }
+        if in_place(&args, &uses) {
+            let parts = parts(&pieces, &uses, span, |i| args[i].value.clone())?;
+            return join_parts(parts, span);
+        }
+        let param = |i: usize| comp_name(&format!("arg{i}"), span.start);
+        let name = comp_name("format", span.start);
+        let value = |i: usize| Expr {
+            kind: ExprKind::Name(param(i)),
+            span,
+        };
+        let body = join_parts(parts(&pieces, &uses, span, value)?, span)?;
+        let ident = |name: String| Ident { name, span };
+        let params = (0..args.len())
+            .map(|i| Param {
+                mode: ParamMode::Read,
+                name: ident(param(i)),
+                span,
+                annotation: None,
+                default: None,
+            })
+            .collect();
+        self.lifted.push(Stmt {
+            kind: StmtKind::FuncDef(FuncDef {
+                mode: Mode::Loose,
+                name: ident(name.clone()),
+                params,
+                returns: None,
+                raises: Vec::new(),
+                body: vec![Stmt {
+                    kind: StmtKind::Return(Some(body)),
+                    span,
+                }],
+                span,
+            }),
+            span,
+        });
+        let func = Box::new(Expr {
+            kind: ExprKind::Name(name),
+            span,
+        });
+        let args = args.into_iter().map(|a| Arg { name: None, ..a }).collect();
+        bounded(Expr {
+            kind: ExprKind::Call { func, args },
+            span,
+        })
+    }
+}
+
+/// The template's parts, each field's value from `value(arg index)`.
+fn parts(
+    pieces: &[Piece],
+    uses: &[usize],
+    span: Span,
+    value: impl Fn(usize) -> Expr,
+) -> Result<Vec<Expr>> {
+    let mut fields = uses.iter();
+    let mut out = Vec::with_capacity(pieces.len());
+    for piece in pieces {
         match piece {
-            Piece::Lit(text) => parts.push(str_expr(text, span)),
-            Piece::Field { slot, conv, spec } => {
-                let index = arg_index(slot, args).map_err(|msg| error(span, msg))?;
-                uses.push(index);
+            Piece::Lit(text) => out.push(str_expr(text, span)),
+            Piece::Field { conv, spec, .. } => {
+                let index = fields.next().copied().unwrap_or_default();
                 let conv = conv.map_or(String::new(), String::from);
-                parts.push(format_expr(args[index].value.clone(), &conv, spec, span)?);
+                out.push(format_expr(value(index), &conv, spec, span)?);
             }
         }
     }
-    let impure: Vec<bool> = args.iter().map(|a| !is_plain(&a.value)).collect();
-    check_order(&uses, &impure).map_err(|msg| error(span, msg))?;
-    if let Some(unused) = args
-        .iter()
-        .enumerate()
-        .find(|(i, a)| !uses.contains(i) && !is_literal(&a.value))
-    {
-        let msg = "str.format: an unused argument that is not a literal is not supported yet";
-        return Err(error(unused.1.span, msg));
-    }
-    join_parts(parts, span)
+    Ok(out)
 }
 
 /// Where in the call a field's argument is written.
@@ -228,43 +291,19 @@ fn arg_index(slot: &Slot, args: &[Arg]) -> std::result::Result<usize, String> {
     }
 }
 
-/// A name or a literal: reading it again has no effect.
-fn is_plain(e: &Expr) -> bool {
-    matches!(e.kind, ExprKind::Name(_)) || is_literal(e)
-}
-
-/// A literal: nothing to resolve, so an argument that is dropped loses
-/// no diagnostic (a dropped name would lose its undefined-name error).
-fn is_literal(e: &Expr) -> bool {
-    matches!(
-        e.kind,
+/// Whether the fields can stand where the arguments are: every argument
+/// is a literal or a name that some field reads (an unread name would
+/// lose its name resolution).
+fn in_place(args: &[Arg], uses: &[usize]) -> bool {
+    args.iter().enumerate().all(|(i, a)| match a.value.kind {
+        ExprKind::Name(_) => uses.contains(&i),
         ExprKind::Int(_)
-            | ExprKind::Float(_)
-            | ExprKind::Str(_)
-            | ExprKind::Bool(_)
-            | ExprKind::None
-    )
-}
-
-/// CPython evaluates every argument once, left to right. Here a field's
-/// argument is evaluated where the field stands, so with any argument
-/// that is not plain (`impure`), the fields (`uses`: argument indexes in
-/// template order) must name arguments in the call's order, each at most
-/// once, and none of the impure ones may be left out. A call with only
-/// plain arguments may use them in any order and any number of times.
-fn check_order(uses: &[usize], impure: &[bool]) -> std::result::Result<(), &'static str> {
-    if !impure.contains(&true) {
-        return Ok(());
-    }
-    let in_order = uses.windows(2).all(|w| w[0] < w[1]);
-    let all_impure_used = (0..impure.len()).all(|i| !impure[i] || uses.contains(&i));
-    if in_order && all_impure_used {
-        return Ok(());
-    }
-    Err(
-        "str.format: arguments with side effects must each be used once, in order, \
-         by the template (not supported yet)",
-    )
+        | ExprKind::Float(_)
+        | ExprKind::Str(_)
+        | ExprKind::Bool(_)
+        | ExprKind::None => true,
+        _ => false,
+    })
 }
 
 #[cfg(test)]
@@ -342,19 +381,5 @@ mod tests {
             let msg = parse_template(template).unwrap_err();
             assert!(msg.contains("not supported yet"), "{template:?}: {msg}");
         }
-    }
-
-    #[test]
-    fn order_rules() {
-        // plain arguments: any order, any number of times
-        assert!(check_order(&[1, 0, 0], &[false, false]).is_ok());
-        // an impure argument forces call order, each once, none left out
-        assert!(check_order(&[0, 1], &[true, false]).is_ok());
-        assert!(check_order(&[0, 2], &[true, false, true]).is_ok());
-        assert!(check_order(&[0], &[true, false, true]).is_err());
-        assert!(check_order(&[1, 0], &[true, true]).is_err());
-        assert!(check_order(&[0, 0], &[true]).is_err());
-        assert!(check_order(&[], &[true]).is_err());
-        assert!(check_order(&[0], &[true, false]).is_ok());
     }
 }
