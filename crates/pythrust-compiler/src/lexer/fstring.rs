@@ -193,6 +193,7 @@ impl Lexer<'_> {
                 Some(b) if b == quote => {
                     return Err(error(self.rest_of(start), "f-string: expecting '}'"))
                 }
+                Some(b'\\') => self.pos += 2,
                 Some(_) => self.pos += 1,
             }
         }

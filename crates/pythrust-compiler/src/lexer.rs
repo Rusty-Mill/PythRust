@@ -1253,6 +1253,15 @@ mod tests {
     }
 
     #[test]
+    fn nested_fstring_spec_skips_escaped_quotes() {
+        let p = pieces(r#"f'{f"{1:\">3}"}'"#);
+        assert!(matches!(
+            field(&p[0]).tokens.first().map(|t| &t.kind),
+            Some(FStr(_))
+        ));
+    }
+
+    #[test]
     fn fstring_errors() {
         assert_err("f'a}b'", 0, 3, "single '}'");
         assert_err("f'{}'", 2, 4, "empty expression");
