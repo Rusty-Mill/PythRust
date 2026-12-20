@@ -621,7 +621,8 @@ impl<'a> Cx<'_, 'a> {
             | StmtKind::Break
             | StmtKind::Continue
             | StmtKind::Pass
-            | StmtKind::Nonlocal(_) => {}
+            | StmtKind::Nonlocal(_)
+            | StmtKind::DelName(_) => {}
         }
         out
     }

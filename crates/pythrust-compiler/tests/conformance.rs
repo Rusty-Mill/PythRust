@@ -531,6 +531,7 @@ const NATIVE: &[&str] = &[
     "conditional_expr",
     "default_eval_error",
     "dict_bool_key",
+    "repr_reads_table",
     "dict_changed_size",
     "dict_lookups",
     "dict_view_changed_size",
@@ -755,6 +756,18 @@ const NATIVE_GAPS: &[(&str, &str)] = &[
     ),
     (
         "cell_except_target",
+        "a cell (step 6-3b-2b, D215) needs an environment object (step 6-3c)",
+    ),
+    (
+        "cell_del_owner",
+        "a cell (step 6-3b-2b, D215) needs an environment object (step 6-3c)",
+    ),
+    (
+        "cell_del_read",
+        "a cell (step 6-3b-2b, D215) needs an environment object (step 6-3c)",
+    ),
+    (
+        "cell_del_rebind",
         "a cell (step 6-3b-2b, D215) needs an environment object (step 6-3c)",
     ),
     (

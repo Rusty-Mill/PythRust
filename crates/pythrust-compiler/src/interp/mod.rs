@@ -258,6 +258,7 @@ impl<'m> Interp<'m, '_> {
             StmtKind::Break => return Ok(Flow::Break(stmt.span)),
             StmtKind::Continue => return Ok(Flow::Continue(stmt.span)),
             StmtKind::Pass | StmtKind::Nonlocal(_) => {}
+            StmtKind::DelName(name) => self.del_name(&name.name, name.span)?,
             StmtKind::Expr(e) => {
                 self.eval(e)?;
             }
@@ -712,6 +713,27 @@ impl<'m> Interp<'m, '_> {
         };
     }
 
+    /// `del x` of a name a closure captures (D215 (6)): its cell is emptied,
+    /// not dropped, as closures share it; a plain variable is removed. Deleting
+    /// a name with no value is `UnboundLocalError`, as in CPython.
+    fn del_name(&mut self, name: &'m str, span: Span) -> Result<()> {
+        let unbound = || {
+            let msg = format!("UnboundLocalError: cannot access local variable '{name}' where it is not associated with a value");
+            rt_err(span, msg)
+        };
+        let Some(frame) = self.frames.last_mut() else {
+            return Err(rt_err(
+                span,
+                "`del` of a name outside a function".to_string(),
+            ));
+        };
+        match frame.vars.get(name) {
+            Some(Value::Cell(cell)) => cell.take().map(drop).ok_or_else(unbound),
+            Some(_) => frame.vars.remove(name).map(drop).ok_or_else(unbound),
+            None => Err(unbound()),
+        }
+    }
+
     /// `<cell>(x)` (D209): `x`'s slot, made from its value the first time a
     /// closure takes it, so every later store of `x` is seen by the closure.
     /// A name not bound yet gives an empty slot (D215).
@@ -845,10 +867,13 @@ impl<'m> Interp<'m, '_> {
     /// `span` types so, turning any `bool` key it holds into its int.
     /// Generic code leaves the type open, so a table it makes is tagged
     /// where a caller passes or receives it with a concrete type, or
-    /// when it stores an `int`.
+    /// when it stores an `int`. A table already borrowed is being read
+    /// (a `__repr__` run by the printer holding it), so it is left as is.
     fn tag(&self, v: &Value<'m>, span: Span) {
         if let (Value::Dict(t) | Value::Set(t), true) = (v, self.int_keyed(span)) {
-            t.borrow_mut().int_keyed();
+            if let Ok(mut t) = t.try_borrow_mut() {
+                t.int_keyed();
+            }
         }
     }
 

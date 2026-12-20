@@ -174,6 +174,7 @@ fn sx_stmt(s: &Stmt) -> String {
         StmtKind::Nonlocal(names) => {
             format!("(nonlocal {})", join(names.iter().map(|n| n.name.clone())))
         }
+        StmtKind::DelName(n) => format!("(del {})", n.name),
         StmtKind::Expr(e) => sx(e),
         StmtKind::FuncDef(f) => sx_def(f),
         StmtKind::If {
@@ -2423,4 +2424,34 @@ fn an_fstring_field_must_be_one_expression() {
 fn a_wide_fstring_parses() {
     let src = format!("x = 1\ny = f'{}'\n", "{x}".repeat(2000));
     assert!(src_parse(&src).is_ok());
+// `del NAME` of a captured name (step 6-3b-2b-2, D215 (6)).
+
+#[test]
+fn del_of_a_captured_name_is_a_statement() {
+    let src = "def f():\n    x = 1\n    def g():\n        return x\n    del x\n    return 0\n";
+    assert!(src_parse(src).is_ok(), "{:?}", src_parse(src).err());
+}
+
+#[test]
+fn del_of_a_name_no_closure_captures_is_the_old_error() {
+    let plain = "def f():\n    x = 1\n    del x\n";
+    let module = "x = 1\ndel x\n";
+    let other = "def f():\n    x = 1\n    y = 2\n    def g():\n        return y\n    del x\n";
+    for src in [plain, module, other] {
+        assert_eq!(
+            src_err(src),
+            "`del` of a name is not supported yet",
+            "{src}"
+        );
+    }
+}
+
+#[test]
+fn del_of_a_nonlocal_name_is_an_error() {
+    let src = "def f():\n    x = 1\n    def g():\n        nonlocal x\n        del x\n    g()\n";
+    assert!(
+        src_err(src).contains("`nonlocal` name `x`"),
+        "{}",
+        src_err(src)
+    );
 }

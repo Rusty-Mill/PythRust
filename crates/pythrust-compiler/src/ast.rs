@@ -128,6 +128,9 @@ pub enum StmtKind {
     /// `'nonlocal' NAME (',' NAME)*` (D209): the parser consumes it, with its
     /// enclosing function's closure lifting (step 6-3b-2a).
     Nonlocal(Vec<Ident>),
+    /// `del NAME` of a name some closure captures (step 6-3b-2b-2, D215 (6)):
+    /// it empties the name's cell. The parser refuses it for any other name.
+    DelName(Ident),
     /// A bare `expr_list` evaluated for effect.
     Expr(Expr),
     FuncDef(FuncDef),
