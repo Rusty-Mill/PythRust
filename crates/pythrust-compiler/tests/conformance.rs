@@ -760,6 +760,10 @@ const NATIVE_GAPS: &[(&str, &str)] = &[
         "a cell (step 6-3b-2b, D215) needs an environment object (step 6-3c)",
     ),
     (
+        "closure_def_block",
+        "a closure value (step 6-3b-2b-2, D215 (7)) needs an environment object (step 6-3c)",
+    ),
+    (
         "closure_levels",
         "a closure value (step 6-3b-1, D205) needs an environment object (step 6-3c)",
     ),

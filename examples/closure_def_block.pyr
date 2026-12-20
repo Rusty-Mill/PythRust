@@ -1,0 +1,68 @@
+def pick(flag: bool, base: int) -> int:
+    if flag:
+        def op(x: int) -> int:
+            return x + base
+    else:
+        def op(x: int) -> int:
+            return x * base
+
+    return op(10)
+
+
+def counter(n: int) -> list[int]:
+    out: list[int] = []
+    for i in range(n):
+        def show() -> int:
+            return i * 10
+
+        out.append(show())
+    return out
+
+
+def late(n: int) -> list[int]:
+    fs = [lambda: 0]
+    for i in range(n):
+        def get() -> int:
+            return i
+
+        fs.append(get)
+    return [f() for f in fs]
+
+
+def safe(n: int) -> str:
+    try:
+        def half() -> int:
+            return n // 2
+
+        return "half " + str(half())
+    except ZeroDivisionError:
+        return "zero"
+
+
+def fact(n: int) -> int:
+    if n >= 0:
+        def go(k: int) -> int:
+            if k <= 1:
+                return 1
+            return k * go(k - 1)
+
+        return go(n)
+    return 0
+
+
+def tally(items: list[int]) -> int:
+    total = 0
+    while total < 3:
+        def bump(by: int) -> int:
+            return by + len(items)
+
+        total = bump(total)
+    return total
+
+
+print(pick(True, 3), pick(False, 3))
+print(counter(3))
+print(late(3))
+print(safe(9))
+print(fact(5), fact(-1))
+print(tally([1, 2]))
