@@ -41,6 +41,7 @@ pub(super) fn check(module: &Module, analysis: &Analysis) -> Result<()> {
         return Ok(());
     }
     let frozen = frozen_methods(module);
+    let cells = crate::parser::cell_use(module);
     for def in defs(module) {
         if frozen.contains(&def.name.name) {
             method_self(def, analysis.funcs.get(&def.name.name))?;
@@ -50,7 +51,7 @@ pub(super) fn check(module: &Module, analysis: &Analysis) -> Result<()> {
         }
         // A generic function no code calls has no summary to check.
         if let Some(summary) = analysis.funcs.get(&def.name.name) {
-            func(def, summary)?;
+            func(def, &unboxed(summary, cells.captured.get(&def.name.name)))?;
         }
     }
     Ok(())
@@ -89,6 +90,20 @@ fn defs(module: &Module) -> impl Iterator<Item = &FuncDef> {
         StmtKind::FuncDef(def) => Some(def),
         _ => None,
     })
+}
+
+/// `summary` without the cell parameters: a cell is a box the closure
+/// writes through, not a captured value it changes (step 6-3c, D224).
+fn unboxed(summary: &Summary, cells: Option<&std::collections::BTreeSet<usize>>) -> Summary {
+    let mut out = summary.clone();
+    for k in cells.into_iter().flatten() {
+        if let Some(p) = out.params.get_mut(*k) {
+            p.mode = Mode::Read;
+            p.strs.kept = false;
+            p.strs.returned = false;
+        }
+    }
+    out
 }
 
 /// Rejects the first parameter of `def` whose written mode its type

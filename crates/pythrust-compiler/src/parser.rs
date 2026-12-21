@@ -1858,6 +1858,7 @@ fn describe(kind: &TokenKind) -> String {
 
 mod class;
 mod closure;
+pub use closure::{cell_names, cell_use, CellUse};
 mod exc_class;
 mod format;
 mod fstring;

@@ -105,10 +105,6 @@ impl Parser<'_> {
         rename(body, lifted, &names);
         let captures = captures(lifted, &bound, &declared);
         let celled = check_captures(&captures, &declared, &own, body, params, lifted)?;
-        if let (Mode::Tempered, Some(name)) = (mode, celled.first()) {
-            let msg = format!("{TEMPERED_CELL}: `{}`", source_name(name));
-            return Err(error(span_of(body, name), msg));
-        }
         reject_del(body, &celled, &own)?;
         add_captures(body, lifted, &captures, &celled, mode)
     }
@@ -314,7 +310,6 @@ const TEMPERED: &str =
     "a `def` in a block of a tempered function is not supported yet (step 6-3b-2c)";
 const TEMPERED_VALUE: &str =
     "a tempered function cannot make a closure value yet; call the closure by name";
-const TEMPERED_CELL: &str = "a variable a closure shares with its tempered function (a cell) needs native closures (step 6-3c)";
 
 /// The nested defs of `body`, taken out of it: those at the top that are
 /// only called, and the rest, which become the assignment `g = <hidden
@@ -922,6 +917,89 @@ fn closure_value(
             args,
         },
         span,
+    }
+}
+
+/// Where the parser made cells (D209, D214): for each hidden def, its
+/// leading parameters that receive a `<cell>` (a capture shared as a
+/// box), and for each function the names it hands out as `<cell>(x)`.
+/// Lowering boxes those names and parameters (step 6-3c PR 2).
+#[derive(Debug, Default, Clone)]
+pub struct CellUse {
+    /// By def name: the capture positions passed a cell.
+    pub captured: BTreeMap<String, BTreeSet<usize>>,
+    /// By def name: the names the def passes on as `<cell>(x)`.
+    pub owned: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// The cells of `module`'s functions.
+pub fn cell_use(module: &crate::ast::Module) -> CellUse {
+    let mut copy = module.body.clone();
+    let mut out = CellUse::default();
+    cell_use_in(&mut copy, &mut out);
+    out
+}
+
+/// The names `def` hands out as `<cell>(x)`, each with where.
+pub fn cell_names(def: &crate::ast::FuncDef) -> Vec<(String, Span)> {
+    let mut body = def.body.clone();
+    let mut out = Vec::new();
+    walk_mut(&mut body, &mut |e| {
+        if let ExprKind::Call { args, .. } = &e.kind {
+            let cells = args
+                .iter()
+                .filter_map(|a| Some((cell_name(&a.value)?, a.value.span)));
+            out.extend(cells.map(|(n, at)| (n.to_string(), at)));
+        }
+    });
+    out
+}
+
+fn cell_name(a: &Expr) -> Option<&str> {
+    let ExprKind::Call { func, args } = &a.kind else {
+        return None;
+    };
+    let ExprKind::Name(f) = &func.kind else {
+        return None;
+    };
+    match (f == CELL, args.first().map(|a| &a.value.kind)) {
+        (true, Some(ExprKind::Name(n))) => Some(n),
+        _ => None,
+    }
+}
+
+fn cell_use_in(block: &mut Block, out: &mut CellUse) {
+    for s in block.iter_mut() {
+        if let StmtKind::FuncDef(def) = &mut s.kind {
+            let owner = def.name.name.clone();
+            walk_mut(&mut def.body, &mut |e| {
+                let ExprKind::Call { func, args } = &e.kind else {
+                    return;
+                };
+                let ExprKind::Name(callee) = &func.kind else {
+                    return;
+                };
+                let (callee, args) = match (callee.as_str() == CLOSURE, args.split_first()) {
+                    (true, Some((head, caps))) => match &head.value.kind {
+                        ExprKind::Name(h) => (h.clone(), caps),
+                        _ => return,
+                    },
+                    _ => (callee.clone(), args.as_slice()),
+                };
+                for (k, a) in args.iter().enumerate() {
+                    if let Some(n) = cell_name(&a.value) {
+                        out.captured.entry(callee.clone()).or_default().insert(k);
+                        out.owned
+                            .entry(owner.clone())
+                            .or_default()
+                            .insert(n.to_string());
+                    }
+                }
+            });
+        }
+        for child in super::class::children_mut(&mut s.kind) {
+            cell_use_in(child, out);
+        }
     }
 }
 

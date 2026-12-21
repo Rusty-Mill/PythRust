@@ -1,0 +1,15 @@
+# deviation: a list a closure shares with its tempered function through a cell is aliased, which a tempered function may not do (D10, D210); CPython runs the loosened program.
+# expect-exit: 1
+# expect-error: `xs` is shared with a closure through a cell, which aliases it in tempered `grow`: give the closure a copy made with `list(xs)`, or pass it as a parameter
+
+temper def grow(n: int) -> int:
+    xs = [1]
+
+    def add() -> int:
+        return len(xs)
+
+    xs = [n, n]
+    return add()
+
+
+print(grow(1))

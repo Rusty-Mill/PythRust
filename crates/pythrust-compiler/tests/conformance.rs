@@ -715,6 +715,28 @@ const NATIVE: &[&str] = &[
     "lambda_capture_lambda",
     "lambda_value",
     "closure_native_escape",
+    "closure_tempered_cell",
+    "cell_rebound",
+    "cell_nonlocal",
+    "cell_loop_late",
+    "cell_heap",
+    "cell_nonlocal_levels",
+    "cell_late",
+    "cell_branch",
+    "cell_for_after",
+    "cell_unbound_read",
+    "cell_unbound_owner",
+    "cell_except_target",
+    "cell_del_owner",
+    "cell_del_read",
+    "cell_del_rebind",
+    "closure_before_def",
+    "closure_forward_early",
+    "closure_self_value",
+    "lambda_capture_comp",
+    "lambda_forward_early",
+    "lambda_forward_late",
+    "closure_def_block",
 ];
 
 /// What the native backend says about a program outside its subset.
@@ -723,90 +745,6 @@ const NATIVE: &[&str] = &[
 /// so a closed gap moves to `NATIVE`.
 const NATIVE_GAPS: &[(&str, &str)] = &[
     ("fstring_repr_record", "`!r` of this type in an f-string"),
-    (
-        "cell_rebound",
-        "a cell (step 6-3b-2a, D209) needs an environment object (step 6-3c)",
-    ),
-    (
-        "cell_nonlocal",
-        "a cell (step 6-3b-2a, D209) needs an environment object (step 6-3c)",
-    ),
-    (
-        "cell_loop_late",
-        "a cell (step 6-3b-2a, D209) needs an environment object (step 6-3c)",
-    ),
-    (
-        "cell_heap",
-        "a cell (step 6-3b-2a, D209) needs an environment object (step 6-3c)",
-    ),
-    (
-        "cell_nonlocal_levels",
-        "a cell (step 6-3b-2a, D209) needs an environment object (step 6-3c)",
-    ),
-    (
-        "cell_late",
-        "a cell (step 6-3b-2b, D215) needs an environment object (step 6-3c)",
-    ),
-    (
-        "cell_branch",
-        "a cell (step 6-3b-2b, D215) needs an environment object (step 6-3c)",
-    ),
-    (
-        "cell_for_after",
-        "a cell (step 6-3b-2b, D215) needs an environment object (step 6-3c)",
-    ),
-    (
-        "cell_unbound_read",
-        "a cell (step 6-3b-2b, D215) needs an environment object (step 6-3c)",
-    ),
-    (
-        "cell_unbound_owner",
-        "a cell (step 6-3b-2b, D215) needs an environment object (step 6-3c)",
-    ),
-    (
-        "cell_except_target",
-        "a cell (step 6-3b-2b, D215) needs an environment object (step 6-3c)",
-    ),
-    (
-        "cell_del_owner",
-        "a cell (step 6-3b-2b, D215) needs an environment object (step 6-3c)",
-    ),
-    (
-        "cell_del_read",
-        "a cell (step 6-3b-2b, D215) needs an environment object (step 6-3c)",
-    ),
-    (
-        "cell_del_rebind",
-        "a cell (step 6-3b-2b, D215) needs an environment object (step 6-3c)",
-    ),
-    (
-        "closure_before_def",
-        "a closure value (step 6-3b-2b-2, D215 (8)) needs an environment object (step 6-3c)",
-    ),
-    (
-        "closure_forward_early",
-        "a cell (step 6-3b-2b-2, D215 (8)) needs an environment object (step 6-3c)",
-    ),
-    (
-        "closure_self_value",
-        "a closure value (step 6-3b-2b-2, D215 (8)) needs an environment object (step 6-3c)",
-    ),
-    (
-        "lambda_capture_comp",
-        "a cell (step 6-3b-2b-2, D216 (2)) needs an environment object (step 6-3c)",
-    ),
-    (
-        "lambda_forward_early",
-        "a cell (step 6-3b-2b-2, D215 (8)) needs an environment object (step 6-3c)",
-    ),
-    (
-        "lambda_forward_late",
-        "a cell (step 6-3b-2b-2, D215 (8)) needs an environment object (step 6-3c)",
-    ),
-    (
-        "closure_def_block",
-        "a closure value (step 6-3b-2b-2, D215 (7)) needs an environment object (step 6-3c)",
-    ),
     (
         "exception_list_cycle",
         "an exception may close a reference cycle; native code has no cycle collector",
