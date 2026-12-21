@@ -302,7 +302,7 @@ impl Checker {
         Ok(Type::None)
     }
 
-    /// An f-string's field `<format>(value, conv, spec)` (D217): a `str`.
+    /// An f-string's field `<format>(value, conv, spec)` (D219): a `str`.
     /// What `spec` may be depends on the value's type, which may not be
     /// known yet ([`Need::Format`]).
     fn format(&mut self, args: &[Arg], span: Span) -> Result<Type> {

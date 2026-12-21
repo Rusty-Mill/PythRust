@@ -45,7 +45,7 @@ pub enum TokenKind {
     Int(u64),
     Float(f64),
     Str(String),
-    /// An f-string (D217): its literal parts and fields, in order.
+    /// An f-string (D219): its literal parts and fields, in order.
     FStr(Vec<FPiece>),
 
     // Keywords.

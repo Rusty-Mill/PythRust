@@ -594,7 +594,7 @@ fn formatted(result: Result<String, String>) -> *mut PtStr {
     }
 }
 
-/// `format(n, spec)` of an `int` (D217): a new string.
+/// `format(n, spec)` of an `int` (D219): a new string.
 ///
 /// # Safety
 ///
@@ -606,7 +606,7 @@ pub unsafe extern "C" fn pt_fmt_int(n: i64, spec: *const PtStr) -> *mut PtStr {
     formatted(crate::fmt::format_int(n, spec.text()))
 }
 
-/// `format(x, spec)` of a `float` (D217): a new string.
+/// `format(x, spec)` of a `float` (D219): a new string.
 ///
 /// # Safety
 ///
@@ -618,7 +618,7 @@ pub unsafe extern "C" fn pt_fmt_float(x: f64, spec: *const PtStr) -> *mut PtStr 
     formatted(crate::fmt::format_float(x, spec.text()))
 }
 
-/// `format(s, spec)` of a `str` (D217): a new string.
+/// `format(s, spec)` of a `str` (D219): a new string.
 ///
 /// # Safety
 ///

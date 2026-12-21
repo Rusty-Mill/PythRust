@@ -130,10 +130,10 @@ pub enum StdFn {
     Upper,
     /// `s.lower()`: full Unicode case mapping (D49).
     Lower,
-    /// A `str`, `int` or `float` formatted by a spec literal (D217): the
+    /// A `str`, `int` or `float` formatted by a spec literal (D219): the
     /// value and the spec. Only an f-string's lowering writes it.
     Format,
-    /// `repr(s)` of a `str` (D217), for `{s!r}`; only lowering writes it.
+    /// `repr(s)` of a `str` (D219), for `{s!r}`; only lowering writes it.
     Repr,
     /// The builtin `ord(c)` (D56): a fault unless `c` is one character.
     Ord,

@@ -1,4 +1,4 @@
-# deviation: raw and combined f-string prefixes are not supported (D217); CPython accepts them.
+# deviation: raw and combined f-string prefixes are not supported (D219); CPython accepts them.
 # expect-exit: 1
 # expect-error: string prefix 'rf' is not supported
 

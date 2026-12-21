@@ -1298,7 +1298,7 @@ impl<'m> Interp<'m, '_> {
         Ok(text?)
     }
 
-    /// An f-string's field `<format>(value, conv, spec)` (D217): the
+    /// An f-string's field `<format>(value, conv, spec)` (D219): the
     /// value converted by `conv` if any, then formatted by `spec`. The
     /// checker has accepted the spec for the value's type.
     fn format(&mut self, args: &Args<'m>) -> Exec<'m, Value<'m>> {

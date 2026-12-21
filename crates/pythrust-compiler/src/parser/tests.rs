@@ -2396,7 +2396,7 @@ fn a_capture_bound_once_before_the_closure_is_accepted() {
     }
 }
 
-// f-strings (D217): the parser writes them as `+` of literals and
+// f-strings (D219): the parser writes them as `+` of literals and
 // `<format>(value, conv, spec)` calls.
 
 fn fstring_sx(src: &str) -> String {
@@ -2417,6 +2417,44 @@ fn an_fstring_is_literals_and_format_calls() {
         fstring_sx("f'{a + 1}{b}'\n"),
         "(+ (call <format> (+ a 1) '' '') (call <format> b '' ''))"
     );
+}
+
+#[test]
+fn str_format_of_a_literal_is_the_fstring_it_stands_for() {
+    assert_eq!(fstring_sx("'a'.format()\n"), "'a'");
+    assert_eq!(
+        fstring_sx("'a{}b{n!r:>5}'.format(x, n=y)\n"),
+        "(+ (+ 'a' (call <format> x '' '')) (+ 'b' (call <format> y 'r' '>5')))"
+    );
+    assert_eq!(
+        fstring_sx("'{0}{0}{1}'.format(x, 1)\n"),
+        "(+ (+ (call <format> x '' '') (call <format> x '' '')) (call <format> 1 '' ''))"
+    );
+    // a call on the result, and a template that is not a literal, stay calls
+    assert_eq!(
+        fstring_sx("'{}'.format(x).upper()\n"),
+        "(call (. (call <format> x '' '') upper))"
+    );
+    assert_eq!(fstring_sx("t.format(x)\n"), "(call (. t format) x)");
+}
+
+#[test]
+fn str_format_refuses_a_bad_template_and_lifts_effectful_arguments() {
+    let cases = [
+        ("'{}'.format()\n", "Replacement index 0 out of range"),
+        ("'{a}'.format(b=1)\n", "KeyError: 'a'"),
+        ("'{} {0}'.format(1)\n", "cannot switch"),
+        ("'{0.x}'.format(1)\n", "not supported yet"),
+    ];
+    for (src, want) in cases {
+        let err = src_parse(src).expect_err(src).to_string();
+        assert!(err.contains(want), "{src:?}: {err}");
+    }
+    // an argument that is not a name or literal is evaluated by a lifted call, once and first
+    let lifted = |src: &str| src_parse(src).unwrap().body.len();
+    assert_eq!(lifted("'{}'.format(x)\n"), 1);
+    assert_eq!(lifted("'{0}{0}'.format(f())\n"), 2);
+    assert_eq!(lifted("'x'.format(y)\n"), 2);
 }
 
 #[test]

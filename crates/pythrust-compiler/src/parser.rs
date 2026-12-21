@@ -1166,6 +1166,11 @@ impl<'a> Parser<'a> {
         };
         self.expect(&TokenKind::RParen)?;
         check_args(&args)?;
+        if let Some(template) = format_template(&func) {
+            let template = template.to_string();
+            let span = self.span_from(func.span);
+            return self.str_format(&template, args, span);
+        }
         let call = Expr {
             span: self.span_from(func.span),
             kind: ExprKind::Call {
@@ -1585,6 +1590,17 @@ fn check_args(args: &[Arg]) -> Result<()> {
     Ok(())
 }
 
+/// `"..."` of a `"...".format` callee: `str.format` of a literal (D220).
+fn format_template(func: &Expr) -> Option<&str> {
+    let ExprKind::Attr { value, attr } = &func.kind else {
+        return None;
+    };
+    match &value.kind {
+        ExprKind::Str(text) if attr.name == "format" => Some(text),
+        _ => None,
+    }
+}
+
 fn int_literal(value: u64, span: Span) -> Result<i64> {
     i64::try_from(value).map_err(|_| error(span, "integer literal is too large for int (i64)"))
 }
@@ -1840,6 +1856,7 @@ fn describe(kind: &TokenKind) -> String {
 mod class;
 mod closure;
 mod exc_class;
+mod format;
 mod fstring;
 mod imports;
 mod init;

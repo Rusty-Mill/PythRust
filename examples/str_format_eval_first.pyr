@@ -1,0 +1,12 @@
+# Every argument is evaluated once, left to right, before any field is formatted.
+xs = [1]
+
+def mutate() -> int:
+    xs[0] = 2
+    return 0
+
+print("{} {}".format(xs, mutate()))
+print(xs)
+print("{1} {0} {1}".format(mutate(), xs))
+print("{0}{0}".format(mutate()))
+print("unused {}".format(1, mutate()))

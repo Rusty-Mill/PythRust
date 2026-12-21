@@ -1,0 +1,6 @@
+# deviation: str.format needs a string literal as its template (D220, D48); CPython accepts any str.
+# expect-exit: 1
+# expect-error: a string literal
+
+t = "{}"
+print(t.format(1))
