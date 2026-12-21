@@ -30,6 +30,8 @@ pub fn lex(src: &str) -> Result<Vec<Token>> {
 const RESERVED: &[&str] = &["assert", "yield", "async", "await", "global", "shared"];
 
 /// Python string prefixes, rejected with a clear message.
+mod fstring;
+
 const STRING_PREFIXES: &[&str] = &["r", "u", "b", "f", "br", "rb", "fr", "rf"];
 
 struct Lexer<'a> {
@@ -41,6 +43,8 @@ struct Lexer<'a> {
     /// Open brackets: the opening byte and its span.
     brackets: Vec<(u8, Span)>,
     at_line_start: bool,
+    /// How many f-string fields enclose the text being lexed.
+    depth: usize,
 }
 
 impl<'a> Lexer<'a> {
@@ -52,6 +56,7 @@ impl<'a> Lexer<'a> {
             indents: Vec::new(),
             brackets: Vec::new(),
             at_line_start: true,
+            depth: 0,
         }
     }
 
@@ -252,6 +257,9 @@ impl<'a> Lexer<'a> {
         };
         let text = &self.src[start..self.pos];
         let followed_by_quote = matches!(self.peek(), Some(b'\'' | b'"'));
+        if followed_by_quote && matches!(text, "f" | "F") {
+            return self.fstring(start);
+        }
         if followed_by_quote && STRING_PREFIXES.contains(&text.to_ascii_lowercase().as_str()) {
             return Err(error(
                 span,
@@ -685,6 +693,7 @@ fn parse_float(text: &str, span: Span) -> Result<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::token::{FField, FPiece};
     use TokenKind::*;
 
     fn kinds(src: &str) -> Vec<TokenKind> {
@@ -1171,8 +1180,118 @@ mod tests {
         assert_err(r"'\uD800'", 1, 7, "invalid code point U+D800");
         assert_err(r"'\U00110000'", 1, 11, "invalid code point");
         assert_err("'''doc'''", 0, 3, "triple-quoted");
-        assert_err("f'x'", 0, 1, "string prefix 'f'");
+        assert_err("rf'x'", 0, 2, "string prefix 'rf'");
         assert_err("RB'x'", 0, 2, "string prefix 'RB'");
+    }
+
+    // ---- f-strings (D219) ----
+
+    fn lit(s: &str) -> FPiece {
+        FPiece::Lit(s.to_string())
+    }
+
+    /// The pieces of the one f-string in `src`.
+    fn pieces(src: &str) -> Vec<FPiece> {
+        match line(src).as_slice() {
+            [FStr(pieces)] => pieces.clone(),
+            other => panic!("expected one f-string, got {other:?}"),
+        }
+    }
+
+    fn field(piece: &FPiece) -> &FField {
+        match piece {
+            FPiece::Field(f) => f,
+            other => panic!("expected a field, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn fstring_parts_and_fields() {
+        let p = pieces(r#"F"a{x + 1!r:>5}b{{}}\n""#);
+        assert_eq!(p.len(), 3);
+        assert_eq!(p[0], lit("a"));
+        let f = field(&p[1]);
+        assert_eq!((f.conv, f.spec.as_str()), (Some('r'), ">5"));
+        assert_eq!(f.span, Span { start: 3, end: 15 });
+        assert_eq!(p[2], lit("b{}\n"));
+        assert_eq!(pieces("f''"), vec![]);
+    }
+
+    #[test]
+    fn fstring_field_tokens_keep_their_spans() {
+        let p = pieces("f'ab{  x  }'");
+        let kinds: Vec<_> = field(&p[1]).tokens.iter().map(|t| t.kind.clone()).collect();
+        assert_eq!(kinds, vec![name("x"), Newline, EndMarker]);
+        assert_eq!(field(&p[1]).tokens[0].span, Span { start: 7, end: 8 });
+    }
+
+    #[test]
+    fn fstring_field_may_hold_strings_brackets_and_colons() {
+        for src in [
+            r#"f"{d['k']:>5}""#,
+            r#"f"{x[1:2]}""#,
+            r#"f"{ {1: 2}[1] }""#,
+            r#"f"{'}' + '{'}""#,
+            r#"f"{"a" + "b"}""#,
+            "f'{x != 1}'",
+            "f'{x == 1}'",
+            "f'{x:=5}'",
+        ] {
+            assert!(matches!(kinds(src)[0], FStr(_)), "{src}");
+        }
+        let p = pieces("f'{x!=1}'");
+        assert_eq!(field(&p[0]).conv, Option::None);
+        let p = pieces("f'{x:=5}'");
+        assert_eq!(field(&p[0]).spec, "=5");
+    }
+
+    #[test]
+    fn fstring_nests() {
+        let p = pieces(r#"f"{f'{x}'}""#);
+        let inner = field(&p[0]).tokens.first().map(|t| t.kind.clone());
+        assert!(matches!(inner, Some(FStr(_))));
+    }
+
+    #[test]
+    fn nested_fstring_spec_skips_escaped_quotes() {
+        let p = pieces(r#"f'{f"{1:\">3}"}'"#);
+        assert!(matches!(
+            field(&p[0]).tokens.first().map(|t| &t.kind),
+            Some(FStr(_))
+        ));
+    }
+
+    #[test]
+    fn fstring_errors() {
+        assert_err("f'a}b'", 0, 3, "single '}'");
+        assert_err("f'{}'", 2, 4, "empty expression");
+        assert_err("f'{ }'", 2, 5, "empty expression");
+        assert_err("f'{x'", 0, 5, "unterminated");
+        assert_err("f'{x:>5'", 0, 7, "expecting '}'");
+        assert_err("f'{x!q}'", 2, 6, "invalid conversion character 'q'");
+        assert_err("f'{x#}'", 4, 5, "cannot include '#'");
+        assert_err("f'{x=}'", 4, 5, "`=` debug form");
+        assert_err("f'{x = }'", 5, 6, "`=` debug form");
+        assert_err("f'{x!a}'", 2, 6, "`!a` conversion");
+        assert_err("f'{x:{w}}'", 5, 6, "nested format spec");
+        assert_err("f'''x'''", 0, 4, "triple-quoted");
+    }
+
+    #[test]
+    fn fstring_fields_nest_to_a_limit() {
+        let deep = |n: usize| {
+            let mut s = "x".to_string();
+            for i in 0..n {
+                let q = if i % 2 == 0 { '"' } else { '\'' };
+                s = format!("f{q}{{{s}}}{q}");
+            }
+            s
+        };
+        assert!(lex(&deep(20)).is_ok());
+        assert!(lex(&deep(21))
+            .unwrap_err()
+            .message
+            .contains("too deeply nested"));
     }
 
     #[test]

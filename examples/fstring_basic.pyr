@@ -1,0 +1,32 @@
+# f-strings: literal parts, escaped braces, expressions, quote reuse, conversions.
+def greet(name: str, n: int) -> str:
+    return f"hello {name}, you are number {n + 1}!"
+
+class Unused:
+    pass
+
+x = 5
+s = "héllo"
+f = 2.5
+b = True
+nothing = None
+xs = ["a", "b"]
+pair = (1, "two")
+print(f"")
+print(f"plain")
+print(f"{{braces}} and {{{x}}}")
+print(f"{x} {s} {f} {b} {nothing} {xs} {pair}")
+print(f"{x!s} {s!s} {f!s} {b!s} {nothing!s}")
+print(f"{x!r} {s!r} {f!r} {b!r} {nothing!r} {xs!r} {pair!r}")
+print(f'{"quoted"} {"it" + "s"} {s + "!"} {s!r}')
+print(f"{greet('Zoë', 41)}")
+print(f"{x + 1} {x * 2 - 1} {x // 2} {x % 3} {-x} {f * 2}")
+print(f"{'yes' if x > 3 else 'no'} {x > 3} {x == 5 and s != ''}")
+print(f"{len(xs)} {xs[0]} {s[1]} {s.upper()} {', '.join(xs)}")
+print(f"{[x * 2 for x in range(3)]} {{{x}}}")
+print(f"tab\tnewline-escape\\ \x41 \u00e9 {x}")
+print(f"{1_000:,} {0.1 + 0.2} {1e22} {1e-7} {float(3)}")
+print(f"{'a'}{'b'}{'c'}" + f"{1}{2}")
+parts = f"{x}-{x}-{x}-{x}-{x}-{x}-{x}-{x}-{x}-{x}-{x}-{x}-{x}-{x}-{x}-{x}-{x}"
+print(parts, len(parts))
+print(f"{f'{x}'} {f'{s!r:>9}'}")

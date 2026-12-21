@@ -1,0 +1,4 @@
+# expect-exit: 1
+# expect-error: f-string: single '}' is not allowed
+
+print(f"a}b")

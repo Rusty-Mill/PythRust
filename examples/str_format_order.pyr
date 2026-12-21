@@ -1,0 +1,23 @@
+# Arguments evaluate once, left to right, before any field is formatted.
+calls = [0]
+
+def tick(label: str) -> int:
+    calls[0] += 1
+    print("eval", label, calls[0])
+    return calls[0]
+
+def name(label: str) -> str:
+    print("name", label)
+    return label
+
+print("{} {:>3} {!r} {:03d}".format(tick("a"), tick("b"), name("c"), tick("d")))
+print("{} {} {}".format(tick("p"), 1, 2))
+print("{n} {m}".format(n=name("n"), m=name("m")))
+text = "{}{}".format(name("x"), name("y")) + "{}".format(name("z"))
+print(text)
+items = ["{}:{}".format(tick("loop"), i) for i in range(3)]
+print(items)
+try:
+    print("{} {}".format(int("nope"), tick("never")))
+except ValueError as e:
+    print("caught", e, calls[0])

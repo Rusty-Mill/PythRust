@@ -1,0 +1,19 @@
+eval a 1
+eval b 2
+name c
+eval d 3
+1   2 'c' 003
+eval p 4
+4 1 2
+name n
+name m
+n m
+name x
+name y
+name z
+xyz
+eval loop 5
+eval loop 6
+eval loop 7
+['5:0', '6:1', '7:2']
+caught invalid literal for int() with base 10: 'nope' 7

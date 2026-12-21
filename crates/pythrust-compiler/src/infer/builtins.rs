@@ -3,7 +3,7 @@
 //! and the builtin exception classes (D6, B4), which build an `Exception`
 //! when called.
 
-use crate::ast::{Arg, Expr, ExprKind, Gather, UnaryOp};
+use crate::ast::{Arg, Expr, ExprKind, Gather, UnaryOp, FORMAT};
 use crate::diag::Result;
 use crate::exc::ExcKind;
 use crate::span::Span;
@@ -51,6 +51,7 @@ pub fn is_builtin(name: &str) -> bool {
             | "all"
             | "enumerate"
             | "zip"
+            | FORMAT
     );
     function || is_exception(name) || StdFn::from_name(name).is_some()
 }
@@ -108,6 +109,7 @@ impl Checker {
                 Ok(out)
             }
             "ord" => self.ord(args, span),
+            FORMAT => self.format(args, span),
             "chr" => self.chr(args, span),
             "sum" => {
                 plain_beside_gen("sum", "start", args)?;
@@ -177,6 +179,8 @@ impl Checker {
             | StdFn::Count
             | StdFn::Upper
             | StdFn::Lower
+            | StdFn::Format
+            | StdFn::Repr
             | StdFn::Ord
             | StdFn::Chr
             | StdFn::FloatSum
@@ -296,6 +300,33 @@ impl Checker {
             self.expect(arg.value.span, &Type::Str, &t, &what)?;
         }
         Ok(Type::None)
+    }
+
+    /// An f-string's field `<format>(value, conv, spec)` (D219): a `str`.
+    /// What `spec` may be depends on the value's type, which may not be
+    /// known yet ([`Need::Format`]).
+    fn format(&mut self, args: &[Arg], span: Span) -> Result<Type> {
+        let [value, conv, spec] = args else {
+            return Err(error(
+                span,
+                "internal: a malformed f-string field".to_string(),
+            ));
+        };
+        let t = self.expr(&value.value)?;
+        let (ExprKind::Str(conv), ExprKind::Str(spec)) = (&conv.value.kind, &spec.value.kind)
+        else {
+            return Err(error(
+                span,
+                "internal: a malformed f-string field".to_string(),
+            ));
+        };
+        let need = Need::Format {
+            value: t,
+            conv: conv.chars().next(),
+            spec: spec.clone(),
+        };
+        self.need(need, span);
+        Ok(Type::Str)
     }
 
     /// `t` is shown by `print` or `str` (D147).

@@ -12,6 +12,28 @@ pub struct Token {
     pub span: Span,
 }
 
+/// One part of an f-string.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FPiece {
+    /// Literal text, escapes and `{{` `}}` resolved.
+    Lit(String),
+    Field(FField),
+}
+
+/// A replacement field `{expr!conv:spec}`. The expression is lexed where it
+/// stands, its spans in the program's span space, and ends in a `Newline`
+/// (if any) and an `EndMarker`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FField {
+    pub tokens: Vec<Token>,
+    /// `{` through `}`.
+    pub span: Span,
+    /// `s` or `r`; `a` is refused by the lexer.
+    pub conv: Option<char>,
+    /// The format spec's text; `{}` inside it is refused by the lexer.
+    pub spec: String,
+}
+
 /// Every token the phase-2 grammar uses.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
@@ -23,6 +45,8 @@ pub enum TokenKind {
     Int(u64),
     Float(f64),
     Str(String),
+    /// An f-string (D219): its literal parts and fields, in order.
+    FStr(Vec<FPiece>),
 
     // Keywords.
     Def,

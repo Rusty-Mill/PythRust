@@ -1014,6 +1014,7 @@ impl<'m> Interp<'m, '_> {
                 let evaluated = self.shown(evaluated)?;
                 builtins::call(b, evaluated, self.out)?
             }
+            Value::Builtin(Builtin::Format) => self.format(&evaluated)?,
             Value::Builtin(b) => builtins::call(b, evaluated, self.out)?,
             Value::Method(m) => methods::call(&m, evaluated)?,
             Value::Class(def) if def.kind == RecordKind::Plain => {
@@ -1269,22 +1270,54 @@ impl<'m> Interp<'m, '_> {
             if matches!(v, Value::Str(_)) {
                 continue;
             }
-            let mut raised = None;
-            let text = v.to_str_with(span, &mut |r, nested| {
-                self.show(r, nested, span).map_err(|u| match u {
-                    Unwind::Fault(d) => d,
-                    u => {
-                        raised = Some(u);
-                        rt_err(span, String::new())
-                    }
-                })
-            });
-            if let Some(u) = raised {
-                return Err(u);
-            }
-            *v = Value::str(&text?);
+            *v = Value::str(&self.text(v, false, span)?);
         }
         Ok(args)
+    }
+
+    /// `v` as `str(v)` shows it, or as `repr(v)` does when `repr`.
+    fn text(&mut self, v: &Value<'m>, repr: bool, span: Span) -> Exec<'m, String> {
+        let mut raised = None;
+        let mut show = |r: &Rc<Record<'m>>, nested: bool| {
+            self.show(r, nested, span).map_err(|u| match u {
+                Unwind::Fault(d) => d,
+                u => {
+                    raised = Some(u);
+                    rt_err(span, String::new())
+                }
+            })
+        };
+        let text = if repr {
+            v.repr_with(span, &mut show)
+        } else {
+            v.to_str_with(span, &mut show)
+        };
+        if let Some(u) = raised {
+            return Err(u);
+        }
+        Ok(text?)
+    }
+
+    /// An f-string's field `<format>(value, conv, spec)` (D219): the
+    /// value converted by `conv` if any, then formatted by `spec`. The
+    /// checker has accepted the spec for the value's type.
+    fn format(&mut self, args: &Args<'m>) -> Exec<'m, Value<'m>> {
+        let span = args.span;
+        let [value, Value::Str(conv), Value::Str(spec)] = args.positional.as_slice() else {
+            return Err(rt_err(span, "internal: a malformed f-string field".to_string()).into());
+        };
+        let spec: &str = spec;
+        let formatted = match (&**conv, value) {
+            ("", Value::Int(n)) => crate::fmt::format_int(*n, spec),
+            ("", Value::Bool(b)) if !spec.is_empty() => crate::fmt::format_int(i64::from(*b), spec),
+            ("", Value::Float(x)) if !spec.is_empty() => crate::fmt::format_float(*x, spec),
+            (conv, v) => {
+                let text = self.text(v, conv == "r", span)?;
+                crate::fmt::format_str(&text, spec)
+            }
+        };
+        let formatted = formatted.map_err(|m| rt_err(span, format!("ValueError: {m}")))?;
+        Ok(Value::str(&formatted))
     }
 
     /// Plain object `r`'s text: `__str__`'s result, else `__repr__`'s,

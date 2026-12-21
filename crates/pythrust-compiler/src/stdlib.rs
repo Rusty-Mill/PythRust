@@ -130,6 +130,11 @@ pub enum StdFn {
     Upper,
     /// `s.lower()`: full Unicode case mapping (D49).
     Lower,
+    /// A `str`, `int` or `float` formatted by a spec literal (D219): the
+    /// value and the spec. Only an f-string's lowering writes it.
+    Format,
+    /// `repr(s)` of a `str` (D219), for `{s!r}`; only lowering writes it.
+    Repr,
     /// The builtin `ord(c)` (D56): a fault unless `c` is one character.
     Ord,
     /// The builtin `chr(n)` (D56): raises `ValueError` out of range or
@@ -149,7 +154,7 @@ pub enum StdFn {
 }
 
 impl StdFn {
-    pub const ALL: [StdFn; 36] = [
+    pub const ALL: [StdFn; 38] = [
         StdFn::Argv,
         StdFn::Listdir,
         StdFn::Join,
@@ -180,6 +185,8 @@ impl StdFn {
         StdFn::Count,
         StdFn::Upper,
         StdFn::Lower,
+        StdFn::Format,
+        StdFn::Repr,
         StdFn::Ord,
         StdFn::Chr,
         StdFn::FloatSum,
@@ -223,6 +230,8 @@ impl StdFn {
             StdFn::Count => "str.count",
             StdFn::Upper => "str.upper",
             StdFn::Lower => "str.lower",
+            StdFn::Format => "str.__format__",
+            StdFn::Repr => "str.__repr__",
             StdFn::Ord => "builtins.ord",
             StdFn::Chr => "builtins.chr",
             StdFn::FloatSum => "builtins.sum",
@@ -330,6 +339,8 @@ impl StdFn {
             | StdFn::Count
             | StdFn::Upper
             | StdFn::Lower
+            | StdFn::Format
+            | StdFn::Repr
             | StdFn::Ord
             | StdFn::FloatSum
             | StdFn::ListFind

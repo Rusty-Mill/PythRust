@@ -1,0 +1,6 @@
+# deviation: `*args` and `**kwargs` in a call are not supported, so not in str.format either (D220); CPython accepts them.
+# expect-exit: 1
+# expect-error: expected an expression
+
+xs = [1]
+print("{}".format(*xs))
