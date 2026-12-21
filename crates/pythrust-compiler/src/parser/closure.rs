@@ -45,7 +45,7 @@ impl Parser<'_> {
             reject_nonlocal(body)?;
         }
         if mode == Mode::Tempered {
-            if let Some(def) = nested.first().or(in_blocks.first()) {
+            if let Some(def) = in_blocks.first() {
                 return Err(error(def.span, TEMPERED));
             }
         }
@@ -64,6 +64,7 @@ impl Parser<'_> {
             .map(|d| (d, true))
             .chain(in_blocks.into_iter().map(|d| (d, false)));
         for (mut def, direct) in all {
+            def.mode = mode;
             let hidden = comp_name(&def.name.name, def.span.start);
             let (shared, outward) = nonlocals(&def, &bound);
             declared.insert(hidden.clone(), shared);
@@ -103,15 +104,13 @@ impl Parser<'_> {
         let lifted = &mut self.lifted[start..];
         rename(body, lifted, &names);
         let captures = captures(lifted, &bound, &declared);
-        if mode == Mode::Tempered {
-            if let Some((name, _)) = captures.iter().find(|(_, c)| !c.is_empty()) {
-                let at = lifted_span(lifted, name);
-                return Err(error(at, TEMPERED));
-            }
-        }
         let celled = check_captures(&captures, &declared, &own, body, params, lifted)?;
+        if let (Mode::Tempered, Some(name)) = (mode, celled.first()) {
+            let msg = format!("{TEMPERED_CELL}: `{}`", source_name(name));
+            return Err(error(span_of(body, name), msg));
+        }
         reject_del(body, &celled, &own)?;
-        add_captures(body, lifted, &captures, &celled)
+        add_captures(body, lifted, &captures, &celled, mode)
     }
 }
 
@@ -311,7 +310,11 @@ fn reject_del(body: &Block, celled: &BTreeSet<String>, own: &BTreeSet<String>) -
     bad.map_or(Ok(()), |(at, msg)| Err(error(at, msg)))
 }
 
-const TEMPERED: &str = "a closure inside a tempered function is not supported yet (step 6-3b-2)";
+const TEMPERED: &str =
+    "a `def` in a block of a tempered function is not supported yet (step 6-3b-2c)";
+const TEMPERED_VALUE: &str =
+    "a tempered function cannot make a closure value yet; call the closure by name";
+const TEMPERED_CELL: &str = "a variable a closure shares with its tempered function (a cell) needs native closures (step 6-3c)";
 
 /// The nested defs of `body`, taken out of it: those at the top that are
 /// only called, and the rest, which become the assignment `g = <hidden
@@ -751,6 +754,7 @@ fn add_captures(
     lifted: &mut [Stmt],
     captures: &Captures,
     celled: &BTreeSet<String>,
+    mode: Mode,
 ) -> Result<()> {
     let mut failed = None;
     let mut callees: HashSet<Span> = HashSet::new();
@@ -803,6 +807,10 @@ fn add_captures(
                 return;
             };
             if callees.contains(&e.span) || failed.is_some() {
+                return;
+            }
+            if mode == Mode::Tempered {
+                failed = Some((e.span, TEMPERED_VALUE.to_string()));
                 return;
             }
             *e = closure_value(h, names, celled, e.span, &mut callees);

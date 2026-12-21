@@ -1,0 +1,14 @@
+# deviation: a def in a block of a tempered function waits (D210); CPython runs the loosened program.
+# expect-exit: 1
+# expect-error: a `def` in a block of a tempered function is not supported yet (step 6-3b-2c)
+
+temper def pick(n: int) -> int:
+    if n > 0:
+        def f(x: int) -> int:
+            return x + n
+
+        return f(1)
+    return 0
+
+
+print(pick(1))

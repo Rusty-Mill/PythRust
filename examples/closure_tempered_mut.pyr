@@ -1,0 +1,13 @@
+# deviation: a closure in a tempered function cannot change what it captures (D210); CPython runs the loosened program.
+# expect-exit: 1
+# expect-error: tempered closure `add` changes captured `xs` in place; pass it as a parameter, written `mut xs`
+
+temper def grow(xs: list[int]) -> int:
+    def add(v: int) -> int:
+        xs.append(v)
+        return len(xs)
+
+    return add(1)
+
+
+print(grow([5]))
