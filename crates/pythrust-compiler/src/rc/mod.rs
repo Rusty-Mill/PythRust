@@ -94,7 +94,7 @@ fn address_taken(funcs: &[Func]) -> BTreeSet<usize> {
     insts
         .filter_map(|i| match i {
             Inst::Assign {
-                value: Rvalue::FuncRef(f),
+                value: Rvalue::MakeClosure(f, _),
                 ..
             } => Some(f.0),
             _ => None,
@@ -173,7 +173,7 @@ fn takes(value: &Rvalue, p: LocalId) -> bool {
         Rvalue::Call(_, args) | Rvalue::CallValue(_, args) => args.contains(&Operand::Local(p)),
         Rvalue::Hold(a) => *a == Operand::Local(p),
         Rvalue::Use(_)
-        | Rvalue::FuncRef(_)
+        | Rvalue::MakeClosure(..)
         | Rvalue::Int(..)
         | Rvalue::Neg(_)
         | Rvalue::Cmp(..)

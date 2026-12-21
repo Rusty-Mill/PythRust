@@ -13,6 +13,10 @@ use super::stmt::Looped;
 use super::vars::runtime;
 use super::{internal, unsupported, FnBuilder};
 
+/// What `build` says of a closure over a cell, until PR 2 of 6-3c (D223).
+const CELL_GAP: &str =
+    "a cell shared with a closure, which needs an environment object (step 6-3c)";
+
 impl<'a> FnBuilder<'_, 'a> {
     pub(super) fn expr(&mut self, e: &Expr) -> Result<Operand> {
         match &e.kind {
@@ -604,8 +608,11 @@ impl<'a> FnBuilder<'_, 'a> {
 
     fn call(&mut self, func: &Expr, args: &[Arg], span: Span) -> Result<Operand> {
         let name = match &func.kind {
-            ExprKind::Name(name) if name == crate::ast::CLOSURE || name == crate::ast::CELL => {
-                return Err(unsupported(span, "closures that escape"));
+            ExprKind::Name(name) if name == crate::ast::CLOSURE => {
+                return self.closure_value(args, span);
+            }
+            ExprKind::Name(name) if name == crate::ast::CELL => {
+                return Err(unsupported(span, CELL_GAP));
             }
             ExprKind::Name(name) => name,
             ExprKind::Attr { value, attr } => {
@@ -688,7 +695,45 @@ impl<'a> FnBuilder<'_, 'a> {
         };
         let (params, ret) = (params.to_vec(), ret);
         let id = self.cx.instance(def, params, ret, span)?;
-        Ok(self.temp(ty, Rvalue::FuncRef(id), span))
+        Ok(self.temp(ty, Rvalue::MakeClosure(id, Vec::new()), span))
+    }
+
+    /// `<closure>(def, captures...)` (D205): a function value holding the
+    /// captures, which it takes a reference to (step 6-3c, D207). A
+    /// capture that is a cell waits for PR 2 (D223).
+    fn closure_value(&mut self, args: &[Arg], span: Span) -> Result<Operand> {
+        let Some((head, caps)) = args.split_first() else {
+            return Err(internal(span, "a closure without a function"));
+        };
+        let ExprKind::Name(hidden) = &head.value.kind else {
+            return Err(internal(span, "a closure of something but a def"));
+        };
+        let is_cell = |a: &Arg| {
+            matches!(&a.value.kind, ExprKind::Call { func, .. }
+                if matches!(&func.kind, ExprKind::Name(n) if n == crate::ast::CELL))
+        };
+        if caps.iter().any(is_cell) {
+            return Err(unsupported(span, CELL_GAP));
+        }
+        let def = self.cx.defs.get(hidden.as_str()).copied();
+        let Some(def) = def else {
+            return Err(internal(span, "a closure of an unknown def"));
+        };
+        let ty = self.ty_at(span)?;
+        if !self.callable(hidden, head.value.span)? {
+            return Ok(Operand::Local(self.new_local(ty)));
+        }
+        let mut captured = Vec::new();
+        for a in caps {
+            captured.push(self.expr(&a.value)?);
+        }
+        let Some((params, ret)) = self.cx.seqs.signature(ty) else {
+            return Err(unsupported(span, "a function value of unknown type"));
+        };
+        let mut all: Vec<Ty> = captured.iter().map(|op| self.ty(*op)).collect();
+        all.extend_from_slice(params);
+        let id = self.cx.instance(def, all, ret, span)?;
+        Ok(self.temp(ty, Rvalue::MakeClosure(id, captured), span))
     }
 
     /// A call of the function value `func` (D197): its arguments are

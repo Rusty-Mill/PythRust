@@ -708,6 +708,13 @@ const NATIVE: &[&str] = &[
     "user_exception_uncaught",
     "user_exceptions",
     "zero_division",
+    "closure_levels",
+    "closure_values",
+    "fn_value_record_field",
+    "fn_values",
+    "lambda_capture_lambda",
+    "lambda_value",
+    "closure_native_escape",
 ];
 
 /// What the native backend says about a program outside its subset.
@@ -715,10 +722,7 @@ const NATIVE: &[&str] = &[
 /// backend gap, with why. `corpus_matches_native` fails when one builds,
 /// so a closed gap moves to `NATIVE`.
 const NATIVE_GAPS: &[(&str, &str)] = &[
-    (
-        "fstring_repr_record",
-        "`!r` of this type in an f-string",
-    ),
+    ("fstring_repr_record", "`!r` of this type in an f-string"),
     (
         "cell_rebound",
         "a cell (step 6-3b-2a, D209) needs an environment object (step 6-3c)",
@@ -792,10 +796,6 @@ const NATIVE_GAPS: &[(&str, &str)] = &[
         "a cell (step 6-3b-2b-2, D216 (2)) needs an environment object (step 6-3c)",
     ),
     (
-        "lambda_capture_lambda",
-        "a closure value (step 6-3b-2b-2, D216 (2)) needs an environment object (step 6-3c)",
-    ),
-    (
         "lambda_forward_early",
         "a cell (step 6-3b-2b-2, D215 (8)) needs an environment object (step 6-3c)",
     ),
@@ -806,26 +806,6 @@ const NATIVE_GAPS: &[(&str, &str)] = &[
     (
         "closure_def_block",
         "a closure value (step 6-3b-2b-2, D215 (7)) needs an environment object (step 6-3c)",
-    ),
-    (
-        "closure_levels",
-        "a closure value (step 6-3b-1, D205) needs an environment object (step 6-3c)",
-    ),
-    (
-        "closure_values",
-        "a closure value (step 6-3b-1, D205) needs an environment object (step 6-3c)",
-    ),
-    (
-        "fn_values",
-        "a function value in a list, dict, tuple or record field (D197): the native backend does not support it yet",
-    ),
-    (
-        "lambda_value",
-        "a function value in a list, dict, tuple or record field (D197): the native backend does not support it yet",
-    ),
-    (
-        "fn_value_record_field",
-        "a function value in a list, dict, tuple or record field (D197): the native backend does not support it yet",
     ),
     (
         "exception_list_cycle",
@@ -1103,8 +1083,9 @@ fn corpus_ownership_coverage() -> Res<()> {
         let types = infer::infer(&module).map_err(|d| d.message)?;
         let failure = match own::analyze(&module, &types).precision {
             Precision::Precise => None,
-            Precision::Conservative(_) if NATIVE.contains(&name.as_str()) => Some(format!(
-                "{name}: builds natively, but its summaries are conservative"
+            Precision::Conservative(gap) if NATIVE.contains(&name.as_str()) => Some(format!(
+                "{name}: builds natively, but its summaries are conservative: {}",
+                gap.message
             )),
             Precision::Conservative(gap) if gap.message.contains("does not support") => None,
             Precision::Conservative(gap) => Some(format!("{name}: {}", gap.message)),
@@ -1153,7 +1134,7 @@ fn unkept_unborrowed(program: &Program) -> Vec<String> {
         .flat_map(|f| f.blocks.iter().flat_map(|b| &b.insts))
         .filter_map(|i| match i {
             Inst::Assign {
-                value: Rvalue::FuncRef(f),
+                value: Rvalue::MakeClosure(f, _),
                 ..
             } => Some(f.0),
             _ => None,

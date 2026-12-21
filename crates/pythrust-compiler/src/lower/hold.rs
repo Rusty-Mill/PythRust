@@ -110,7 +110,7 @@ fn runs_unseen(value: &Rvalue) -> bool {
         | Rvalue::NextResult(_) => true,
         Rvalue::Std(f, _) => std_changes_lists(*f),
         Rvalue::Use(_)
-        | Rvalue::FuncRef(_)
+        | Rvalue::MakeClosure(..)
         | Rvalue::Int(..)
         | Rvalue::Neg(_)
         | Rvalue::Cmp(..)

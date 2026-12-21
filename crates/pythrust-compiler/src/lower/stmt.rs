@@ -121,7 +121,10 @@ impl FnBuilder<'_, '_> {
             StmtKind::Break => self.loop_jump(s.span, |l| l.exit),
             StmtKind::Continue => self.loop_jump(s.span, |l| l.next),
             StmtKind::Pass | StmtKind::Nonlocal(_) => Ok(()),
-            StmtKind::DelName(name) => Err(unsupported(name.span, "closures that escape")),
+            StmtKind::DelName(name) => Err(unsupported(
+                name.span,
+                "`del` of a captured name, which needs an environment object (step 6-3c)",
+            )),
             StmtKind::FuncDef(f) => self.def_stmt(f),
             // A record is no value (D136); its methods are `def`s of their own.
             StmtKind::Record(_) | StmtKind::ExcClass(_) => Ok(()),

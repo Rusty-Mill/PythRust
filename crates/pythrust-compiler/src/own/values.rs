@@ -60,20 +60,20 @@ fn local(op: Operand) -> LocalId {
 }
 
 /// The functions used as values, by the signature of the value.
-fn address_taken(program: &Program) -> BTreeMap<TypeId, BTreeSet<FuncId>> {
-    let mut taken: BTreeMap<TypeId, BTreeSet<FuncId>> = BTreeMap::new();
+fn address_taken(program: &Program) -> BTreeMap<TypeId, BTreeSet<(FuncId, usize)>> {
+    let mut taken: BTreeMap<TypeId, BTreeSet<(FuncId, usize)>> = BTreeMap::new();
     for f in &program.funcs {
         for inst in f.blocks.iter().flat_map(|b| &b.insts) {
             let Inst::Assign {
                 dest,
-                value: Rvalue::FuncRef(callee),
+                value: Rvalue::MakeClosure(callee, caps),
                 ..
             } = inst
             else {
                 continue;
             };
             if let Ty::Fn(sig) = f.locals[dest.0] {
-                taken.entry(sig).or_default().insert(*callee);
+                taken.entry(sig).or_default().insert((*callee, caps.len()));
             }
         }
     }
@@ -84,13 +84,13 @@ fn address_taken(program: &Program) -> BTreeMap<TypeId, BTreeSet<FuncId>> {
 fn push_dispatcher(
     program: &mut Program,
     sig: TypeId,
-    taken: &BTreeMap<TypeId, BTreeSet<FuncId>>,
+    taken: &BTreeMap<TypeId, BTreeSet<(FuncId, usize)>>,
 ) -> Option<FuncId> {
     let Some(Compound::Fn(params, ret)) = program.types.get(sig.0) else {
         return None;
     };
     let (params, ret) = (params.clone(), *ret);
-    let callees: Vec<FuncId> = taken.get(&sig).into_iter().flatten().copied().collect();
+    let callees: Vec<(FuncId, usize)> = taken.get(&sig).into_iter().flatten().copied().collect();
     let mut locals = params.clone();
     let args: Vec<Operand> = (0..params.len())
         .map(|i| Operand::Local(LocalId(i)))
@@ -124,10 +124,22 @@ fn push_dispatcher(
             term,
         });
     }
-    for callee in &callees {
+    for (callee, captures) in &callees {
+        // A closure's captures come first (D201). The analysis sees them as
+        // values the dispatcher holds, one set of locals per candidate.
+        let held = program.funcs[callee.0].params.iter().take(*captures);
+        let lead: Vec<Operand> = held
+            .map(|p| {
+                locals.push(program.funcs[callee.0].locals[p.0]);
+                Operand::Local(LocalId(locals.len() - 1))
+            })
+            .collect();
         let call = Inst::Assign {
             dest: result,
-            value: Rvalue::Call(*callee, args.clone()),
+            value: Rvalue::Call(
+                *callee,
+                lead.into_iter().chain(args.iter().copied()).collect(),
+            ),
             span: NOWHERE,
         };
         blocks.push(Block {
