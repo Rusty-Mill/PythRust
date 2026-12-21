@@ -154,6 +154,7 @@ fn lower_reaching(module: &Module, types: &Types, reach: Reach) -> Result<Progra
         faulting: faults::faulting(&defs, types),
         defs,
         instances: HashMap::new(),
+        cells: crate::parser::cell_use(module),
         funcs: Vec::new(),
         queue: Vec::new(),
         seqs: types::SeqTypes::new(
@@ -218,6 +219,8 @@ struct Cx<'a> {
     faulting: HashSet<&'a str>,
     /// Instances by function name, argument types and result type.
     instances: HashMap<(String, Vec<Ty>, Ty), FuncId>,
+    /// Where the parser made cells (step 6-3c, D224).
+    cells: crate::parser::CellUse,
     /// `None` until the instance is lowered.
     funcs: Vec<Option<Func>>,
     queue: Vec<Job<'a>>,
@@ -256,6 +259,21 @@ impl<'a> Cx<'a> {
         FuncId(self.funcs.len() - 1)
     }
 
+    /// `args` with each cell's box replaced by the type it holds: the
+    /// type the signature gives that parameter (step 6-3c, D224).
+    fn unboxed(&self, name: &str, args: &[Ty]) -> Vec<Ty> {
+        let cells = self.cells.captured.get(name);
+        let boxed = |k: usize| cells.is_some_and(|c| c.contains(&k));
+        let held = |k: usize, ty: Ty| match boxed(k) {
+            true => self.seqs.elem(ty).unwrap_or(ty),
+            false => ty,
+        };
+        args.iter()
+            .enumerate()
+            .map(|(k, ty)| held(k, *ty))
+            .collect()
+    }
+
     /// Queues the one instance of each function in `module` whose
     /// signature is concrete. One the code calls is already queued with
     /// these types, so only the uncalled are new.
@@ -278,6 +296,12 @@ impl<'a> Cx<'a> {
             let ret = tys
                 .pop()
                 .ok_or_else(|| internal(def.span, "no result type"))?;
+            // A cell comes in as its box.
+            let cells = self.cells.captured.get(&def.name.name).cloned();
+            let n = tys.len();
+            for k in cells.into_iter().flatten().filter(|k| *k < n) {
+                tys[k] = self.seqs.list(tys[k]);
+            }
             self.instance(def, tys, ret, def.span)?;
         }
         Ok(())
@@ -296,7 +320,8 @@ impl<'a> Cx<'a> {
             .ok_or_else(|| internal(span, &format!("`{name}` has no signature")))?;
         let mut subst = Subst::new();
         let params = sig.params.iter().map(|p| &p.ty);
-        let bound = params.zip(&args).chain([(&sig.ret, &ret)]);
+        let shown = self.unboxed(name, &args);
+        let bound = params.zip(&shown).chain([(&sig.ret, &ret)]);
         if !bound
             .into_iter()
             .all(|(t, ty)| bind(t, *ty, &self.seqs, &mut subst))
@@ -353,8 +378,9 @@ impl<'a> Cx<'a> {
             .ok_or_else(|| internal(span, &format!("`{name}` has no signature")))?;
         let mut subst = Subst::new();
         let params = sig.params.iter().map(|p| &p.ty);
+        let shown = self.unboxed(name, &args);
         if !params
-            .zip(&args)
+            .zip(&shown)
             .all(|(t, ty)| bind(t, *ty, &self.seqs, &mut subst))
         {
             return Err(internal(span, &format!("call does not match `{name}`")));
@@ -456,14 +482,26 @@ impl<'a> Cx<'a> {
             let sig = b.cx.types.func(&f.name.name);
             b.open_ret = Some(sig.map_or(Type::None, |sig| sig.ret.clone()));
         }
+        b.box_names(f);
         let mut params = Vec::new();
         for (p, ty) in f.params.iter().zip(&job.args) {
             let id = b.new_local(*ty);
             let name = &p.name.name;
+            params.push(id);
+            if let Some(origin) = b.boxed.get(name).copied() {
+                b.box_param(name, id, origin, p.span);
+                continue;
+            }
             // Bound on entry, but a handler may unbind it.
             let flag = b.caught.contains(name).then(|| b.flag(true, p.span));
-            b.names.insert(name.clone(), vars::Var { local: id, flag });
-            params.push(id);
+            b.names.insert(
+                name.clone(),
+                vars::Var {
+                    local: id,
+                    flag,
+                    boxed: None,
+                },
+            );
         }
         let lowered = b.block(&f.body);
         if let Some(more) = b.pending_hints(lowered.is_ok()) {
@@ -802,6 +840,8 @@ struct FnBuilder<'c, 'a> {
     /// In `build`, the executors of the enclosing `with` blocks, by the
     /// name each binds, innermost last.
     execs: Vec<(String, LocalId)>,
+    /// The names this function keeps in cells, with where each came from.
+    boxed: HashMap<String, vars::Origin>,
 }
 
 impl<'c, 'a> FnBuilder<'c, 'a> {
@@ -842,6 +882,7 @@ impl<'c, 'a> FnBuilder<'c, 'a> {
             regions: Vec::new(),
             tasks: Vec::new(),
             execs: Vec::new(),
+            boxed: HashMap::new(),
         };
         b.cur = b.new_block();
         b.exit = b.new_block();

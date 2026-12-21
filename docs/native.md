@@ -230,6 +230,31 @@ Everything else is a compile error, `backend error: the native backend does not 
 
 M4's four benchmarks are in `bench/`, with results and analysis in [benchmarks.md](benchmarks.md). Scalar code runs about 20x faster than CPython, list sorting about 8x, string building about the same, and tuple-heavy code about 1.8x; a tuple-free control of the same work runs about 6.8x faster than the tuple version, most of it plausibly boxed tuples (see the confounders there).
 
+### Closures and cells (step 6-3c, D175(2), D225)
+
+Benchmarks need the release runtime archive: `cargo build --release`, then `target/release/pythrust build`. The debug archive makes every list operation an unoptimised call (about 100 times slower here) and says nothing about the compiled code. Each row is 10^8 iterations, three runs, seconds, on one shared 4-CPU VM, unpinned.
+
+| Loop body | Runs (s) |
+|---|---|
+| closure value, captured int read (`f(acc)`, no box) | 2.15, 2.52, 2.65 |
+| closure value, `nonlocal` cell (`count += 1`, `f()`) | 4.10, 4.53, 5.27 |
+| plain def called with the result used (likely inlined) | 0.13, 0.16, 0.18 |
+| list `box[0] = box[0] + 1` | 0.34, 0.35, 0.37 |
+
+The cell costs about 20 ns over the closure call itself, which is the thunk and `SeqGet` of the captures; the plain def is probably inlined, so it is no floor for a call. A closure made inside a hot loop allocates once per iteration and is not measured here. No claim against CPython.
+
+### Function values before and after closure objects (#190, D175(2))
+
+Optimized builds of base `82d6fd5` and landed `a691704`, same host, 10^8 iterations of `acc = (x * 3 + 1) % 1000003` through `double`, identical output (609720), five interleaved runs, seconds (median, min to max):
+
+| Loop body | base | landed |
+|---|---|---|
+| `f: Callable[[int], int] = double` before the loop, `f(acc)` | 0.539 (0.532 to 0.551) | 1.004 (0.961 to 1.631) |
+| the same binding inside the loop | 0.565 (0.549 to 0.592) | 7.191 (6.956 to 8.069) |
+| `double(acc)` direct call (control) | 0.576 (0.554 to 0.588) | 0.564 (0.556 to 0.597) |
+
+A function value is now a counted object, so binding one inside a hot loop allocates and frees it each pass (about 70 ns here) and a call goes through the thunk. The base compiled a call through a plain def's value as fast as the direct call (probably devirtualized and inlined). One shared 4-CPU VM, unpinned; no claim against CPython.
+
 ## The cycle collector
 
 Step 5-5 (#1268; D151, D152, D175). `pythrust-rt/src/gc.rs` is synchronous trial deletion over the sequences whose descriptor holds an `&` back-reference (`PtSeq::cyc`: a class that can reach itself, and any container or tuple holding one):
@@ -243,7 +268,7 @@ Step 5-5 (#1268; D151, D152, D175). `pythrust-rt/src/gc.rs` is synchronous trial
 
 ## Closure values (step 6-3c PR 1, D223)
 
-A closure value is a counted `F` object, built as `t N i <capture descriptors>`: slot 0 holds the address of a per-def thunk, the rest the captures. The thunk takes (context, object, visible args), reads the captures with `SeqGet` and calls the hidden def, so a call through a value is one indirect call whatever the def captures. The `F` kind is always cyclic, so the collector sees a closure stored in what it captures. A cell shared with a closure is still a named gap until PR 2.
+A closure value is a counted `F` object, built as `t N i <capture descriptors>`: slot 0 holds the address of a per-def thunk, the rest the captures. The thunk takes (context, object, visible args), reads the captures with `SeqGet` and calls the hidden def, so a call through a value is one indirect call whatever the def captures. The `F` kind is always cyclic, so the collector sees a closure stored in what it captures. A variable a closure shares with its function (a cell, step 6-3c PR 2, D224) is a box: a list of at most one item (D225), empty while the variable is unbound, made on entry to the function that owns it. Reads, stores, `del` and a handler's `except as` unbind go through it (`lower/vars.rs`); a closure gets the box as a leading parameter, so `own` and `rc` treat it as any list. An empty read stops with the text `interp` gives.
 
 ## Known gaps
 

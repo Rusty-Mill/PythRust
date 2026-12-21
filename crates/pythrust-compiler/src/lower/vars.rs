@@ -18,6 +18,20 @@ use super::{unsupported, FnBuilder, Hint, Hints};
 pub(super) struct Var {
     pub(super) local: LocalId,
     pub(super) flag: Option<LocalId>,
+    /// `Some` when `local` is the box the variable lives in: a list of at
+    /// most one item, empty while the variable is unbound (step 6-3c,
+    /// D224). `flag` is then `None`.
+    pub(super) boxed: Option<Origin>,
+}
+
+/// Where a boxed variable's box came from, which decides the text of the
+/// error an empty read stops with, as in `interp`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Origin {
+    /// This function made it: its own local.
+    Own,
+    /// It came in as a capture: free here.
+    Captured,
 }
 
 impl FnBuilder<'_, '_> {
@@ -38,6 +52,9 @@ impl FnBuilder<'_, '_> {
             return Err(self.diverge(span));
         }
         let var = self.var(name, span)?;
+        if let Some(origin) = var.boxed {
+            return self.cell_get(var.local, origin, name, span);
+        }
         let v = Operand::Local(var.local);
         let Some(flag) = var.flag else {
             return self.narrow(v, span);
@@ -59,6 +76,9 @@ impl FnBuilder<'_, '_> {
     /// rather than miscompiled.
     pub(super) fn write(&mut self, name: &str, value: Operand, span: Span) -> Result<()> {
         let var = self.var_of(name, span, Some(self.ty(value)))?;
+        if var.boxed.is_some() {
+            return self.cell_set(var.local, value, name, span);
+        }
         let value = self.fit(value, self.locals[var.local.0], span);
         if self.ty(value) != self.locals[var.local.0] {
             let what = format!("assigning `{name}` a value of another type than inferred");
@@ -174,10 +194,14 @@ impl FnBuilder<'_, '_> {
 
     /// A new variable, its flag cleared in the entry block.
     fn new_var(&mut self, name: &str, ty: Ty, span: Span) -> Var {
+        if let Some(origin) = self.boxed.get(name).copied() {
+            return self.new_box(name, ty, origin, span);
+        }
         let local = self.new_local(ty);
         let var = Var {
             local,
             flag: Some(self.flag(false, span)),
+            boxed: None,
         };
         self.names.insert(name.to_string(), var);
         var
@@ -216,5 +240,164 @@ pub(super) fn runtime(span: Span, message: &str) -> Diagnostic {
         span,
         message: message.to_string(),
         kind: DiagKind::Runtime,
+    }
+}
+
+impl FnBuilder<'_, '_> {
+    /// Marks the names of `f` that live in cells: the captures it was
+    /// handed a cell for, and the names it hands out as `<cell>(x)`.
+    pub(super) fn box_names(&mut self, f: &crate::ast::FuncDef) {
+        let name = &f.name.name;
+        let cells = &self.cx.cells;
+        let captured = cells.captured.get(name).into_iter().flatten();
+        let captured: Vec<String> = captured
+            .filter_map(|k| f.params.get(*k))
+            .map(|p| p.name.name.clone())
+            .collect();
+        let owned: Vec<String> = cells
+            .owned
+            .get(name)
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
+        self.boxed
+            .extend(owned.into_iter().map(|n| (n, Origin::Own)));
+        self.boxed
+            .extend(captured.into_iter().map(|n| (n, Origin::Captured)));
+    }
+
+    /// The box variable `name` lives in, made on first use.
+    pub(super) fn cell_of(&mut self, name: &str, span: Span) -> Result<LocalId> {
+        let var = self.var(name, span)?;
+        match var.boxed {
+            Some(_) => Ok(var.local),
+            None => Err(super::internal(span, "a cell of a name that is not boxed")),
+        }
+    }
+
+    /// Binds parameter `name`, in local `id`, as a boxed variable: a
+    /// capture is the box already; one the function owns goes in a new
+    /// box on entry.
+    pub(super) fn box_param(&mut self, name: &str, id: LocalId, origin: Origin, span: Span) {
+        if origin == Origin::Captured {
+            let var = Var {
+                local: id,
+                flag: None,
+                boxed: Some(origin),
+            };
+            self.names.insert(name.to_string(), var);
+            return;
+        }
+        let ty = self.locals[id.0];
+        let var = self.new_box(name, ty, origin, span);
+        let list = Operand::Local(var.local);
+        self.emit(Inst::Append {
+            list,
+            value: Operand::Local(id),
+            span,
+        });
+    }
+
+    /// A new, empty box for `name` holding a `ty`, made first thing on
+    /// entry: one per activation of the function.
+    fn new_box(&mut self, name: &str, ty: Ty, origin: Origin, span: Span) -> Var {
+        let list = self.cx.seqs.list(ty);
+        let local = self.new_local(list);
+        let make = Inst::Assign {
+            dest: local,
+            value: Rvalue::NewSeq(Vec::new()),
+            span,
+        };
+        self.blocks[0].insts.insert(0, make);
+        let var = Var {
+            local,
+            flag: None,
+            boxed: Some(origin),
+        };
+        self.names.insert(name.to_string(), var);
+        var
+    }
+
+    /// The type a box holds.
+    fn boxed_ty(&self, cell: LocalId, span: Span) -> Result<Ty> {
+        let ty = self.locals[cell.0];
+        self.cx
+            .seqs
+            .elem(ty)
+            .ok_or_else(|| super::internal(span, "a cell that is no box"))
+    }
+
+    /// The `Bool` that is true while the box is empty.
+    fn cell_empty(&mut self, cell: LocalId, span: Span) -> Operand {
+        let n = self.temp(Ty::Int, Rvalue::Len(Operand::Local(cell)), span);
+        self.temp(Ty::Bool, Rvalue::Cmp(CmpOp::Eq, n, Operand::Int(0)), span)
+    }
+
+    /// Reads a boxed variable, stopping if it is unbound.
+    fn cell_get(
+        &mut self,
+        cell: LocalId,
+        origin: Origin,
+        name: &str,
+        span: Span,
+    ) -> Result<Operand> {
+        let elem = self.boxed_ty(cell, span)?;
+        let empty = self.cell_empty(cell, span);
+        let message = match origin {
+            Origin::Own => self.unbound_message(name),
+            Origin::Captured => format!(
+                "NameError: cannot access free variable '{name}' where it is not associated with a value in enclosing scope"
+            ),
+        };
+        let test = Rvalue::Use(empty);
+        self.fail_if(test, span, &message);
+        Ok(self.temp(
+            elem,
+            Rvalue::Index(Operand::Local(cell), Operand::Int(0)),
+            span,
+        ))
+    }
+
+    /// Stores `value` in a boxed variable.
+    fn cell_set(&mut self, cell: LocalId, value: Operand, name: &str, span: Span) -> Result<()> {
+        let elem = self.boxed_ty(cell, span)?;
+        let value = self.fit(value, elem, span);
+        if self.ty(value) != elem {
+            let what = format!("assigning `{name}` a value of another type than inferred");
+            return Err(unsupported(span, &what));
+        }
+        let list = Operand::Local(cell);
+        let empty = self.cell_empty(cell, span);
+        self.either(
+            empty,
+            |b| b.emit(Inst::Append { list, value, span }),
+            |b| {
+                b.emit(Inst::SetItem {
+                    list,
+                    index: Operand::Int(0),
+                    value,
+                    span,
+                })
+            },
+        );
+        Ok(())
+    }
+
+    /// Empties a boxed variable: `del`, or a handler's name ending.
+    pub(super) fn cell_clear(&mut self, cell: LocalId, span: Span) {
+        let empty = self.cell_empty(cell, span);
+        let list = Operand::Local(cell);
+        self.either(
+            empty,
+            |_| {},
+            |b| {
+                b.emit(Inst::Remove {
+                    list,
+                    index: Operand::Int(0),
+                    span,
+                })
+            },
+        );
     }
 }

@@ -121,10 +121,7 @@ impl FnBuilder<'_, '_> {
             StmtKind::Break => self.loop_jump(s.span, |l| l.exit),
             StmtKind::Continue => self.loop_jump(s.span, |l| l.next),
             StmtKind::Pass | StmtKind::Nonlocal(_) => Ok(()),
-            StmtKind::DelName(name) => Err(unsupported(
-                name.span,
-                "`del` of a captured name, which needs an environment object (step 6-3c)",
-            )),
+            StmtKind::DelName(name) => self.del_name(&name.name, name.span),
             StmtKind::FuncDef(f) => self.def_stmt(f),
             // A record is no value (D136); its methods are `def`s of their own.
             StmtKind::Record(_) | StmtKind::ExcClass(_) => Ok(()),
@@ -863,5 +860,18 @@ impl FnBuilder<'_, '_> {
         }
         self.switch_to(end);
         Operand::Local(dest)
+    }
+}
+
+impl FnBuilder<'_, '_> {
+    /// `del x` of a captured name: empties its cell (D215 (6)).
+    fn del_name(&mut self, name: &str, span: Span) -> Result<()> {
+        match self.names.get(name).copied() {
+            Some(var) if var.boxed.is_some() => {
+                self.cell_clear(var.local, span);
+                Ok(())
+            }
+            _ => Err(super::internal(span, "`del` of a name that is not a cell")),
+        }
     }
 }

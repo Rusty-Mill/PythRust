@@ -23,6 +23,7 @@ pub(super) fn check(defs: &[&FuncDef], types: &Types) -> Result<()> {
         signature(f, types)?;
         calls(f, &modes)?;
         method_calls(f, &modes, types)?;
+        heap_cells(f, types)?;
     }
     Ok(())
 }
@@ -136,6 +137,27 @@ fn method_calls(f: &FuncDef, modes: &HashMap<&str, Mode>, types: &Types) -> Resu
             );
             return Err(error(attr.span, msg));
         }
+    }
+    Ok(())
+}
+
+/// D10 (D210, D221): a list, dict or set a closure shares with its
+/// tempered function through a cell is aliased between them, which a
+/// tempered function may not do. A scalar cell is fine.
+fn heap_cells(f: &FuncDef, types: &Types) -> Result<()> {
+    for (name, at) in crate::parser::cell_names(f) {
+        let Some(ty) = types.at(at) else {
+            continue;
+        };
+        if ty.reaches_mutable() != Some(true) {
+            continue;
+        }
+        let name = crate::ast::source_name(&name);
+        let what = format!(
+            "`{name}` is shared with a closure through a cell, which aliases it in tempered `{}`: give the closure a copy made with `list({name})`, or pass it as a parameter",
+            f.name.name
+        );
+        return Err(error(at, what));
     }
     Ok(())
 }

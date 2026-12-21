@@ -277,6 +277,10 @@ impl FnBuilder<'_, '_> {
             .names
             .get(name)
             .ok_or_else(|| internal(span, "unbinding a variable never bound"))?;
+        if var.boxed.is_some() {
+            self.cell_clear(var.local, span);
+            return Ok(());
+        }
         if let Some(flag) = var.flag {
             self.assign(flag, Rvalue::Use(Operand::Bool(false)), span);
         }

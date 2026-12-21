@@ -13,10 +13,6 @@ use super::stmt::Looped;
 use super::vars::runtime;
 use super::{internal, unsupported, FnBuilder};
 
-/// What `build` says of a closure over a cell, until PR 2 of 6-3c (D223).
-const CELL_GAP: &str =
-    "a cell shared with a closure, which needs an environment object (step 6-3c)";
-
 impl<'a> FnBuilder<'_, 'a> {
     pub(super) fn expr(&mut self, e: &Expr) -> Result<Operand> {
         match &e.kind {
@@ -612,7 +608,7 @@ impl<'a> FnBuilder<'_, 'a> {
                 return self.closure_value(args, span);
             }
             ExprKind::Name(name) if name == crate::ast::CELL => {
-                return Err(unsupported(span, CELL_GAP));
+                return self.cell_arg(args, span);
             }
             ExprKind::Name(name) => name,
             ExprKind::Attr { value, attr } => {
@@ -698,6 +694,18 @@ impl<'a> FnBuilder<'_, 'a> {
         Ok(self.temp(ty, Rvalue::MakeClosure(id, Vec::new()), span))
     }
 
+    /// `<cell>(x)`: the box variable `x` lives in, passed on as it is.
+    fn cell_arg(&mut self, args: &[Arg], span: Span) -> Result<Operand> {
+        let ExprKind::Name(name) = args
+            .first()
+            .map(|a| &a.value.kind)
+            .ok_or_else(|| internal(span, "a cell of nothing"))?
+        else {
+            return Err(internal(span, "a cell of something but a name"));
+        };
+        self.cell_of(name, span).map(Operand::Local)
+    }
+
     /// `<closure>(def, captures...)` (D205): a function value holding the
     /// captures, which it takes a reference to (step 6-3c, D207). A
     /// capture that is a cell waits for PR 2 (D223).
@@ -708,13 +716,6 @@ impl<'a> FnBuilder<'_, 'a> {
         let ExprKind::Name(hidden) = &head.value.kind else {
             return Err(internal(span, "a closure of something but a def"));
         };
-        let is_cell = |a: &Arg| {
-            matches!(&a.value.kind, ExprKind::Call { func, .. }
-                if matches!(&func.kind, ExprKind::Name(n) if n == crate::ast::CELL))
-        };
-        if caps.iter().any(is_cell) {
-            return Err(unsupported(span, CELL_GAP));
-        }
         let def = self.cx.defs.get(hidden.as_str()).copied();
         let Some(def) = def else {
             return Err(internal(span, "a closure of an unknown def"));
@@ -857,8 +858,14 @@ impl<'a> FnBuilder<'_, 'a> {
             .func(name)
             .ok_or_else(|| super::internal(span, &format!("`{name}` has no signature")))?;
         let params: Vec<Type> = sig.params.iter().map(|p| p.ty.clone()).collect();
+        let cells = self.cx.cells.captured.get(name).cloned();
         let mut ops = Vec::new();
-        for (op, param) in bound.into_iter().zip(&params) {
+        for (k, (op, param)) in bound.into_iter().zip(&params).enumerate() {
+            // A cell is passed as the box it is.
+            if cells.as_ref().is_some_and(|c| c.contains(&k)) {
+                ops.push(op);
+                continue;
+            }
             ops.push(self.fit_param(op, param, span)?);
         }
         let tys: Vec<Ty> = ops.iter().map(|op| self.ty(*op)).collect();

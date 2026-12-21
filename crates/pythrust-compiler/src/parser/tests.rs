@@ -2562,9 +2562,9 @@ fn a_tempered_function_may_call_a_nested_def_that_captures() {
 }
 
 #[test]
-fn a_tempered_function_refuses_cells_and_closure_values() {
+fn a_tempered_function_takes_cells_but_refuses_closure_values() {
     let cell = "temper def f() -> int:\n    c = 0\n    def g() -> int:\n        nonlocal c\n        c += 1\n        return c\n    return g()\n";
     let value = "temper def f(n: int) -> int:\n    def g(x: int) -> int:\n        return x + n\n    h = g\n    return h(1)\n";
-    assert!(src_err(cell).contains("(a cell) needs native closures"));
+    assert!(src_parse(cell).is_ok());
     assert!(src_err(value).contains("cannot make a closure value"));
 }
