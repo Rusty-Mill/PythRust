@@ -967,10 +967,34 @@ fn def_only_at_top_level() {
         err("def f ( ) : NL INDENT temper def g ( ) : NL INDENT pass NL DEDENT DEDENT"),
         msg
     );
-    assert_eq!(
-        err("def f ( ) : NL INDENT if x : NL INDENT def g ( ) : NL INDENT pass NL DEDENT DEDENT DEDENT"),
-        "a nested `def` must be at the top of its function body (not supported yet)"
+    // A def in a block is the assignment of its lifted def (D215 (7)).
+    parse_src(
+        "def f ( ) : NL INDENT if x : NL INDENT def g ( ) : NL INDENT pass NL DEDENT DEDENT DEDENT",
     );
+}
+
+#[test]
+fn def_in_a_block_keeps_the_named_errors_of_a_top_def() {
+    let block = "if x : NL INDENT def g ( ";
+    let tail = ") : NL INDENT pass NL DEDENT DEDENT";
+    assert_eq!(
+        err(&format!(
+            "def f ( ) : NL INDENT {block} a = 1 {tail} DEDENT"
+        )),
+        "a nested `def` with a default is not supported yet"
+    );
+    assert_eq!(
+        err(&format!(
+            "temper def f ( ) : NL INDENT {block}{tail} DEDENT"
+        )),
+        "a closure inside a tempered function is not supported yet (step 6-3b-2)"
+    );
+    let nonlocal = "def f():\n    x = 1\n    def h():\n        nonlocal x\n        if x:\n            def x():\n                pass\n    h()\n";
+    let m = src_parse(nonlocal)
+        .err()
+        .map(|d| d.message)
+        .unwrap_or_default();
+    assert!(m.contains("cannot bind a `nonlocal` name"), "{m}");
 }
 
 #[test]

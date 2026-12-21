@@ -9,6 +9,9 @@
 //! argument and never sees it change or unbound (D200, D204). A
 //! closure is only called by name; its value escaping, which needs cells,
 //! is the named error of step 6-3b-2.
+//!
+//! A def below the top of a body (in an `if`, loop, `try`, `with`) is the
+//! assignment `g = <hidden def>` to an ordinary local (D215 (7)).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -35,14 +38,14 @@ impl Parser<'_> {
         start: usize,
     ) -> Result<()> {
         check_nonlocal_order(params, body)?;
-        let nested = extract(body)?;
-        reject_def_of_nonlocal(&nested, body)?;
+        let (nested, in_blocks) = extract(body)?;
+        reject_def_of_nonlocal(nested.iter().chain(&in_blocks), body)?;
         reject_except_of_nonlocal(body)?;
         if !self.in_func {
             reject_nonlocal(body)?;
         }
         if mode == Mode::Tempered {
-            if let Some(def) = nested.first() {
+            if let Some(def) = nested.first().or(in_blocks.first()) {
                 return Err(error(def.span, TEMPERED));
             }
         }
@@ -54,12 +57,20 @@ impl Parser<'_> {
         let mut names = BTreeMap::new();
         let mut declared: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut forwarded: Vec<Ident> = Vec::new();
-        for mut def in nested {
+        // A def in a block is a variable `g` bound to its hidden def: it
+        // is lifted but its source name is not renamed (D215 (7)).
+        let all = nested
+            .into_iter()
+            .map(|d| (d, true))
+            .chain(in_blocks.into_iter().map(|d| (d, false)));
+        for (mut def, direct) in all {
             let hidden = comp_name(&def.name.name, def.span.start);
             let (shared, outward) = nonlocals(&def, &bound);
             declared.insert(hidden.clone(), shared);
             forwarded.extend(outward);
-            names.insert(def.name.name.clone(), hidden.clone());
+            if direct {
+                names.insert(def.name.name.clone(), hidden.clone());
+            }
             def.name.name = hidden;
             self.lifted.push(Stmt {
                 span: def.span,
@@ -200,9 +211,12 @@ fn nonlocal_clash(params: &[Param], body: &Block, n: &Ident, at: usize) -> Optio
 
 /// A nested `def` of a name the function declares `nonlocal` would replace
 /// the shared variable; the lifted def makes no such store (step 6-3b-2b).
-fn reject_def_of_nonlocal(nested: &[FuncDef], body: &Block) -> Result<()> {
+fn reject_def_of_nonlocal<'a>(
+    nested: impl Iterator<Item = &'a FuncDef>,
+    body: &Block,
+) -> Result<()> {
     let own = declared_nonlocal(body);
-    match nested.iter().find(|d| own.contains(&d.name.name)) {
+    match nested.into_iter().find(|d| own.contains(&d.name.name)) {
         Some(d) => Err(error(
             d.name.span,
             format!(
@@ -299,36 +313,56 @@ fn reject_del(body: &Block, celled: &BTreeSet<String>, own: &BTreeSet<String>) -
 
 const TEMPERED: &str = "a closure inside a tempered function is not supported yet (step 6-3b-2)";
 
-/// The nested defs at the top of `body`, taken out of it. A `def` in a
-/// block below the top is an error: it would run conditionally or in a
-/// loop (D202).
-fn extract(body: &mut Block) -> Result<Vec<FuncDef>> {
-    let mut defs = Vec::new();
+/// The nested defs of `body`, taken out of it: those at the top, and those
+/// in a block (`if`, loop, `try`, `with`), which become the assignment
+/// `g = <hidden def>` where they stood (D215 (7)), CPython's meaning.
+fn extract(body: &mut Block) -> Result<(Vec<FuncDef>, Vec<FuncDef>)> {
+    let mut top = Vec::new();
     let mut rest = Vec::new();
     for stmt in std::mem::take(body) {
         match stmt.kind {
-            StmtKind::FuncDef(def) => defs.push(def),
+            StmtKind::FuncDef(def) => top.push(def),
             kind => rest.push(Stmt { kind, ..stmt }),
         }
     }
     *body = rest;
-    let mut below = None;
-    scope::walk(body, &mut |s| {
-        if below.is_none() && matches!(s.kind, StmtKind::FuncDef(_)) {
-            below = Some(s.span);
-        }
-    });
-    if let Some(span) = below {
-        let msg = "a nested `def` must be at the top of its function body (not supported yet)";
-        return Err(error(span, msg));
-    }
-    for def in &defs {
+    let mut block = Vec::new();
+    lift_in_blocks(body, &mut block);
+    for def in top.iter().chain(&block) {
         if let Some(p) = def.params.iter().find(|p| p.default.is_some()) {
             let msg = "a nested `def` with a default is not supported yet";
             return Err(error(p.span, msg));
         }
     }
-    Ok(defs)
+    Ok((top, block))
+}
+
+/// Replaces each `def` below the top of `block` with `name = <hidden name>`,
+/// collecting the defs; the hidden name is the one the lift gives (D195).
+fn lift_in_blocks(block: &mut Block, out: &mut Vec<FuncDef>) {
+    for stmt in block.iter_mut() {
+        for child in super::class::children_mut(&mut stmt.kind) {
+            lift_in_blocks(child, out);
+        }
+        if !matches!(stmt.kind, StmtKind::FuncDef(_)) {
+            continue;
+        }
+        let StmtKind::FuncDef(def) = std::mem::replace(&mut stmt.kind, StmtKind::Pass) else {
+            continue;
+        };
+        let at = def.name.span;
+        stmt.kind = StmtKind::Assign {
+            target: Target {
+                kind: TargetKind::Name(def.name.name.clone()),
+                span: at,
+            },
+            value: Expr {
+                kind: ExprKind::Name(comp_name(&def.name.name, def.span.start)),
+                span: at,
+            },
+        };
+        out.push(def);
+    }
 }
 
 /// The span of the first use of `name` in `body`, else of the body.
