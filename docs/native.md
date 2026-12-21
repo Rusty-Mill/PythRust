@@ -230,6 +230,19 @@ Everything else is a compile error, `backend error: the native backend does not 
 
 M4's four benchmarks are in `bench/`, with results and analysis in [benchmarks.md](benchmarks.md). Scalar code runs about 20x faster than CPython, list sorting about 8x, string building about the same, and tuple-heavy code about 1.8x; a tuple-free control of the same work runs about 6.8x faster than the tuple version, most of it plausibly boxed tuples (see the confounders there).
 
+### Closures and cells (step 6-3c, D175(2), D225)
+
+Benchmarks need the release runtime archive: `cargo build --release`, then `target/release/pythrust build`. The debug archive makes every list operation an unoptimised call (about 100 times slower here) and says nothing about the compiled code. Each row is 10^8 iterations, three runs, seconds, on one shared 4-CPU VM, unpinned.
+
+| Loop body | Runs (s) |
+|---|---|
+| closure value, captured int read (`f(acc)`, no box) | 2.15, 2.52, 2.65 |
+| closure value, `nonlocal` cell (`count += 1`, `f()`) | 4.10, 4.53, 5.27 |
+| plain def called with the result used (likely inlined) | 0.13, 0.16, 0.18 |
+| list `box[0] = box[0] + 1` | 0.34, 0.35, 0.37 |
+
+The cell costs about 20 ns over the closure call itself, which is the thunk and `SeqGet` of the captures; the plain def is probably inlined, so it is no floor for a call. A closure made inside a hot loop allocates once per iteration and is not measured here. No claim against CPython.
+
 ## The cycle collector
 
 Step 5-5 (#1268; D151, D152, D175). `pythrust-rt/src/gc.rs` is synchronous trial deletion over the sequences whose descriptor holds an `&` back-reference (`PtSeq::cyc`: a class that can reach itself, and any container or tuple holding one):
