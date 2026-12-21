@@ -31,6 +31,7 @@ use cranelift_module::{
 };
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
+mod closure;
 mod concat;
 mod constarg;
 mod exc;
@@ -77,6 +78,7 @@ pub fn emit(program: &Program, render: &dyn Fn(&Diagnostic) -> String) -> Result
     cg.declare_pairs(program, &plans)?;
     cg.declare_clones(program, constarg::plan(program, &plans))?;
     cg.declare_thunks(program)?;
+    cg.declare_closure_thunks(program)?;
     cg.declare_reprs(program)?;
     cg.descs = seq::recursive_descriptors(&program.types)?;
     for (i, (func, id)) in program.funcs.iter().zip(&ids).enumerate() {
@@ -115,6 +117,7 @@ pub fn emit(program: &Program, render: &dyn Fn(&Diagnostic) -> String) -> Result
         cg.define(id, what)?;
     }
     cg.define_thunks(program, &ids)?;
+    cg.define_closure_thunks(program, &ids)?;
     cg.define_reprs(program, &ids)?;
     cg.module
         .finish()
@@ -645,6 +648,8 @@ struct Codegen<'r> {
     clones: BTreeMap<constarg::Clone, ClifFunc>,
     /// The thunk of each function a task runs ([`task`]).
     thunks: HashMap<ir::FuncId, ClifFunc>,
+    /// The thunk of each def made into a function value ([`closure`]).
+    closures: HashMap<ir::FuncId, closure::Thunk>,
     /// The module values each such function's tasks may reach.
     reads: task::Reads,
     /// The `__repr__` thunks registered with the runtime at start ([`repr`]).
@@ -685,6 +690,7 @@ impl<'r> Codegen<'r> {
             pairs: HashMap::new(),
             clones: BTreeMap::new(),
             thunks: HashMap::new(),
+            closures: HashMap::new(),
             reads: HashMap::new(),
             reprs: Vec::new(),
             descs: Vec::new(),
@@ -1300,7 +1306,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
                 Ok(self.b.ins().sadd_overflow(a, b).1)
             }
             Rvalue::Call(callee, args) => self.call(*callee, args, dest, span),
-            Rvalue::FuncRef(f) => self.func_ref(*f),
+            Rvalue::MakeClosure(f, caps) => self.make_closure(*f, caps),
             Rvalue::CallValue(f, args) => self.call_value(*f, args, dest, span),
             Rvalue::StrLit(text) => self.str_lit(text),
             Rvalue::Std(f, args) => self.std(*f, args, self.func.locals[dest.0], span),
@@ -1551,16 +1557,6 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
         }
     }
 
-    /// The address of `f`, a function used as a value (D197).
-    fn func_ref(&mut self, f: ir::FuncId) -> Result<Value> {
-        let id = *self
-            .ids
-            .get(f.0)
-            .ok_or_else(|| backend("a function value of an unknown function".to_string()))?;
-        let fref = self.cg.module.declare_func_in_func(id, self.b.func);
-        Ok(self.b.ins().func_addr(self.cg.ptr, fref))
-    }
-
     /// Calls the function value `f` with `args` through its address, under
     /// the same depth bound as [`Self::call`]. The signature is the plain
     /// one of every function: the context, then the parameters.
@@ -1577,17 +1573,15 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
         let Some(Compound::Fn(params, ret)) = self.types.get(id.0) else {
             return Err(backend("a function value without a signature".to_string()));
         };
-        let mut sig = self.cg.module.make_signature();
-        sig.params.push(AbiParam::new(self.cg.ptr));
-        for p in params {
-            sig.params.push(AbiParam::new(self.cg.clif_ty(*p)));
-        }
-        if *ret != Ty::None {
-            sig.returns.push(AbiParam::new(self.cg.clif_ty(*ret)));
-        }
+        let visible: Vec<types::Type> = params.iter().map(|p| self.cg.clif_ty(*p)).collect();
+        let ret_ty = (*ret != Ty::None).then(|| self.cg.clif_ty(*ret));
+        let sig = self.cg.closure_signature(&visible, ret_ty);
         let sig = self.b.import_signature(sig);
-        let callee = self.operand(f);
-        let args: Vec<Value> = std::iter::once(self.ctx)
+        let object = self.operand(f);
+        let zero = self.b.ins().iconst(types::I64, 0);
+        let (thunk, _) = self.with_status(Rt::SeqGet, &[object, zero])?;
+        let args: Vec<Value> = [self.ctx, object]
+            .into_iter()
             .chain(args.iter().map(|op| self.operand(*op)))
             .collect();
         let (addr, flags) = (self.ctx, MemFlagsData::trusted());
@@ -1599,7 +1593,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
         self.fail_if(full, span, RECURSION)?;
         let deeper = self.b.ins().iadd_imm_s(depth, 1);
         self.b.ins().store(flags, deeper, addr, CTX_DEPTH);
-        let call = self.b.ins().call_indirect(sig, callee, &args);
+        let call = self.b.ins().call_indirect(sig, thunk, &args);
         self.b.ins().store(flags, depth, addr, CTX_DEPTH);
         match self.b.inst_results(call).first() {
             Some(v) => Ok(*v),

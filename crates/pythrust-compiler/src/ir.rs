@@ -125,7 +125,7 @@ pub enum Ty {
     /// statements cannot change any list of that type (atomics cost A).
     Held(TypeId),
     /// A function value (step 6-2c, D197): the address of a def's
-    /// instance, one pointer-sized word that is not reference-counted;
+    /// instance and its captures, a counted `F` object (step 6-3c, D223);
     /// `types[id]` is a [`Compound::Fn`].
     Fn(TypeId),
 }
@@ -152,6 +152,7 @@ impl Ty {
                 | Ty::Future
                 | Ty::Results
                 | Ty::Held(_)
+                | Ty::Fn(_)
         )
     }
 }
@@ -414,8 +415,10 @@ pub enum Rvalue {
     /// Whether int `a + b` overflows. Never fails; ends `range` loops.
     AddOverflows(Operand, Operand),
     Call(FuncId, Vec<Operand>),
-    /// The function value of a def's instance (D197).
-    FuncRef(FuncId),
+    /// The function value of a def's instance (D197, D207): a new counted
+    /// object holding its thunk's address and `captures`, which it takes
+    /// a reference to each of; none for a def that captures nothing.
+    MakeClosure(FuncId, Vec<Operand>),
     /// A call through a function value, its arguments borrowed (D191).
     CallValue(Operand, Vec<Operand>),
     /// A new `Str` holding the literal.
@@ -778,6 +781,7 @@ impl Rvalue {
             Rvalue::Contains { hay, needle } => vec![*hay, *needle],
             Rvalue::CallValue(f, args) => std::iter::once(*f).chain(args.iter().copied()).collect(),
             Rvalue::Call(_, args)
+            | Rvalue::MakeClosure(_, args)
             | Rvalue::NewSeq(args)
             | Rvalue::Std(_, args)
             | Rvalue::Rust(_, args) => args.clone(),
@@ -787,7 +791,6 @@ impl Rvalue {
             Rvalue::TaskResult(a) | Rvalue::NextResult(a) | Rvalue::Hold(a) => vec![*a],
             Rvalue::NewExc(_, arg) => arg.iter().copied().collect(),
             Rvalue::StrLit(_)
-            | Rvalue::FuncRef(_)
             | Rvalue::NewObj
             | Rvalue::Global(_)
             | Rvalue::Raised

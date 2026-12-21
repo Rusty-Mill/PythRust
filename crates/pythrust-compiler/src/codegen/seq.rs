@@ -262,7 +262,8 @@ fn descriptor_in(
         Ty::Bytes | Ty::File(_) => 'y',
         Ty::Future => 'u',
         Ty::Exec => return Err(backend("an executor in a value".to_string())),
-        Ty::Fn(_) => return Err(super::unsupported("a function value in a container yet")),
+        // A function value describes itself (D207).
+        Ty::Fn(_) => 'F',
         // A list of futures ([`Ty::Results`]).
         Ty::Results => {
             out.push_str("lu");
@@ -343,7 +344,7 @@ pub(super) fn recursive_descriptors(types: &[Compound]) -> Result<Vec<(u16, Stri
 
 /// `n` as one ASCII byte, so a descriptor stays a `String`; else the
 /// backend error `what`.
-fn byte(n: usize, what: &str) -> Result<char> {
+pub(super) fn byte(n: usize, what: &str) -> Result<char> {
     let n = u8::try_from(n)
         .ok()
         .filter(u8::is_ascii)

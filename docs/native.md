@@ -241,6 +241,10 @@ Step 5-5 (#1268; D151, D152, D175). `pythrust-rt/src/gc.rs` is synchronous trial
 - **Printing.** The walker shows a candidate container it is already inside as `...` (`[...]`, `(...)`, `{...}`), as CPython does.
 - **Not covered.** An exception that may close a cycle is still refused (below).
 
+## Closure values (step 6-3c PR 1, D223)
+
+A closure value is a counted `F` object, built as `t N i <capture descriptors>`: slot 0 holds the address of a per-def thunk, the rest the captures. The thunk takes (context, object, visible args), reads the captures with `SeqGet` and calls the hidden def, so a call through a value is one indirect call whatever the def captures. The `F` kind is always cyclic, so the collector sees a closure stored in what it captures. A cell shared with a closure is still a named gap until PR 2.
+
 ## Known gaps
 
 - **Printing a container, dataclass field or tuple that holds a plain-class object** (`print([Counter("a")])`) is a backend error until the printer can call the class's `__repr__` (Q24). A direct `print(p)` builds.

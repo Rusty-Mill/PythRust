@@ -1,0 +1,45 @@
+from collections.abc import Callable
+
+
+def adder(k: int) -> Callable[[int], int]:
+    def add(n: int) -> int:
+        return n + k
+
+    return add
+
+
+def counter(log: list[int]) -> Callable[[int], None]:
+    def bump(n: int) -> None:
+        log.append(n * 2)
+
+    return bump
+
+
+by_name: dict[str, Callable[[int], int]] = {"a": adder(1), "b": adder(10)}
+for name in ["a", "b"]:
+    print(name, by_name[name](5))
+
+log: list[int] = []
+bump = counter(log)
+bump(1)
+bump(2)
+print(log)
+
+fs: list[Callable[[int], int]] = []
+for i in range(3):
+    fs.append(adder(i))
+print([f(10) for f in fs])
+
+
+def keep(sink: list[Callable[[int], int]]) -> None:
+    def note(n: int) -> int:
+        return n + len(sink)
+
+    sink.append(note)
+
+
+for _ in range(3):
+    sink: list[Callable[[int], int]] = []
+    keep(sink)
+    keep(sink)
+    print(sink[1](10))

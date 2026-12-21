@@ -82,6 +82,11 @@ pub(crate) enum Kind {
     /// function that submitted the tasks holds one, so it is never
     /// marked, compared, hashed or printed.
     Fut,
+    /// A function value (step 6-3c, D207): a counted tuple-like object
+    /// whose slot 0 is its thunk's address and whose other slots are its
+    /// captures; it describes itself in its own `desc`, so a slot of this
+    /// kind says only "a function value" and is a single byte.
+    Func,
 }
 
 pub(crate) fn kind(desc: &[u8]) -> Kind {
@@ -103,6 +108,7 @@ pub(crate) fn kind(desc: &[u8]) -> Kind {
         Some(b'v') => Kind::View,
         Some(b'y') => Kind::Obj,
         Some(b'u') => Kind::Fut,
+        Some(b'F') => Kind::Func,
         _ => Kind::Int,
     }
 }
@@ -297,7 +303,8 @@ pub(crate) fn inc(desc: &[u8], v: u64) {
         | Kind::Exc
         | Kind::Dict
         | Kind::Set
-        | Kind::View => unsafe { pt_seq_inc(v as *const PtSeq) },
+        | Kind::View
+        | Kind::Func => unsafe { pt_seq_inc(v as *const PtSeq) },
         _ => {}
     }
 }
@@ -334,7 +341,8 @@ fn dec_into(desc: &[u8], v: u64, todo: &mut Vec<u64>) {
         | Kind::Exc
         | Kind::Dict
         | Kind::Set
-        | Kind::View => todo.push(v),
+        | Kind::View
+        | Kind::Func => todo.push(v),
         _ => {}
     }
 }
@@ -464,7 +472,8 @@ pub(crate) fn child(desc: &[u8], v: u64) -> Option<u64> {
         | Kind::Exc
         | Kind::Dict
         | Kind::Set
-        | Kind::View => Some(v),
+        | Kind::View
+        | Kind::Func => Some(v),
         _ => None,
     }
 }
@@ -503,6 +512,8 @@ fn cyclic(desc: &[u8]) -> bool {
     let rest = |at: usize| desc.get(at..).unwrap_or_default();
     match kind(desc) {
         _ if desc.first() == Some(&CYCLIC) => true,
+        // A function value may capture what holds it (D203).
+        Kind::Func => true,
         Kind::List | Kind::Opt | Kind::Set => cyclic(rest(1)),
         Kind::View => cyclic(rest(2)),
         Kind::Dict => cyclic(rest(1)) || cyclic(rest(1 + span(rest(1)))),
@@ -571,7 +582,8 @@ fn mark_one(desc: &'static [u8], v: u64, todo: &mut Vec<(&'static [u8], u64)>, h
         | Kind::Exc
         | Kind::Dict
         | Kind::Set
-        | Kind::View => {
+        | Kind::View
+        | Kind::Func => {
             // SAFETY: a sequence slot holds a live sequence.
             let s = unsafe { seq(v) };
             if s.rc.mark() {
@@ -767,7 +779,8 @@ pub(crate) fn cmp(desc: &[u8], a: u64, b: u64) -> Option<Ordering> {
         | Kind::Set
         | Kind::View
         | Kind::Obj
-        | Kind::Fut => None,
+        | Kind::Fut
+        | Kind::Func => None,
     }
 }
 
@@ -957,6 +970,8 @@ fn show(
         Kind::View => show_view(unsafe { seq(v) }, out, todo, held),
         // Inference never lets a future be printed.
         Kind::Fut => out.push_str("<Future>"),
+        // Inference never lets a function value be printed (D193).
+        Kind::Func => out.push_str("<function>"),
     }
     Ok(())
 }
@@ -1966,6 +1981,20 @@ mod tests {
     fn shown(s: *const PtSeq) -> String {
         // SAFETY: `s` is live in every test.
         unsafe { super::shown(s) }.expect("shallow")
+    }
+
+    #[test]
+    fn a_function_value_is_cyclic_and_releases_its_captures() {
+        assert!(matches!(kind(b"F"), Kind::Func));
+        assert!(cyclic(b"F"));
+        let list = make(b"li", &[1, 2]);
+        inc(b"li", list as u64);
+        let desc: &'static [u8] = b"t\x02ili";
+        let closure = make(desc, &[0xdead, list as u64]);
+        dec(desc, closure as u64);
+        // The closure's reference is gone; ours remains and the list lives.
+        assert_eq!(shown(list), "[1, 2]");
+        dec(b"li", list as u64);
     }
 
     #[test]
