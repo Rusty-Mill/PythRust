@@ -243,6 +243,18 @@ Benchmarks need the release runtime archive: `cargo build --release`, then `targ
 
 The cell costs about 20 ns over the closure call itself, which is the thunk and `SeqGet` of the captures; the plain def is probably inlined, so it is no floor for a call. A closure made inside a hot loop allocates once per iteration and is not measured here. No claim against CPython.
 
+### Function values before and after closure objects (#190, D175(2))
+
+Optimized builds of base `82d6fd5` and landed `a691704`, same host, 10^8 iterations of `acc = (x * 3 + 1) % 1000003` through `double`, identical output (609720), five interleaved runs, seconds (median, min to max):
+
+| Loop body | base | landed |
+|---|---|---|
+| `f: Callable[[int], int] = double` before the loop, `f(acc)` | 0.539 (0.532 to 0.551) | 1.004 (0.961 to 1.631) |
+| the same binding inside the loop | 0.565 (0.549 to 0.592) | 7.191 (6.956 to 8.069) |
+| `double(acc)` direct call (control) | 0.576 (0.554 to 0.588) | 0.564 (0.556 to 0.597) |
+
+A function value is now a counted object, so binding one inside a hot loop allocates and frees it each pass (about 70 ns here) and a call goes through the thunk. The base compiled a call through a plain def's value as fast as the direct call (probably devirtualized and inlined). One shared 4-CPU VM, unpinned; no claim against CPython.
+
 ## The cycle collector
 
 Step 5-5 (#1268; D151, D152, D175). `pythrust-rt/src/gc.rs` is synchronous trial deletion over the sequences whose descriptor holds an `&` back-reference (`PtSeq::cyc`: a class that can reach itself, and any container or tuple holding one):
