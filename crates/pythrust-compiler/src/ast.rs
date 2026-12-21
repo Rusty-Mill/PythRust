@@ -496,6 +496,11 @@ pub const CLOSURE: &str = "<closure>";
 /// step 6-3b-2a): `<cell>(x)` passes the variable's slot, not its value.
 pub const CELL: &str = "<cell>";
 
+/// The call the parser writes for an f-string's field (D219):
+/// `<format>(value, conv, spec)`, where `conv` is `""`, `"s"` or `"r"`
+/// and `spec` the field's format spec, both literals.
+pub const FORMAT: &str = "<format>";
+
 /// Whether `name` is the hidden def a lambda is lifted to (D195).
 pub fn is_lambda(name: &str) -> bool {
     source_name(name) != name && name.starts_with("lambda")

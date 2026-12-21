@@ -568,6 +568,17 @@ const NATIVE: &[&str] = &[
     "fault_caught_by_exception",
     "fault_uncaught_in_call",
     "fizzbuzz",
+    "fstring_basic",
+    "fstring_float_spec",
+    "fstring_generic",
+    "fstring_int_spec",
+    "fstring_nested",
+    "fstring_order",
+    "fstring_str_spec",
+    "str_format_basic",
+    "str_format_eval_first",
+    "str_format_order",
+    "str_format_unbound_arg",
     "float_parse_error",
     "float_semantics",
     "float_to_int_nan",
@@ -704,6 +715,10 @@ const NATIVE: &[&str] = &[
 /// backend gap, with why. `corpus_matches_native` fails when one builds,
 /// so a closed gap moves to `NATIVE`.
 const NATIVE_GAPS: &[(&str, &str)] = &[
+    (
+        "fstring_repr_record",
+        "`!r` of this type in an f-string",
+    ),
     (
         "cell_rebound",
         "a cell (step 6-3b-2a, D209) needs an environment object (step 6-3c)",

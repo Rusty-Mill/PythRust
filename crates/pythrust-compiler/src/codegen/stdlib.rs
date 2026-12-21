@@ -45,6 +45,7 @@ impl FnGen<'_, '_, '_> {
             Some(Operand::Local(l)) => self.func.locals[l.0],
             _ => Ty::None,
         };
+        let operands = args;
         let args: Vec<Value> = args.iter().map(|a| self.operand(*a)).collect();
         match (f, args.as_slice()) {
             (StdFn::Argv, []) => {
@@ -140,6 +141,15 @@ impl FnGen<'_, '_, '_> {
                 let upper = self.flag(f == StdFn::Upper);
                 self.call_rt_value(Rt::StrCase, &[*s, upper])
             }
+            (StdFn::Format, [v, spec]) => {
+                let rt = match self.func.ty(operands[0]) {
+                    Ty::Int => Rt::FmtInt,
+                    Ty::Float => Rt::FmtFloat,
+                    _ => Rt::FmtStr,
+                };
+                self.call_rt_value(rt, &[*v, *spec])
+            }
+            (StdFn::Repr, [s]) => self.call_rt_value(Rt::StrRepr, &[*s]),
             (StdFn::Ord, [s]) => {
                 let code = self.call_rt_value(Rt::StrOrd, &[*s])?;
                 let bad = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, code, 0);

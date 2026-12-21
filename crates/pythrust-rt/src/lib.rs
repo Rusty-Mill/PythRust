@@ -24,6 +24,7 @@
 
 pub mod abi;
 pub mod exc;
+pub mod fmt;
 pub mod fsum;
 mod gc;
 pub mod num;

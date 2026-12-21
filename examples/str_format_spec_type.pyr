@@ -1,0 +1,6 @@
+# deviation: a spec the argument's type refuses is a compile error here; CPython raises ValueError as the call runs (D220).
+# expect-exit: 1
+# expect-error: Unknown format code
+
+print("before")
+print("{:d}".format("s"))

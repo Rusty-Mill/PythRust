@@ -1166,6 +1166,11 @@ impl<'a> Parser<'a> {
         };
         self.expect(&TokenKind::RParen)?;
         check_args(&args)?;
+        if let Some(template) = format_template(&func) {
+            let template = template.to_string();
+            let span = self.span_from(func.span);
+            return self.str_format(&template, args, span);
+        }
         let call = Expr {
             span: self.span_from(func.span),
             kind: ExprKind::Call {
@@ -1297,6 +1302,10 @@ impl<'a> Parser<'a> {
             TokenKind::Int(value) => ExprKind::Int(int_literal(*value, tok.span)?),
             TokenKind::Float(value) => ExprKind::Float(*value),
             TokenKind::Str(value) => ExprKind::Str(value.clone()),
+            TokenKind::FStr(pieces) => {
+                self.bump();
+                return self.fstring(pieces, tok.span);
+            }
             TokenKind::True => ExprKind::Bool(true),
             TokenKind::False => ExprKind::Bool(false),
             TokenKind::None => ExprKind::None,
@@ -1584,6 +1593,17 @@ fn check_args(args: &[Arg]) -> Result<()> {
     Ok(())
 }
 
+/// `"..."` of a `"...".format` callee: `str.format` of a literal (D220).
+fn format_template(func: &Expr) -> Option<&str> {
+    let ExprKind::Attr { value, attr } = &func.kind else {
+        return None;
+    };
+    match &value.kind {
+        ExprKind::Str(text) if attr.name == "format" => Some(text),
+        _ => None,
+    }
+}
+
 fn int_literal(value: u64, span: Span) -> Result<i64> {
     i64::try_from(value).map_err(|_| error(span, "integer literal is too large for int (i64)"))
 }
@@ -1693,6 +1713,7 @@ fn starts_expr(kind: &TokenKind) -> bool {
             | TokenKind::Int(_)
             | TokenKind::Float(_)
             | TokenKind::Str(_)
+            | TokenKind::FStr(_)
             | TokenKind::True
             | TokenKind::False
             | TokenKind::None
@@ -1760,6 +1781,7 @@ fn describe(kind: &TokenKind) -> String {
         TokenKind::Int(value) => return format!("integer `{value}`"),
         TokenKind::Float(value) => return format!("float `{value}`"),
         TokenKind::Str(_) => return "a string".to_string(),
+        TokenKind::FStr(_) => return "an f-string".to_string(),
         TokenKind::Newline => return "newline".to_string(),
         TokenKind::Indent => return "indent".to_string(),
         TokenKind::Dedent => return "dedent".to_string(),
@@ -1837,6 +1859,8 @@ fn describe(kind: &TokenKind) -> String {
 mod class;
 mod closure;
 mod exc_class;
+mod format;
+mod fstring;
 mod imports;
 mod init;
 mod key;

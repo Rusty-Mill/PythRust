@@ -1,0 +1,17 @@
+
+plain
+{braces} and {5}
+5 héllo 2.5 True None ['a', 'b'] (1, 'two')
+5 héllo 2.5 True None
+5 'héllo' 2.5 True None ['a', 'b'] (1, 'two')
+quoted its héllo! 'héllo'
+hello Zoë, you are number 42!
+6 9 2 2 -5 5.0
+yes True True
+2 a é HÉLLO a, b
+[0, 2, 4] {5}
+tab	newline-escape\ A é 5
+1,000 0.30000000000000004 1e+22 1e-07 3.0
+abc12
+5-5-5-5-5-5-5-5-5-5-5-5-5-5-5-5-5 33
+5   'héllo'

@@ -1,0 +1,10 @@
+# expect-exit: 1
+# An unused argument is still evaluated: reading an unbound name raises.
+def f(flag):
+    if flag:
+        v = 1
+    return "literal".format(v)
+
+
+print(f(True))
+print(f(False))

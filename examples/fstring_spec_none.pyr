@@ -1,0 +1,6 @@
+# deviation: only int, bool, float and str take a format spec; any other type with a non-empty spec is a compile error, where CPython raises TypeError as the f-string runs (D219).
+# expect-exit: 1
+# expect-error: unsupported format string passed to NoneType.__format__
+
+print("before")
+print(f"{None:>5}")
