@@ -2519,3 +2519,34 @@ fn del_of_a_nonlocal_name_is_an_error() {
         src_err(src)
     );
 }
+
+// Defs as values, forward uses and comprehension capture (step 6-3b-2b-2,
+// D215 (8), D216 (2)).
+
+#[test]
+fn a_def_naming_itself_or_used_early_is_accepted() {
+    let own = "def f():\n    def g(n):\n        h = g\n        return n\n    return g\n";
+    let early = "def f():\n    def a():\n        return b()\n    def b():\n        return 1\n    return a()\n";
+    let mutual =
+        "def f():\n    def a():\n        return b\n    def b():\n        return a\n    return a\n";
+    for src in [own, early, mutual] {
+        assert!(src_parse(src).is_ok(), "{src}: {:?}", src_parse(src).err());
+    }
+}
+
+#[test]
+fn a_def_only_called_keeps_its_direct_call() {
+    let src = "def f(n):\n    def g(k):\n        if k == 0:\n            return 0\n        return g(k - 1)\n    return g(n)\n";
+    let m = src_parse(src).expect("parses");
+    let text = format!("{m:?}");
+    assert!(!text.contains("<closure>"), "{text}");
+}
+
+#[test]
+fn a_lambda_may_read_a_comprehension_variable_or_a_lambda_parameter() {
+    let comp = "def f(xs):\n    return [sorted(xs, key=lambda x: x * i) for i in [1, -1]]\n";
+    let nested = "f = lambda x: lambda y: x + y\n";
+    for src in [comp, nested] {
+        assert!(src_parse(src).is_ok(), "{src}: {:?}", src_parse(src).err());
+    }
+}

@@ -775,6 +775,34 @@ const NATIVE_GAPS: &[(&str, &str)] = &[
         "a cell (step 6-3b-2b, D215) needs an environment object (step 6-3c)",
     ),
     (
+        "closure_before_def",
+        "a closure value (step 6-3b-2b-2, D215 (8)) needs an environment object (step 6-3c)",
+    ),
+    (
+        "closure_forward_early",
+        "a cell (step 6-3b-2b-2, D215 (8)) needs an environment object (step 6-3c)",
+    ),
+    (
+        "closure_self_value",
+        "a closure value (step 6-3b-2b-2, D215 (8)) needs an environment object (step 6-3c)",
+    ),
+    (
+        "lambda_capture_comp",
+        "a cell (step 6-3b-2b-2, D216 (2)) needs an environment object (step 6-3c)",
+    ),
+    (
+        "lambda_capture_lambda",
+        "a closure value (step 6-3b-2b-2, D216 (2)) needs an environment object (step 6-3c)",
+    ),
+    (
+        "lambda_forward_early",
+        "a cell (step 6-3b-2b-2, D215 (8)) needs an environment object (step 6-3c)",
+    ),
+    (
+        "lambda_forward_late",
+        "a cell (step 6-3b-2b-2, D215 (8)) needs an environment object (step 6-3c)",
+    ),
+    (
         "closure_def_block",
         "a closure value (step 6-3b-2b-2, D215 (7)) needs an environment object (step 6-3c)",
     ),

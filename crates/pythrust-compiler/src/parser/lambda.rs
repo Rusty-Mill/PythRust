@@ -4,11 +4,13 @@
 //!
 //! A lambda reads its parameters, names bound in its body and
 //! module-level names, and names of its enclosing function, which
-//! `closure` turns into leading parameters (step 6-3a); a name of an
-//! enclosing comprehension or lambda is the named error until cells exist.
+//! `closure` turns into leading parameters (step 6-3a). A lambda inside a
+//! lambda is closed as a one-statement function (D216 (2)), and one inside
+//! a comprehension reads its names as the comprehension's cells.
 
 use std::collections::BTreeSet;
 
+use super::closure::walk_mut;
 use super::{error, Parser};
 use crate::ast::{
     comp_name, Expr, ExprKind, FuncDef, Ident, Mode, Param, ParamMode, Stmt, StmtKind,
@@ -46,8 +48,11 @@ impl Parser<'_> {
         let colon = self.expect(&TokenKind::Colon)?.span;
         let inner = self.lifted.len();
         let value = self.expr()?;
-        let own: BTreeSet<String> = params.iter().map(|p| p.name.name.clone()).collect();
-        no_capture(&self.lifted[inner..], &own, "the enclosing lambda")?;
+        let mut body = vec![Stmt {
+            kind: StmtKind::Return(Some(value)),
+            span: colon,
+        }];
+        self.close_function(Mode::Loose, &params, &mut body, inner)?;
         let span = self.span_from(keyword);
         let name = Ident {
             name: comp_name("lambda", keyword.start),
@@ -60,10 +65,7 @@ impl Parser<'_> {
                 params,
                 returns: None,
                 raises: Vec::new(),
-                body: vec![Stmt {
-                    kind: StmtKind::Return(Some(value)),
-                    span: colon,
-                }],
+                body,
                 span: keyword.merge(colon),
             }),
             span: keyword.merge(colon),
@@ -75,27 +77,27 @@ impl Parser<'_> {
     }
 }
 
-/// No lambda of `lifted` reads a name of `bound`, which `owner` binds
-/// (D195): a function, a comprehension or an enclosing lambda.
-pub(super) fn no_capture<'a>(
-    lifted: impl IntoIterator<Item = &'a Stmt>,
-    bound: &BTreeSet<String>,
-    owner: &str,
-) -> Result<()> {
+/// Renames each read of a name of `names`, which the comprehension
+/// starting at `offset` binds, in the lambdas `lifted`, unless the lambda
+/// binds it itself: it is now the comprehension's variable (D216 (2)).
+pub(super) fn capture_comp<'a>(
+    lifted: impl IntoIterator<Item = &'a mut Stmt>,
+    names: &BTreeSet<String>,
+    offset: usize,
+) {
     for stmt in lifted {
-        let StmtKind::FuncDef(def) = &stmt.kind else {
+        let StmtKind::FuncDef(def) = &mut stmt.kind else {
             continue;
         };
-        let captured = scope::name_uses(def)
-            .into_iter()
-            .find(|(n, _)| bound.contains(*n));
-        if let Some((name, span)) = captured {
-            let msg = format!(
-                "lambda uses `{name}`, which belongs to {owner}; \
-                 captures need closures (not supported yet)"
-            );
-            return Err(error(span, msg));
-        }
+        let mut own = scope::assigned(&def.body);
+        own.extend(def.params.iter().map(|p| p.name.name.clone()));
+        walk_mut(&mut def.body, &mut |e: &mut Expr| {
+            let ExprKind::Name(n) = &mut e.kind else {
+                return;
+            };
+            if names.contains(n.as_str()) && !own.contains(n.as_str()) {
+                *n = comp_name(n, offset);
+            }
+        });
     }
-    Ok(())
 }

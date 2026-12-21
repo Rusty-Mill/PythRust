@@ -38,7 +38,7 @@ impl Parser<'_> {
         start: usize,
     ) -> Result<()> {
         check_nonlocal_order(params, body)?;
-        let (nested, in_blocks) = extract(body)?;
+        let (nested, in_blocks) = extract(body, &self.lifted[start..])?;
         reject_def_of_nonlocal(nested.iter().chain(&in_blocks), body)?;
         reject_except_of_nonlocal(body)?;
         if !self.in_func {
@@ -101,7 +101,7 @@ impl Parser<'_> {
             );
         }
         let lifted = &mut self.lifted[start..];
-        rename(body, lifted, &names)?;
+        rename(body, lifted, &names);
         let captures = captures(lifted, &bound, &declared);
         if mode == Mode::Tempered {
             if let Some((name, _)) = captures.iter().find(|(_, c)| !c.is_empty()) {
@@ -313,28 +313,130 @@ fn reject_del(body: &Block, celled: &BTreeSet<String>, own: &BTreeSet<String>) -
 
 const TEMPERED: &str = "a closure inside a tempered function is not supported yet (step 6-3b-2)";
 
-/// The nested defs of `body`, taken out of it: those at the top, and those
-/// in a block (`if`, loop, `try`, `with`), which become the assignment
-/// `g = <hidden def>` where they stood (D215 (7)), CPython's meaning.
-fn extract(body: &mut Block) -> Result<(Vec<FuncDef>, Vec<FuncDef>)> {
+/// The nested defs of `body`, taken out of it: those at the top that are
+/// only called, and the rest, which become the assignment `g = <hidden
+/// def>` where they stood (D215 (7)), CPython's meaning: a def in a block,
+/// one that names itself as a value, and one used before its `def` or by an
+/// earlier sibling (D215 (8)), whose name is then a cell.
+fn extract(body: &mut Block, lifted: &[Stmt]) -> Result<(Vec<FuncDef>, Vec<FuncDef>)> {
     let mut top = Vec::new();
     let mut rest = Vec::new();
     for stmt in std::mem::take(body) {
         match stmt.kind {
-            StmtKind::FuncDef(def) => top.push(def),
+            StmtKind::FuncDef(def) => {
+                top.push((rest.len(), def));
+                rest.push(Stmt {
+                    kind: StmtKind::Pass,
+                    ..stmt
+                });
+            }
             kind => rest.push(Stmt { kind, ..stmt }),
         }
     }
-    *body = rest;
     let mut block = Vec::new();
-    lift_in_blocks(body, &mut block);
-    for def in top.iter().chain(&block) {
+    lift_in_blocks(&mut rest, &mut block);
+    let values = value_defs(&rest, &top, &block, lifted);
+    let mut direct = Vec::new();
+    let mut dropped = BTreeSet::new();
+    for (at, def) in top {
+        if values.contains(&def.name.name) {
+            rest[at].kind = assign_of(&def);
+            block.push(def);
+        } else {
+            dropped.insert(at);
+            direct.push(def);
+        }
+    }
+    *body = rest
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| !dropped.contains(i))
+        .map(|(_, s)| s)
+        .collect();
+    for def in direct.iter().chain(&block) {
         if let Some(p) = def.params.iter().find(|p| p.default.is_some()) {
             let msg = "a nested `def` with a default is not supported yet";
             return Err(error(p.span, msg));
         }
     }
-    Ok((top, block))
+    Ok((direct, block))
+}
+
+/// The top-level defs that must be variables: each reads its own name other
+/// than to call it, or is read before its `def` starts, in `rest` or in
+/// another def's or lambda's body (names it binds itself are not counted).
+fn value_defs(
+    rest: &Block,
+    top: &[(usize, FuncDef)],
+    block: &[FuncDef],
+    lifted: &[Stmt],
+) -> BTreeSet<String> {
+    let starts: BTreeMap<&str, usize> = top
+        .iter()
+        .map(|(_, d)| (d.name.name.as_str(), d.span.start))
+        .collect();
+    let mut found = BTreeSet::new();
+    let mut note = |uses: Vec<(String, Span, bool)>, owner: Option<&FuncDef>| {
+        let shadows = owner.map(|d| {
+            let mut own = scope::assigned(&d.body);
+            own.extend(d.params.iter().map(|p| p.name.name.clone()));
+            own
+        });
+        for (n, span, called) in uses {
+            let Some(start) = starts.get(n.as_str()) else {
+                continue;
+            };
+            if shadows.as_ref().is_some_and(|s| s.contains(&n)) {
+                continue;
+            }
+            let own_name = owner.is_some_and(|d| d.span.start == *start);
+            if (own_name && !called) || (!own_name && span.start < *start) {
+                found.insert(n);
+            }
+        }
+    };
+    note(name_uses_in(rest), None);
+    // Lambdas already lifted from `rest` read names as it does (D215 (8)).
+    let lambdas = lifted.iter().filter_map(|s| match &s.kind {
+        StmtKind::FuncDef(d) => Some(d),
+        _ => None,
+    });
+    for def in top.iter().map(|(_, d)| d).chain(block).chain(lambdas) {
+        note(name_uses_in(&def.body), Some(def));
+    }
+    found
+}
+
+/// Each name read in `block`, with its span and whether it is called.
+fn name_uses_in(block: &Block) -> Vec<(String, Span, bool)> {
+    let mut copy = block.clone();
+    let mut callees = HashSet::new();
+    let mut uses = Vec::new();
+    walk_mut(&mut copy, &mut |e: &mut Expr| match &e.kind {
+        ExprKind::Call { func, .. } => {
+            callees.insert(func.span);
+        }
+        ExprKind::Name(n) => uses.push((n.clone(), e.span)),
+        _ => {}
+    });
+    uses.into_iter()
+        .map(|(n, span)| (n, span, callees.contains(&span)))
+        .collect()
+}
+
+/// The assignment `name = <hidden name>` that stands for `def`.
+fn assign_of(def: &FuncDef) -> StmtKind {
+    let at = def.name.span;
+    StmtKind::Assign {
+        target: Target {
+            kind: TargetKind::Name(def.name.name.clone()),
+            span: at,
+        },
+        value: Expr {
+            kind: ExprKind::Name(comp_name(&def.name.name, def.span.start)),
+            span: at,
+        },
+    }
 }
 
 /// Replaces each `def` below the top of `block` with `name = <hidden name>`,
@@ -350,17 +452,7 @@ fn lift_in_blocks(block: &mut Block, out: &mut Vec<FuncDef>) {
         let StmtKind::FuncDef(def) = std::mem::replace(&mut stmt.kind, StmtKind::Pass) else {
             continue;
         };
-        let at = def.name.span;
-        stmt.kind = StmtKind::Assign {
-            target: Target {
-                kind: TargetKind::Name(def.name.name.clone()),
-                span: at,
-            },
-            value: Expr {
-                kind: ExprKind::Name(comp_name(&def.name.name, def.span.start)),
-                span: at,
-            },
-        };
+        stmt.kind = assign_of(&def);
         out.push(def);
     }
 }
@@ -386,83 +478,33 @@ fn lifted_span(lifted: &[Stmt], name: &str) -> Span {
 }
 
 /// Renames each nested def's source name to its hidden one in `body` and
-/// the closures, where nothing local shadows it. A use before the def, or
-/// inside an earlier sibling, is an error: CPython finds the name unbound
-/// there (D202).
-fn rename(body: &mut Block, lifted: &mut [Stmt], names: &BTreeMap<String, String>) -> Result<()> {
+/// the closures, where nothing local shadows it. `extract` made a variable
+/// of every def read before it starts (D215 (8)), so none is renamed early.
+fn rename(body: &mut Block, lifted: &mut [Stmt], names: &BTreeMap<String, String>) {
     if names.is_empty() {
-        return Ok(());
+        return;
     }
-    let starts: BTreeMap<&str, usize> = lifted
-        .iter()
-        .filter_map(|s| match &s.kind {
-            StmtKind::FuncDef(d) => Some((d.name.name.as_str(), d.span.start)),
-            _ => None,
-        })
-        .collect();
-    let starts: BTreeMap<String, usize> = names
-        .iter()
-        .filter_map(|(n, h)| starts.get(h.as_str()).map(|s| (n.clone(), *s)))
-        .collect();
-    let mut late = None;
     let none = BTreeSet::new();
-    rename_in(
-        body,
-        &RenameCx {
-            names,
-            starts: &starts,
-            shadows: &none,
-            owner: None,
-        },
-        &mut late,
-    );
+    rename_in(body, names, &none);
     for stmt in lifted.iter_mut() {
         let StmtKind::FuncDef(def) = &mut stmt.kind else {
             continue;
         };
         let mut shadows = scope::assigned(&def.body);
         shadows.extend(def.params.iter().map(|p| p.name.name.clone()));
-        let cx = RenameCx {
-            names,
-            starts: &starts,
-            shadows: &shadows,
-            owner: Some(def.span.start),
-        };
-        rename_in(&mut def.body, &cx, &mut late);
-    }
-    match late {
-        Some((span, name)) => {
-            let msg = format!("`{name}` is used before its `def` (not supported yet)");
-            Err(error(span, msg))
-        }
-        None => Ok(()),
+        rename_in(&mut def.body, names, &shadows);
     }
 }
 
-struct RenameCx<'a> {
-    names: &'a BTreeMap<String, String>,
-    starts: &'a BTreeMap<String, usize>,
-    shadows: &'a BTreeSet<String>,
-    /// Where the def being renamed inside starts: its own name is fine.
-    owner: Option<usize>,
-}
-
-fn rename_in(block: &mut Block, cx: &RenameCx<'_>, late: &mut Option<(Span, String)>) {
+fn rename_in(block: &mut Block, names: &BTreeMap<String, String>, shadows: &BTreeSet<String>) {
     walk_mut(block, &mut |e: &mut Expr| {
         let ExprKind::Name(n) = &mut e.kind else {
             return;
         };
-        let Some(hidden) = cx.names.get(n.as_str()) else {
-            return;
-        };
-        if cx.shadows.contains(n.as_str()) {
-            return;
+        match names.get(n.as_str()) {
+            Some(hidden) if !shadows.contains(n.as_str()) => *n = hidden.clone(),
+            _ => {}
         }
-        let start = cx.starts[n.as_str()];
-        if cx.owner != Some(start) && e.span.start < start {
-            *late = Some((e.span, n.clone()));
-        }
-        *n = hidden.clone();
     });
 }
 
@@ -542,6 +584,14 @@ fn check_captures(
         );
         // A name bound later or only conditionally may be unbound when the
         // closure reads it (D215): it is a cell too.
+        // A comprehension's variable is rebound by each pass, and the
+        // closures made in it see its last value (D216 (2)).
+        celled.extend(
+            names
+                .iter()
+                .filter(|n| source_name(n) != n.as_str())
+                .cloned(),
+        );
         let is_param = |n: &str| params.iter().any(|p| p.name.name == n);
         celled.extend(
             names
@@ -704,7 +754,6 @@ fn add_captures(
 ) -> Result<()> {
     let mut failed = None;
     let mut callees: HashSet<Span> = HashSet::new();
-    let owner: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
     let mut go = |e: &mut Expr| match &mut e.kind {
         ExprKind::Call { func, args } => {
             if let (ExprKind::Attr { attr, .. }, Some(first)) = (&func.kind, args.first()) {
@@ -756,14 +805,6 @@ fn add_captures(
             if callees.contains(&e.span) || failed.is_some() {
                 return;
             }
-            if owner.borrow().as_deref() == Some(h.as_str()) {
-                let msg = format!(
-                    "`{}` refers to itself as a value; that needs cells (not supported yet)",
-                    source_name(h)
-                );
-                failed = Some((e.span, msg));
-                return;
-            }
             *e = closure_value(h, names, celled, e.span, &mut callees);
         }
         _ => {}
@@ -771,7 +812,6 @@ fn add_captures(
     walk_mut(body, &mut go);
     for stmt in lifted.iter_mut() {
         if let StmtKind::FuncDef(def) = &mut stmt.kind {
-            owner.replace(Some(def.name.name.clone()));
             walk_mut(&mut def.body, &mut go);
         }
     }
