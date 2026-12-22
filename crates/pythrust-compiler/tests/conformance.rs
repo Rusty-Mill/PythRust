@@ -2254,6 +2254,39 @@ fn with_open_matches_cpython() -> Res<()> {
     Ok(())
 }
 
+/// `print(..., file=f)` to a file and to `sys.stdout` writes what
+/// `print` shows, in CPython's order, in both backends (D232). Not a
+/// corpus program: the file is made here.
+#[test]
+fn print_to_files_matches_cpython() -> Res<()> {
+    build_runtime()?;
+    let dir = scratch("print_file")?;
+    let path = dir.join("log.txt").to_string_lossy().into_owned();
+    let src = format!(
+        "import sys\n\
+         f = open({path:?}, 'w')\n\
+         print('a', 1, 2.5, sep='|', end='!\\n', file=f)\n\
+         print([1, 2], None, True, file=f)\n\
+         n = f.write('tail\\n')\n\
+         print(n, file=f)\n\
+         f.close()\n\
+         print('out', file=sys.stdout)\n\
+         sys.stdout.write('direct\\n')\n\
+         print('é', file=sys.stderr)\n\
+         for line in open({path:?}):\n\
+         \x20   print(line, end='')\n"
+    );
+    let exe = native_case(&dir, "print_file", &src)?;
+    let source = exe.with_extension("pyr");
+    let want = run_cpython(&source)?;
+    assert_eq!(want.status, 0, "{}", want.stdout);
+    assert!(want.stdout.contains("a|1|2.5!"), "{}", want.stdout);
+    assert_eq!(run_pythrust(&source)?, want);
+    assert_eq!(run(&mut Command::new(&exe), TIMEOUT)?, want);
+    dir.pass();
+    Ok(())
+}
+
 /// Every exit flushes the files open for writing (D98): an uncaught
 /// exception, as CPython, and a fatal fault, which CPython has none of
 /// here (it promotes to a bigint), so `run` and native agree alone.

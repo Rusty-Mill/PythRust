@@ -1,0 +1,6 @@
+import sys
+
+print("diagnostic", 1, 2.5, file=sys.stderr)
+print("done")
+print("again", file=sys.stderr, end="")
+print([1, 2], (3, "x"), None, True, file=sys.stderr)

@@ -239,6 +239,12 @@ impl Checker {
                 return Err(error(attr.span, msg));
             }
         }
+        if let (ExprKind::Name(n), "close") = (&value.kind, name) {
+            if matches!(n.as_str(), "sys.stdout" | "sys.stderr") {
+                let msg = format!("closing `{n}` is not supported yet");
+                return Err(error(attr.span, msg));
+            }
+        }
         if name == "format" && matches!(self.subst.resolve(&receiver), Type::Str) {
             let msg = "`str.format` needs a string literal as its template; a variable or a call \
                        is not supported yet (D220)"

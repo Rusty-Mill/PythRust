@@ -52,6 +52,13 @@ impl FnGen<'_, '_, '_> {
                 let (desc, len) = self.descriptor(ty)?;
                 self.call_rt_value(Rt::Argv, &[desc, len])
             }
+            (StdFn::Stdout | StdFn::Stderr, []) => {
+                let err = self
+                    .b
+                    .ins()
+                    .iconst(types::I8, i64::from(f == StdFn::Stderr));
+                self.call_rt_value(Rt::StdStream, &[err])
+            }
             (StdFn::Listdir, [p]) => {
                 let (desc, len) = self.descriptor(ty)?;
                 let site = self.site(span)?;

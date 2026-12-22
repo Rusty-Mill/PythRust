@@ -364,8 +364,8 @@ fn print_honors_sep_and_end() {
 
 #[test]
 fn print_rejects_bad_keywords() {
-    let p = call_args(name("print"), vec![kwarg("file", int(1))]);
-    assert!(fails(vec![expr(p)]).contains("'file' is an invalid keyword"));
+    let p = call_args(name("print"), vec![kwarg("flush", int(1))]);
+    assert!(fails(vec![expr(p)]).contains("'flush' is an invalid keyword"));
     let p = call_args(name("print"), vec![kwarg("sep", int(1))]);
     assert!(fails(vec![expr(p)]).contains("sep must be None or a string"));
 }

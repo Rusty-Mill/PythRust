@@ -2340,6 +2340,22 @@ fn text_files_and_writers_check_by_kind() {
             "file opened for reading is not writable",
         ),
         (
+            "import sys\nsys.stdout.close()\n",
+            "closing `sys.stdout` is not supported yet",
+        ),
+        (
+            "print(\"a\", file=open(\"p\"))\n",
+            "file opened for reading is not writable",
+        ),
+        (
+            "print(\"a\", file=open(\"p\", \"wb\"))\n",
+            "`file` of `print`",
+        ),
+        (
+            "print(\"a\", file=1)\n",
+            "`file` of `print` takes a text writer",
+        ),
+        (
             "open(\"p\", \"a\").read()\n",
             "file opened for writing is not readable",
         ),
