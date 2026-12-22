@@ -1219,7 +1219,7 @@ fn fresh_copy(b: &mut Build, e: &Expr) -> Expr {
 ///
 /// ```text
 /// [a[p[1]] for a in [list(c.items())]
-///          for p in sorted([(-q[1], j) for j, q in enumerate(a)])]
+///          for p in sorted([(-1 - q[1], j) for j, q in enumerate(a)])]
 /// [x for m in [N] for x in THAT[:max(m, 0)]]
 /// ```
 fn most_common(span: Span, recv: Expr, args: Vec<Arg>, attr: Ident) -> Result<Expr> {
@@ -1241,7 +1241,9 @@ fn most_common(span: Span, recv: Expr, args: Vec<Arg>, attr: Ident) -> Result<Ex
     let (q1, j) = (b.name("q"), b.name("j"));
     let one = b.int(1);
     let count = b.index(q1, one);
-    let negated = b.neg(count);
+    let minus_one = b.int(1);
+    let minus_one = b.neg(minus_one);
+    let negated = b.binary(BinOp::Sub, minus_one, count);
     let pair = b.e(ExprKind::Tuple(vec![negated, j]));
     let (tj, tq) = (b.target("j"), b.target("q"));
     let tuple = Target {
