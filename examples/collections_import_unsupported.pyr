@@ -1,0 +1,7 @@
+# deviation: D234: `import collections` is not supported yet; CPython runs it.
+# expect-error: `import collections` is not supported yet
+# expect-exit: 1
+import collections
+
+c = collections.Counter("aab")
+print(c["a"])

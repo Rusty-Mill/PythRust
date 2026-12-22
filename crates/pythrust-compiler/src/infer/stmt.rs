@@ -92,6 +92,9 @@ impl Checker {
             } => {
                 let iterable = self.consumed(iter)?;
                 let elem = self.subst.fresh();
+                if counts(target) {
+                    self.need(Need::NotDict(iterable.clone()), iter.span);
+                }
                 let need = Need::Loop {
                     iterable,
                     elem: elem.clone(),
@@ -370,6 +373,11 @@ impl Checker {
 }
 
 /// Why `except name` names no builtin exception: shadowed, or unknown.
+/// Whether `target` is the loop variable of a `Counter(it)` (D236).
+fn counts(target: &Target) -> bool {
+    matches!(&target.kind, TargetKind::Name(n) if crate::ast::source_name(n) == crate::ast::COUNT)
+}
+
 fn not_an_exception(name: &str) -> String {
     if builtins::is_exception(unqualified(name)) {
         return format!("`{name}` is redefined here, so it no longer names the builtin exception");

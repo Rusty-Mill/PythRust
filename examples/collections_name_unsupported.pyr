@@ -1,0 +1,7 @@
+# deviation: D234: only defaultdict and Counter are supported from collections; CPython has deque.
+# expect-error: `collections.deque` is not supported yet
+# expect-exit: 1
+from collections import deque
+
+q = deque([1, 2])
+print(len(q))

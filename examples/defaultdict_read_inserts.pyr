@@ -1,0 +1,20 @@
+from collections import defaultdict
+
+
+def main() -> None:
+    d: defaultdict[str, int] = defaultdict(int)
+    x = d["a"]
+    print(x, len(d), "a" in d)
+    print(d.get("b"), len(d), "b" in d)
+    print(d.pop("zz", -1), len(d))
+    d["c"] = 5
+    del d["c"]
+    print(len(d))
+    try:
+        del d["missing"]
+    except KeyError:
+        print("KeyError")
+    print(d.setdefault("e", 7), d["e"], len(d))
+
+
+main()

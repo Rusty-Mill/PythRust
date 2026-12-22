@@ -1,0 +1,12 @@
+# deviation: D234: a defaultdict or Counter is a name used where it is made; CPython passes it around.
+# expect-error: it cannot be assigned, passed, returned or stored yet
+# expect-exit: 1
+from collections import Counter
+
+
+def total(c: dict[str, int]) -> int:
+    return sum(c.values())
+
+
+counts = Counter("aab")
+print(total(counts))

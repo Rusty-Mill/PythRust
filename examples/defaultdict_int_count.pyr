@@ -1,0 +1,17 @@
+from collections import defaultdict
+
+
+def main() -> None:
+    counts: defaultdict[str, int] = defaultdict(int)
+    for w in "to be or not to be that is the question".split():
+        counts[w] += 1
+    print(len(counts))
+    for k in counts:
+        print(k, counts[k])
+    totals: defaultdict[int, int] = defaultdict(int)
+    for i in range(10):
+        totals[i % 3] += i
+    print(sorted(totals.items()))
+
+
+main()

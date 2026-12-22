@@ -1623,6 +1623,10 @@ fn src_parse(src: &str) -> diag::Result<Module> {
     parse(&lex(src)?)
 }
 
+fn src_parse_exported(src: &str) -> diag::Result<Module> {
+    super::parse_in(&lex(src)?, &[], &[], &[], &mut Vec::new(), true)
+}
+
 fn src_err(src: &str) -> String {
     match src_parse(src) {
         Ok(m) => panic!("{src:?} parsed: {}", sx_module(&m)),
@@ -2567,4 +2571,201 @@ fn a_tempered_function_takes_cells_but_refuses_closure_values() {
     let value = "temper def f(n: int) -> int:\n    def g(x: int) -> int:\n        return x + n\n    h = g\n    return h(1)\n";
     assert!(src_parse(cell).is_ok());
     assert!(src_err(value).contains("cannot make a closure value"));
+}
+
+// `collections.defaultdict` and `Counter` (card #1917, D234-D236).
+
+const COLL: &str = "from collections import defaultdict, Counter\n";
+
+fn coll_err(body: &str) -> String {
+    src_err(&format!("{COLL}{body}"))
+}
+
+fn coll_ok(body: &str) -> Vec<String> {
+    let m = src_parse(&format!("{COLL}{body}")).unwrap();
+    m.body.iter().map(sx_stmt).collect()
+}
+
+#[test]
+fn collections_imports_are_the_from_form_of_two_names() {
+    let msg = "`import collections` is not supported yet; \
+               use `from collections import defaultdict, Counter`";
+    assert_eq!(src_err("import collections\n"), msg);
+    assert_eq!(src_err("import collections as c\n"), msg);
+    for name in ["deque", "OrderedDict", "namedtuple"] {
+        let src = format!("from collections import {name}\n");
+        assert_eq!(
+            src_err(&src),
+            format!("`collections.{name}` is not supported yet")
+        );
+    }
+    assert!(src_parse("from collections import Counter as C, defaultdict as dd\n").is_ok());
+}
+
+#[test]
+fn a_defaultdict_needs_its_annotation_and_a_matching_factory() {
+    let e = coll_err("d = defaultdict(int)\n");
+    assert!(
+        e.starts_with("`defaultdict(int)` needs an annotation"),
+        "{e}"
+    );
+    assert_eq!(
+        coll_err("d: defaultdict = defaultdict(int)\n"),
+        "`defaultdict` needs its types: `defaultdict[str, int]`"
+    );
+    assert_eq!(
+        coll_err("d: defaultdict[str, int] = defaultdict(list)\n"),
+        "`defaultdict(list)` needs a `list` value type, not `int`"
+    );
+    for (factory, what) in [
+        ("dict", "`dict`"),
+        ("lambda: 0", "a lambda"),
+        ("tuple", "`tuple`"),
+    ] {
+        let e = coll_err(&format!(
+            "d: defaultdict[str, int] = defaultdict({factory})\n"
+        ));
+        assert!(
+            e.starts_with(&format!("`defaultdict` of {what} is not supported yet")),
+            "{e}"
+        );
+    }
+    for call in ["defaultdict()", "defaultdict(None)"] {
+        let e = coll_err(&format!("d: defaultdict[str, int] = {call}\n"));
+        assert!(e.contains("is a plain dict in CPython; use `dict`"), "{e}");
+    }
+    for (factory, value) in [("float", "float"), ("str", "str"), ("set", "set[int]")] {
+        let src = format!("d: defaultdict[str, {value}] = defaultdict({factory})\n");
+        assert!(src_parse(&format!("{COLL}{src}")).is_ok(), "{src}");
+    }
+}
+
+#[test]
+fn a_tracked_name_is_never_a_value() {
+    let escape = "it cannot be assigned, passed, returned or stored yet; use it where it is made";
+    for body in [
+        "c = Counter('a')\nx = c\n",
+        "c = Counter('a')\nprint(len(c))\nreturn_ = [c]\n",
+        "c = Counter('a')\nf(c)\n",
+        "def f() -> int:\n    c = Counter('a')\n    return c\n",
+        "d: defaultdict[str, int] = defaultdict(int)\nx = d\n",
+    ] {
+        let e = coll_err(body);
+        assert!(e.ends_with(escape), "{body:?}: {e}");
+    }
+    let param = "a `Counter` parameter, return, field or element is not supported yet; \
+                 build and use it in one function";
+    for body in [
+        "def f(c: Counter[str]) -> int:\n    return 1\n",
+        "def f() -> Counter[str]:\n    return 1\n",
+        "def f(xs: list[Counter[str]]) -> int:\n    return 1\n",
+        "x: list[Counter[str]] = []\n",
+    ] {
+        assert_eq!(coll_err(body), param, "{body:?}");
+    }
+    assert_eq!(
+        coll_err("print(Counter('a'))\n"),
+        "`Counter(...)` must be assigned to a name: `x = Counter(...)`"
+    );
+}
+
+#[test]
+fn a_tracked_name_stays_one_kind_in_every_binding() {
+    let rebound = "`c` is a `Counter` and cannot be rebound to another value";
+    for body in [
+        "c = Counter('a')\nc = 3\n",
+        "c = 3\nc = Counter('a')\n",
+        "c = Counter('a')\nfor c in [1]:\n    pass\n",
+        "c = Counter('a')\nc += 1\n",
+        "c: Counter[str] = Counter('a')\nc = Counter('b')\n",
+    ] {
+        assert_eq!(coll_err(body), rebound, "{body:?}");
+    }
+    assert!(src_parse(&format!("{COLL}c = Counter('a')\nc = Counter('b')\n")).is_ok());
+}
+
+#[test]
+fn counter_methods_and_operators_that_differ_are_named_errors() {
+    for m in [
+        "update", "subtract", "elements", "total", "copy", "clear", "popitem",
+    ] {
+        let e = coll_err(&format!("c = Counter('a')\nc.{m}()\n"));
+        assert_eq!(e, format!("`Counter.{m}` is not supported yet"));
+    }
+    for op in ["+", "-"] {
+        let e = coll_err(&format!(
+            "c = Counter('a')\nd = Counter('b')\nx = c {op} d\n"
+        ));
+        assert_eq!(e, "`Counter` arithmetic is not supported yet");
+    }
+    let e = coll_err("c = Counter('a')\nd = Counter('b')\nx = c == d\n");
+    assert!(
+        e.starts_with("`==` of a `Counter` is not supported yet"),
+        "{e}"
+    );
+    let e = coll_err("c = Counter('a')\nc.most_common(1, 2)\n");
+    assert_eq!(e, "`Counter.most_common` takes at most one count");
+    let e = coll_err("c = Counter(a=1)\n");
+    assert_eq!(
+        e,
+        "`Counter` of a dict is not supported yet; build it from a list"
+    );
+}
+
+#[test]
+fn printing_a_tracked_name_is_a_named_error() {
+    for call in ["print(c)", "str(c)", "repr(c)", "format(c)", "x = f'{c}'"] {
+        let e = coll_err(&format!("c = Counter('a')\n{call}\n"));
+        assert!(
+            e.contains("of a `Counter` is not supported yet; print its items"),
+            "{call}: {e}"
+        );
+    }
+}
+
+#[test]
+fn a_module_another_file_imports_holds_none_at_its_top_level() {
+    let src = format!("{COLL}c = Counter('a')\n");
+    let e = src_parse_exported(&src).unwrap_err().message;
+    assert!(
+        e.contains("at the top level of a module another file imports"),
+        "{e}"
+    );
+    let ok = format!("{COLL}def f() -> int:\n    c = Counter('a')\n    return len(c)\n");
+    assert!(src_parse_exported(&ok).is_ok());
+}
+
+#[test]
+fn a_read_inserts_a_default_and_a_counter_read_does_not() {
+    let d = coll_ok("d: defaultdict[str, int] = defaultdict(int)\nx = d['a']\nd['a'] += 1\n");
+    assert_eq!(
+        d,
+        [
+            "(: d dict[str, int] (dict))",
+            "(= x (call (. d setdefault) 'a' 0))",
+            "(= (sub d 'a') (+ (call (. d setdefault) 'a' 0) 1))",
+        ]
+    );
+    let c = coll_ok("c = Counter('ab')\nx = c['a']\nc['a'] += 2\ndel c['a']\n");
+    assert_eq!(
+        c,
+        [
+            "(= c (dict))",
+            "(for <count>@49 'ab' ((= (sub c <count>@49) (+ (call (. c get) <count>@49 0) 1))))",
+            "(= x (call (. c get) 'a' 0))",
+            "(= (sub c 'a') (+ (call (. c get) 'a' 0) 2))",
+            "(call (. c pop) 'a' 0)",
+        ]
+    );
+}
+
+#[test]
+fn a_computed_key_of_an_augmented_store_runs_once() {
+    let s = coll_ok("d: defaultdict[int, int] = defaultdict(int)\nd[f()] += 1\n");
+    assert_eq!(s.len(), 3, "{s:?}");
+    assert!(
+        s[1].starts_with("(= key@") && s[1].ends_with("(call f))"),
+        "{s:?}"
+    );
+    assert!(!s[2].contains("call f"), "{s:?}");
 }

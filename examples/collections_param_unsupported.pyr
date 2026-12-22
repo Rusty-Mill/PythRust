@@ -1,0 +1,11 @@
+# deviation: D234: a Counter parameter is not supported yet; CPython allows it.
+# expect-error: a `Counter` parameter, return, field or element is not supported yet
+# expect-exit: 1
+from collections import Counter
+
+
+def total(c: Counter[str]) -> int:
+    return sum(c.values())
+
+
+print(total(Counter("aab")))

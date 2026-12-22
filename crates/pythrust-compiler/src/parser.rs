@@ -42,7 +42,7 @@ pub fn parse_module(
     bindings: &[Binding],
     locals: &[LocalModule],
 ) -> Result<Module> {
-    parse_in(tokens, bindings, locals, &[], &mut Vec::new())
+    parse_in(tokens, bindings, locals, &[], &mut Vec::new(), false)
 }
 
 /// [`parse_module`], with the program's package directories, where the
@@ -55,12 +55,14 @@ fn parse_in(
     locals: &[LocalModule],
     packages: &[String],
     ready: &mut Vec<&'static str>,
+    exported: bool,
 ) -> Result<Module> {
     let mut parser = Parser::new(tokens, bindings)?;
     parser.locals = locals;
     parser.packages = packages;
     parser.ready = std::mem::take(ready);
-    let module = parser.module()?;
+    let mut module = parser.module()?;
+    collections::desugar(&mut module, &parser.collections, exported)?;
     *ready = parser.ready;
     Ok(module)
 }
@@ -86,11 +88,11 @@ pub fn parse_program(
     let mut parts: Vec<Module> = Vec::new();
     let mut ready = Vec::new();
     for unit in locals {
-        let mut module = parse_in(unit.tokens, bindings, &done, packages, &mut ready)?;
+        let mut module = parse_in(unit.tokens, bindings, &done, packages, &mut ready, true)?;
         done.push(qualify::qualify(&mut module, unit.name));
         parts.push(module);
     }
-    let mut module = parse_in(main, bindings, &done, packages, &mut ready)?;
+    let mut module = parse_in(main, bindings, &done, packages, &mut ready, false)?;
     qualify::main_name(&mut module, &parts);
     let module = qualify::link(parts, module);
     record::check_modules(&module, &done)?;
@@ -103,6 +105,7 @@ pub fn parse_stub(tokens: &[Token], name: &str) -> Result<Binding> {
     Parser::new(tokens, &[])?.stub(name)
 }
 
+mod collections;
 mod comp;
 mod depth;
 pub mod qualify;
@@ -155,6 +158,8 @@ struct Parser<'a> {
     dataclass: bool,
     /// The name `Callable` was imported under (D189), if it was.
     callable: Option<String>,
+    /// The names `from collections import` bound (D234).
+    collections: collections::Names,
     /// The lambdas lifted to hidden defs so far, in source order (D195).
     lifted: Vec<Stmt>,
     /// While a plain class's `__init__` is parsed, the field annotations
@@ -196,6 +201,7 @@ impl<'a> Parser<'a> {
             user_ordering: key::defines_ordering(tokens),
             dataclass: false,
             callable: None,
+            collections: collections::Names::default(),
             lifted: Vec::new(),
             init: None,
         })
