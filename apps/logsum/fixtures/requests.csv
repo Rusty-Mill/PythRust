@@ -1,0 +1,13 @@
+service, status, ms, note
+api, 200, 12, ok
+api, 200, 30, ok
+api, 500, 450, "boom"
+Zürich, 200, 7, grüezi
+東京, 200, 9, こんにちは
+東京, 404, 21, missing
+db, 200, 88, ok
+db, 200, n/a, bad number
+db, 200
+Zürich, 200, 15, again
+
+api, 200, 18, ok

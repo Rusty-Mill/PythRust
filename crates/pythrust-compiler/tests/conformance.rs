@@ -2500,6 +2500,47 @@ const UNPRIVILEGED: [&str; 5] = [
     "--",
 ];
 
+/// logsum, the second app (`apps/logsum`), prints the same report for
+/// each fixture under CPython, `run` and a built program: a header CSV
+/// with non-ASCII keys, short and non-integer rows, negatives, an empty
+/// file and a missing column. Unix only, as the fclone drivers are.
+#[cfg(unix)]
+#[test]
+fn logsum_matches_cpython() -> Res<()> {
+    build_runtime()?;
+    let dir = scratch("logsum")?;
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/logsum");
+    let source = app.join("logsum.py");
+    let exe = native_case(&dir, "logsum", &read(&source)?)?;
+    let cases = [
+        ("requests.csv", "service", "ms"),
+        ("requests.csv", "status", "ms"),
+        ("requests.csv", "service", "nope"),
+        ("header_only.csv", "service", "ms"),
+        ("negatives.csv", "a", "b"),
+        ("empty.csv", "a", "b"),
+    ];
+    for (file, key, value) in cases {
+        let fixture = app.join("fixtures").join(file);
+        let args = [fixture.as_os_str(), key.as_ref(), value.as_ref()];
+        let mut cpython = Command::new(python());
+        cpython.args(["-I", "-X", "utf8"]).arg(&source).args(args);
+        let want = run(&mut cpython, TIMEOUT)?;
+        let mut interp = Command::new(pythrust_bin()?);
+        interp.arg("run").arg(&source).args(args);
+        assert_eq!(run(&mut interp, TIMEOUT)?, want, "run {file} {key} {value}");
+        let native = run(Command::new(&exe).args(args), TIMEOUT)?;
+        assert_eq!(native, want, "build {file} {key} {value}");
+        assert_eq!(want.status, 0, "{}", want.stdout);
+        if file == "requests.csv" && key == "service" && value == "ms" {
+            assert!(want.stdout.contains("東京"), "{}", want.stdout);
+            assert!(want.stdout.ends_with("skipped 2\n"), "{}", want.stdout);
+        }
+    }
+    dir.pass();
+    Ok(())
+}
+
 /// A built program sees its own arguments in `sys.argv`, as `run` sees
 /// those after the file. Not a corpus program: the harness passes none.
 #[test]
