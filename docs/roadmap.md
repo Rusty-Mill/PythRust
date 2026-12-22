@@ -167,7 +167,11 @@ Cards, in order (one PR or more each):
   - [x] *Lockfile (#99; subset builds, Nano 2026-11-03):* `pythrust lock` and `pythrust lock --check` (CI runs it on the apps); `build` resolves the program's crate from `pythrust.lock`, refuses any entry it does not cover, and builds with `--locked`; missing and stale locks are named errors naming `pythrust lock`; M6b's seed-and-verify goes, and the bindings' own `Cargo.lock` files are ignored, not deleted ([choice 2](research/package-tool.md#follow-on-choices)).
   - [x] *Shipped runtime (#102, #104, #105):* `pythrust-rt`'s source embedded with `include_str!`, a test that the embedded list matches the runtime directory, extraction to `.pythrust/rt/<version>-<hash>/`, a binding build with `PYTHRUST_RT_SRC` unset outside the checkout; first-build time reported. No shared cache.
   - [x] *Driver (#106):* CI builds fclone-lite's `fclone_fast.pyr` from a copy outside the repository, from its manifest and lock alone, on Linux, macOS and Windows, and checks its groups against `fclone_lite.py`'s. Exit: that build, plus the named errors for a missing lock, a stale lock and a `[python]` table. Done: CI's `driver` job copies `apps/fclone-lite` to the runner's temp directory and runs `pythrust build fclone_fast.pyr` there with no flags and no `PYTHRUST_*` variables; `ci/fclone_driver.py` runs both programs over a small tree (two duplicated payloads of one size, an empty pair, a unique file) and compares group sets, reading `\` as `/` (Pythrust's `os.path.join` is POSIX everywhere, a listed deviation). The named errors were already tested: `a_build_without_a_lock_names_pythrust_lock` and `a_stale_lock_names_what_changed` (`tests/interop.rs`) and the reserved `[python]` table (`tests/cli.rs`).
-- [ ] **M6e. Python typed bridge.** Waits for a second app that needs it.
+- [ ] **M6e. Python typed bridge.** Designed in [research/python-bridge.md](research/python-bridge.md) (D243-D246; Q30-Q32 open with Nano). The second app exists (#192), so M6e no longer waits. One PR each, in order:
+  - [ ] *M6e-2 (#1288):* `dyn` in the front end and interpreter.
+  - [ ] *M6e-3 (#1289):* Python import, stubs, crossing check, `PythonError`; waits for Q30-Q32.
+  - [ ] *M6e-4 (#1290):* `[python]` manifest table and lock sections.
+  - [ ] *M6e-5 (#1150):* M6 exit driver, logsum with the Q30 package.
 
 ## Post-M6 step 1: strings and builtins
 
