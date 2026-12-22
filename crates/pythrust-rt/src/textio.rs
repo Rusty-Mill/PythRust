@@ -670,11 +670,7 @@ mod tests {
         let mut out = Vec::new();
         let mut stdout = File::std_stream(false);
         assert_eq!(stdout.write_text_with("hé\n", &mut out).ok(), Some(3));
-        assert_eq!(
-            out,
-            encode("hé\n").as_bytes(),
-            "the platform's newline (D94)"
-        );
+        assert_eq!(out, "hé\n".as_bytes(), "the bytes `print` writes");
         assert!(stdout.flush_with(&mut out).is_ok());
         assert_eq!(stdout.kind(), Kind::TextWriter);
         let shown = stdout.repr(|n| format!("'{n}'"));
