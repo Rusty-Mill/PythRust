@@ -1,0 +1,15 @@
+# deviation: `map` of a capturing function is not supported (D203); CPython runs it.
+# expect-exit: 1
+# expect-error: a task function cannot use `k` from the enclosing function; pass it as an argument
+from concurrent.futures import ThreadPoolExecutor
+
+
+def run(k: int) -> list[int]:
+    def add(n: int) -> int:
+        return n + k
+
+    with ThreadPoolExecutor() as ex:
+        return list(ex.map(add, [1, 2]))
+
+
+print(run(2))
