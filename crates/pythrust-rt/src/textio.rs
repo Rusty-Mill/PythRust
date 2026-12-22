@@ -670,7 +670,11 @@ mod tests {
         let mut out = Vec::new();
         let mut stdout = File::std_stream(false);
         assert_eq!(stdout.write_text_with("hé\n", &mut out).ok(), Some(3));
-        assert_eq!(out, "hé\n".as_bytes());
+        assert_eq!(
+            out,
+            encode("hé\n").as_bytes(),
+            "the platform's newline (D94)"
+        );
         assert!(stdout.flush_with(&mut out).is_ok());
         assert_eq!(stdout.kind(), Kind::TextWriter);
         let shown = stdout.repr(|n| format!("'{n}'"));
@@ -680,7 +684,9 @@ mod tests {
         );
         let mut err = File::std_stream(true);
         assert_eq!(err.write_text_with("", &mut out).ok(), Some(0));
-        assert_eq!(out.len(), 4, "stderr never reaches the caller's buffer");
+        let kept = out.len();
+        assert_eq!(err.write_text_with("e", &mut out).ok(), Some(1));
+        assert_eq!(out.len(), kept, "stderr never reaches the caller's buffer");
     }
 
     #[test]
