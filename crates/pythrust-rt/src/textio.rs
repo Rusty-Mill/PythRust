@@ -291,11 +291,11 @@ impl File {
     /// As [`File::write_text`], but `sys.stdout` writes to `out`, the
     /// caller's stdout buffer.
     pub fn write_text_with(&mut self, s: &str, out: &mut dyn Write) -> Result<usize, FileError> {
-        let bytes = encode(s);
+        // The standard streams keep "\n", as `print` writes it to stdout.
         match &mut self.io {
-            Some(Io::Stdout) => out.write_all(bytes.as_bytes())?,
-            Some(Io::Stderr) => io::stderr().write_all(bytes.as_bytes())?,
-            _ => self.writer("write")?.write_all(bytes.as_bytes())?,
+            Some(Io::Stdout) => out.write_all(s.as_bytes())?,
+            Some(Io::Stderr) => io::stderr().write_all(s.as_bytes())?,
+            _ => self.writer("write")?.write_all(encode(s).as_bytes())?,
         }
         Ok(s.chars().count())
     }
