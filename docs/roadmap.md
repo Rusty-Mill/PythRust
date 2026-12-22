@@ -255,6 +255,19 @@ Nano's post-M6 order (2026-11-03), step 4: `@dataclass(frozen=True)` records wit
 - [x] *User exceptions (#1227):* `class MyError(Exception)` with a body of `pass` or a docstring, deriving from one builtin exception class (D138-D143), through `check`, `run` and `build`: called with zero or one argument, raised, caught by its own name, a tuple or a base, listed in `raises` (a base's clause admits it), imported from a module, uncaught printed as CPython's traceback names it (`a.E` from module `a`). Runtime: a program class's descriptor holds its base's code and names, and a handler's code set is 64 bits, so 47 program classes build (`user_exception_many` is the named backend gap). Corpus `user_exceptions`, `user_exception_uncaught`, `modules/user_exceptions_imported` in `NATIVE`; named errors with fixtures for a user base (D138; D155 lifts it in a follow-up card), fields, methods, decorators, several bases, `BaseException`, a non-exception base, a builtin's name and rebinding (D139, D142). Step 4 is done.
 - [x] *User exception bases (#1453):* a user exception class deriving from another (D155); the hierarchy, codes and `raises` subsumption grow. Done: a base is a builtin or an earlier program class, imported too (D156); `is_a` walks the chain, and natively the descriptor keeps the root's code, so the runtime is unchanged. Corpus `user_exception_hierarchy` (was D138's `user_exception_derives_user`) in `NATIVE`, `modules/user_exceptions_imported` derives from an imported base, and a later base is `user_exception_base_later`.
 
+## Second app: log summarizer
+
+The second real app (card #1148, Nano 2026-11-03), after step 1b: `apps/logsum/logsum.py` reads a header CSV and prints, per value of one column, the rows, sum, min, max and mean of another, sorted by key, skipping and counting short or non-integer rows. One source for CPython (the oracle), `run` and `build`, as fclone-lite's. Pure Pythrust and stdlib; the Python package for M6e is chosen at M6e-1, not here.
+
+- [x] *Program and oracle:* `logsum.py` with `fixtures/` (non-ASCII keys, short and non-integer rows, negatives, an empty file, a header only); `logsum_matches_cpython` compares CPython, `run` and a built program over six invocations. No manifest, binding or CI job of its own: CI's test job runs it.
+- [x] *Gaps hit, in the order met* (each carded under #1148; named errors, nothing implemented here):
+  1. `sys.exit` (and `SystemExit`, `sys.stderr`, `sys.stdin`): a usage error cannot exit nonzero, so `logsum` prints and returns (#1915).
+  2. Adjacent string literals in parentheses (`(f"a" f"b")`): a parse error, so a long report line is built with `+` (#1918).
+  3. `collections.defaultdict`/`Counter`: four parallel dicts and an if/else per key stand where one `defaultdict` would (#1917); a per-key record also waits for step 5.
+  4. `str.partition`, `isdigit`, `ljust`, `rjust`, `zfill`, `round`, `divmod`, found by probing (#1918); `os.environ`, `statistics`, `datetime`, `argparse` (#1919).
+  5. `csv` and `re` (#1916). Quoted fields are the main limit of this first cut: a field with a comma splits in two, so logsum is for plain comma-separated data until the `csv` module exists.
+- What worked unchanged: f-strings with width, alignment and float specs on non-ASCII text, `with open` and `for line in f`, `str.split`/`strip`, `int` with a caught `ValueError`, `dict`, `sorted`, `sys.argv`, `run` and `build` agreeing.
+
 ## Post-M6 step 5: mutable classes
 
 Nano's post-M6 order (2026-11-03), step 5: plain classes with `__init__`, fields and methods, and the non-frozen `@dataclass`, designed in [research/classes.md](research/classes.md) (D144-D154). One PR each, in order:
