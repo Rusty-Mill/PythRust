@@ -1,0 +1,9 @@
+# deviation: `round` of a NaN or an infinity stops the program with the fault `int(x)` gives, where CPython raises a catchable `ValueError` or `OverflowError` (D240).
+# expect-exit: 1
+nan = float("nan")
+print(round(nan, 2) != round(nan, 2), round(float("inf"), 1))
+try:
+    print(round(nan))
+except ValueError:
+    print("caught")
+print("unreachable")

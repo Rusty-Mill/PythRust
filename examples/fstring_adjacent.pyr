@@ -1,0 +1,26 @@
+# Adjacent literals with f-strings among them make one f-string (D242):
+# the literal pieces join their neighbours' text, each f-string keeps its
+# own fields and specs, and the pieces evaluate left to right.
+trace = []
+
+
+def note(x: int) -> int:
+    trace.append(x)
+    return x
+
+
+def main() -> None:
+    x = 5
+    name = "wörld"
+    print(f"{x}" "b", "a" f"{x}", "a" f"{x}" "b", f"{x}" f"{x:>3}" "|")
+    print("héllo " f"{name}" "!", f"{name!r}" "é", "é" f"{name:>8}" "è")
+    print("tot: " f"{note(1)}" ", " f"{note(2) + note(3):04d}" ".", trace)
+    print(("a" f"{x}"
+           "b" f"{x + 1}"
+           "c"))
+    s = "q" f"{x}"
+    print(s, len(s), s == "q5")
+    print("n=" f"{x}" "\n" "done")
+
+
+main()

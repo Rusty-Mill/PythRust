@@ -174,7 +174,8 @@ impl<'a> Sites<'a> {
                     }
                     ExprKind::Attr { value, attr } => {
                         self.faults |= StdFn::file_method(&attr.name).is_some()
-                            || (attr.name == "split" && !args.is_empty());
+                            || (matches!(attr.name.as_str(), "split" | "partition" | "rpartition")
+                                && !args.is_empty());
                         self.expr(value);
                     }
                     _ => self.expr(func),

@@ -1,0 +1,22 @@
+# `str.ljust`, `.rjust` and `.center` (D239): a width counted in code
+# points, an optional one-character fill (any code point), the text as is
+# when it fills the width, and `center`'s odd pad on the left when the pad
+# and the width are both odd.
+def money(name: str, cents: int) -> str:
+    return name.ljust(8, ".") + str(cents).rjust(6)
+
+
+def main() -> None:
+    print("ab".center(5, "*"), "a".center(4, "*"), "abc".center(6, "*"), "abc".center(7, "*"))
+    print("ab".center(4, "*"), "".center(3, "*"), "a".center(1, "*"), "a".center(2, "*"))
+    print("é".ljust(3, "→") + "|", "é".rjust(3, "→") + "|", "é".center(4, "→") + "|")
+    print("日本".ljust(5) + "|", "日本".rjust(5) + "|", "日本".center(5) + "|")
+    print("abc".ljust(2) + "|", "abc".rjust(0) + "|", "abc".center(-4) + "|", "abc".ljust(3, "x"))
+    print("ß".ljust(2, "ß"), len("ß".ljust(5, "ß")), "x".center(True), "x".ljust(2, "😀"))
+    print(money("naïve", 1250), money("日本語", 7))
+    n = 6
+    fill = "·"
+    print("mid".center(n, fill), "mid".ljust(n + 1, fill), "mid".rjust(n - 1, fill))
+
+
+main()

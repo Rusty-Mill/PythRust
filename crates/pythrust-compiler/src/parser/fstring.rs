@@ -29,6 +29,39 @@ impl<'a> Parser<'a> {
         join_parts(parts, span)
     }
 
+    /// A run of adjacent string literals, which CPython concatenates at
+    /// compile time (card #1918): one `str` literal, or with an f-string among
+    /// them, the literal runs and the f-strings' expressions joined as
+    /// one f-string is. One literal is itself.
+    pub(super) fn adjacent(&mut self) -> Result<Expr> {
+        let start = self.tok(0).span;
+        let (mut run, mut parts) = (String::new(), Vec::new());
+        loop {
+            let tok = self.tok(0);
+            match &tok.kind {
+                TokenKind::Str(text) => run.push_str(text),
+                TokenKind::FStr(pieces) => {
+                    if !run.is_empty() {
+                        parts.push(str_expr(&std::mem::take(&mut run), tok.span));
+                    }
+                    self.bump();
+                    parts.push(self.fstring(pieces, tok.span)?);
+                    continue;
+                }
+                _ => break,
+            }
+            self.bump();
+        }
+        let span = self.span_from(start);
+        if parts.is_empty() {
+            return bounded(str_expr(&run, span));
+        }
+        if !run.is_empty() {
+            parts.push(str_expr(&run, span));
+        }
+        join_parts(parts, span)
+    }
+
     /// `<format>(value, conv, spec)` for a field.
     fn format_call(&mut self, field: &'a FField) -> Result<Expr> {
         let value = self.field_value(field)?;

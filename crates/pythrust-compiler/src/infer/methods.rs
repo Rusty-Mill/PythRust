@@ -58,7 +58,7 @@ const fn m(owner: Owner, name: &'static str, min: usize, max: usize) -> Method {
 /// Every method but an executor's. A name with several owners (`index`
 /// and `count` on `str` and list, `pop` on list and dict) waits for the
 /// receiver's type (D52).
-const METHODS: [Method; 37] = [
+const METHODS: [Method; 45] = [
     m(Owner::Str, "split", 0, 2),
     m(Owner::Str, "join", 1, 1),
     m(Owner::Str, "strip", 0, 1),
@@ -74,6 +74,14 @@ const METHODS: [Method; 37] = [
     m(Owner::Str, "count", 1, 3),
     m(Owner::Str, "upper", 0, 0),
     m(Owner::Str, "lower", 0, 0),
+    m(Owner::Str, "partition", 1, 1),
+    m(Owner::Str, "rpartition", 1, 1),
+    m(Owner::Str, "isalpha", 0, 0),
+    m(Owner::Str, "isdigit", 0, 0),
+    m(Owner::Str, "ljust", 1, 2),
+    m(Owner::Str, "rjust", 1, 2),
+    m(Owner::Str, "center", 1, 2),
+    m(Owner::Str, "zfill", 1, 1),
     m(Owner::List, "append", 1, 1),
     m(Owner::List, "pop", 0, 1),
     m(Owner::List, "extend", 1, 1),
@@ -384,11 +392,21 @@ impl Checker {
         if let Some((arg, msg)) = unsupported_arg(name, args) {
             return Err(error(arg.span, msg));
         }
-        if let ("split", [sep]) = (name, args) {
+        if let ("split" | "partition" | "rpartition", [sep, ..]) = (name, args) {
             if matches!(&sep.value.kind, ExprKind::Str(s) if s.is_empty()) {
-                let msg = "`str.split` of an empty separator raises \
-                           `ValueError: empty separator`";
-                return Err(error(sep.span, msg.to_string()));
+                let msg = format!(
+                    "`str.{name}` of an empty separator raises `ValueError: empty separator`"
+                );
+                return Err(error(sep.span, msg));
+            }
+        }
+        if let (true, [_, fill]) = (name.ends_with("just") || name == "center", args) {
+            if matches!(&fill.value.kind, ExprKind::Str(s) if s.chars().count() != 1) {
+                let msg = format!(
+                    "`str.{name}` of a fill character that is not one character raises \
+                     `TypeError: The fill character must be exactly one character long`"
+                );
+                return Err(error(fill.span, msg));
             }
         }
         let needs = format!("`{name}` needs a str");
@@ -397,8 +415,15 @@ impl Checker {
             self.join_arg(&args[0])?;
             return Ok(Type::Str);
         }
-        for arg in args {
+        for (k, arg) in args.iter().enumerate() {
             let t = self.expr(&arg.value)?;
+            if k == 0 && matches!(name, "ljust" | "rjust" | "center" | "zfill") {
+                if !self.subst.resolve(&t).is_intlike() {
+                    let what = format!("width of `str.{name}`");
+                    self.expect(arg.value.span, &Type::Int, &t, &what)?;
+                }
+                continue;
+            }
             let affix = matches!(name, "startswith" | "endswith");
             if affix && matches!(self.subst.resolve(&t), Type::Tuple(_)) {
                 let msg = format!("`str.{name}` of a tuple is not supported yet");
@@ -519,12 +544,14 @@ impl Checker {
     }
 }
 
-/// What `str.{name}` gives: `split` a `list[str]`, the tests a `bool`,
-/// the searches an `int` index or count, the rest a `str`.
+/// What `str.{name}` gives: `split` a `list[str]`, `partition` three
+/// `str`s, the tests a `bool`, the searches an `int` index or count, the
+/// rest a `str`.
 fn str_result(name: &str) -> Type {
     match name {
         "split" => Type::List(Box::new(Type::Str)),
-        "startswith" | "endswith" => Type::Bool,
+        "partition" | "rpartition" => Type::Tuple(vec![Type::Str; 3]),
+        "startswith" | "endswith" | "isalpha" | "isdigit" => Type::Bool,
         "find" | "rfind" | "index" | "rindex" | "count" => Type::Int,
         _ => Type::Str,
     }
@@ -617,6 +644,71 @@ mod tests {
                    print(f(\" a,b \", \",\"))\n\
                    print(\"x\".lstrip(\"y\") + \"x\".rstrip() + \"\".join([]))\n";
         assert_eq!(checked(src), Ok(()));
+    }
+
+    #[test]
+    fn partition_justify_and_predicates_have_their_types() {
+        let src = "head, sep, tail = \"a=b\".partition(\"=\")\n\
+                   print(head + sep + tail, \"x\".rpartition(\"y\")[2])\n\
+                   print(\"ab\".center(5, \"*\") + \"b\".ljust(2) + \"c\".rjust(True) + \"7\".zfill(3))\n\
+                   print(\"a\".isalpha() and not \"1\".isdigit())\n";
+        assert_eq!(checked(src), Ok(()));
+        let msg = refused("print(\"a\".center(\"5\"))\n");
+        assert!(msg.contains("width of `str.center`"), "{msg}");
+        let msg = refused("print(\"a\".zfill(1.5))\n");
+        assert!(msg.contains("width of `str.zfill`"), "{msg}");
+        let msg = refused("print(\"a\".ljust(3, 1))\n");
+        assert!(msg.contains("argument of `str.ljust`"), "{msg}");
+        let msg = refused("a, b = \"x\".partition(\"y\")\n");
+        assert!(msg.contains("unpack"), "{msg}");
+        assert!(refused("print(\"a\".isalpha(1))\n").contains("`isalpha`"));
+    }
+
+    #[test]
+    fn literal_separators_and_fills_that_can_only_fail_are_refused() {
+        let msg = refused("print(\"a\".partition(\"\"))\n");
+        assert!(
+            msg.contains("`str.partition` of an empty separator"),
+            "{msg}"
+        );
+        let msg = refused("print(\"a\".rpartition(\"\"))\n");
+        assert!(
+            msg.contains("`str.rpartition` of an empty separator"),
+            "{msg}"
+        );
+        for call in [
+            "ljust(5, \"\")",
+            "rjust(5, \"ab\")",
+            "center(5, \"é\" + \"\")",
+        ] {
+            let ok = checked(&format!("print(\"a\".{call})\n"));
+            assert_eq!(ok.is_err(), !call.contains('+'), "{call}");
+        }
+        let msg = refused("print(\"a\".center(5, \"ab\"))\n");
+        assert!(
+            msg.contains("The fill character must be exactly one character long"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn round_and_divmod_have_their_types() {
+        let src = "a = round(2.5)\nb = round(2.5, 1)\nc = round(7, -1)\n\
+                   d, e = divmod(7, 2)\nf, g = divmod(7.5, 2)\nh = divmod(7, 2)[0] + a + c\n\
+                   print(a + 1, b + 0.5, d + e, f + g + 1.5, h, round(True), round(1.5, True))\n";
+        assert_eq!(checked(src), Ok(()));
+        assert!(refused("x: float = round(2.5)\n").contains("int"));
+        assert!(refused("x: int = round(2.5, 1)\n").contains("float"));
+        assert!(refused("x: int = divmod(7.5, 2)[0]\n").contains("float"));
+        assert!(refused("print(round(\"a\"))\n").contains("__round__"));
+        assert!(refused("print(round(2.5, 1.5))\n").contains("ndigits"));
+        assert!(refused("print(round(2.5, None))\n")
+            .contains("`ndigits` of `round` is not supported yet"));
+        assert!(refused("print(round(2.5, ndigits=1))\n")
+            .contains("`ndigits` of `round` is not supported yet"));
+        assert!(refused("print(round())\n").contains("round"));
+        assert!(refused("print(divmod(7))\n").contains("divmod"));
+        assert!(refused("print(divmod(\"a\", 2))\n").contains("unsupported"));
     }
 
     #[test]

@@ -987,6 +987,8 @@ impl<'a> FnBuilder<'_, 'a> {
                 [x] => self.abs(*x, span),
                 _ => Err(unsupported(span, "`abs` of other than one argument")),
             },
+            "round" => self.round(&ops, span),
+            "divmod" => self.divmod(&ops, span),
             "ord" => self.std(StdFn::Ord, ops, span),
             "chr" => {
                 let ops = ops.iter().map(|op| self.as_int(*op, span)).collect();
@@ -1088,11 +1090,62 @@ impl<'a> FnBuilder<'_, 'a> {
             _ => {}
         }
         let ty = self.ty_at(span)?;
+        self.std_typed(f, ops, ty, span)
+    }
+
+    /// A module function's call whose result has type `ty`.
+    pub(super) fn std_typed(
+        &mut self,
+        f: StdFn,
+        ops: Vec<Operand>,
+        ty: Ty,
+        span: Span,
+    ) -> Result<Operand> {
         let v = self.temp(ty, Rvalue::Std(f, ops), span);
         if f.may_raise() {
             self.check_raised(span)?;
         }
         Ok(v)
+    }
+
+    /// `round(x)` (an `int`) or `round(x, n)` (`x`'s type), D240.
+    fn round(&mut self, ops: &[Operand], span: Span) -> Result<Operand> {
+        let (Some(&x), n) = (ops.first(), ops.get(1)) else {
+            return Err(unsupported(span, "`round` of no argument"));
+        };
+        let n = n.map(|n| self.as_int(*n, span));
+        match (self.ty(x), n) {
+            (Ty::Float, None) => {
+                let r =
+                    self.std_typed(StdFn::RoundFloat, vec![x, Operand::Int(0)], Ty::Float, span)?;
+                Ok(self.temp(Ty::Int, Rvalue::FloatToInt(r), span))
+            }
+            (Ty::Float, Some(n)) => self.std_typed(StdFn::RoundFloat, vec![x, n], Ty::Float, span),
+            (_, None) => Ok(self.as_int(x, span)),
+            (_, Some(n)) => {
+                let x = self.as_int(x, span);
+                self.std_typed(StdFn::RoundInt, vec![x, n], Ty::Int, span)
+            }
+        }
+    }
+
+    /// `divmod(a, b)`: `(a // b, a % b)` (D241).
+    fn divmod(&mut self, ops: &[Operand], span: Span) -> Result<Operand> {
+        let &[a, b] = ops else {
+            return Err(unsupported(span, "`divmod` of other than two arguments"));
+        };
+        let pair = [
+            self.arith(BinOp::FloorDiv, a, b, span)?,
+            self.arith(BinOp::Mod, a, b, span)?,
+        ];
+        self.bind_display(&pair, span)?;
+        let ty = self.ty_at(span)?;
+        let mut slots = Vec::new();
+        for (k, op) in pair.into_iter().enumerate() {
+            let want = self.slot_ty(ty, k, span)?;
+            slots.push(self.expect(op, want, span)?);
+        }
+        Ok(self.temp(ty, Rvalue::NewSeq(slots), span))
     }
 
     /// A Rust binding function's call (M6b), its arguments put in

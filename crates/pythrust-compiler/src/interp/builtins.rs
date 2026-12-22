@@ -5,11 +5,11 @@
 use std::io::Write;
 use std::rc::Rc;
 
-use super::ops::overflow;
+use super::ops::{binary, overflow};
 use super::table::{Key, Table};
 use super::value::{compare, str_repr, Exc, ExcArg, Num, Range, Value};
 use super::{fsum, raised, rt_err, tasks, text, Exec};
-use crate::ast::{CmpOp, Ident};
+use crate::ast::{BinOp, CmpOp, Ident};
 use crate::diag::Result;
 use crate::exc::ExcKind;
 use crate::span::Span;
@@ -35,6 +35,8 @@ pub(super) enum Builtin {
     Max,
     Any,
     All,
+    Round,
+    Divmod,
     /// `enumerate` and `zip`: the interpreter steps them (`Interp::lazy`).
     Enumerate,
     Zip,
@@ -73,6 +75,8 @@ impl Builtin {
             "max" => Builtin::Max,
             "any" => Builtin::Any,
             "all" => Builtin::All,
+            "round" => Builtin::Round,
+            "divmod" => Builtin::Divmod,
             "enumerate" => Builtin::Enumerate,
             "zip" => Builtin::Zip,
             crate::ast::FORMAT => Builtin::Format,
@@ -105,6 +109,8 @@ impl Builtin {
             Builtin::Max => "max",
             Builtin::Any => "any",
             Builtin::All => "all",
+            Builtin::Round => "round",
+            Builtin::Divmod => "divmod",
             Builtin::Enumerate => "enumerate",
             Builtin::Zip => "zip",
             Builtin::Format => crate::ast::FORMAT,
@@ -158,6 +164,8 @@ pub(super) fn call<'m>(b: Builtin, args: Args<'m>, out: &mut dyn Write) -> Exec<
             Value::str(&c.to_string())
         }
         Builtin::Sum => sum(&args)?,
+        Builtin::Round => round(pos, span)?,
+        Builtin::Divmod => return divmod(pos, span),
         Builtin::Min | Builtin::Max => extreme(b, pos, span)?,
         Builtin::Any | Builtin::All => {
             let any = b == Builtin::Any;
@@ -182,6 +190,41 @@ pub(super) fn call<'m>(b: Builtin, args: Args<'m>, out: &mut dyn Write) -> Exec<
             return Err(rt_err(span, msg).into());
         }
     })
+}
+
+/// `round(x)` or `round(x, n)` (D240): `x` and `n` are numbers inference
+/// checked. One argument gives an `int`, half to even; two keep `x`'s type.
+fn round<'m>(pos: &[Value<'m>], span: Span) -> Result<Value<'m>> {
+    let n = pos.get(1).and_then(Value::int);
+    match (pos.first().and_then(Value::num), n) {
+        (Some(Num::Int(i)), None) => Ok(Value::Int(i)),
+        (Some(Num::Int(i)), Some(n)) => text::round_int(i, n)
+            .map(Value::Int)
+            .ok_or_else(|| overflow(span)),
+        (Some(Num::Float(f)), None) => float_to_int(text::round_float(f, 0).unwrap_or(f), span),
+        (Some(Num::Float(f)), Some(n)) => {
+            text::round_float(f, n).map(Value::Float).ok_or_else(|| {
+                rt_err(
+                    span,
+                    "OverflowError: rounded value too large to represent".to_string(),
+                )
+            })
+        }
+        (None, _) => Err(rt_err(
+            span,
+            "TypeError: round() needs a number".to_string(),
+        )),
+    }
+}
+
+/// `divmod(a, b)`: `(a // b, a % b)` (D241).
+fn divmod<'m>(pos: &[Value<'m>], span: Span) -> Exec<'m, Value<'m>> {
+    let [a, b] = pos else {
+        return Err(rt_err(span, "TypeError: divmod expected 2 arguments".to_string()).into());
+    };
+    let q = binary(BinOp::FloorDiv, a, b, span)?;
+    let r = binary(BinOp::Mod, a, b, span)?;
+    Ok(Value::Tuple(Rc::from([q, r])))
 }
 
 /// `abs(x)` of an int, float or bool; `abs(i64::MIN)` overflows, as

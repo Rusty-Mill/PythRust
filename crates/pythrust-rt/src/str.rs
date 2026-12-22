@@ -497,6 +497,132 @@ pub unsafe extern "C" fn pt_str_chr(
     }
 }
 
+/// One piece of `s.partition(sep)` (`right` 0) or `s.rpartition(sep)`:
+/// the text before, `sep`, or the text after (`piece` 0, 1 or 2), a new
+/// string; null with `ValueError: empty separator` pending. Generated
+/// code takes the three pieces with three calls.
+///
+/// # Safety
+///
+/// `s` and `sep` are live strings, and the site's words as
+/// [`crate::os::site`] takes them.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)] // The site's four words, as `pt_str_find` takes them.
+pub unsafe extern "C" fn pt_str_part(
+    s: *const PtStr,
+    sep: *const PtStr,
+    piece: u8,
+    right: u8,
+    head: *const u8,
+    head_len: usize,
+    tail: *const u8,
+    tail_len: usize,
+) -> *mut PtStr {
+    // SAFETY: guaranteed by the caller.
+    let (s, sep) = unsafe { (borrow(s).text(), borrow(sep).text()) };
+    let Some(parts) = text::partition(s, sep, right != 0) else {
+        // SAFETY: guaranteed by the caller.
+        let site = unsafe { crate::os::site(head, head_len, tail, tail_len) };
+        site.raise_text(crate::exc::VALUE_ERROR, text::EMPTY_SEPARATOR.to_string());
+        return std::ptr::null_mut();
+    };
+    let part = parts.get(usize::from(piece)).copied().unwrap_or_default();
+    into_ptr(PtStr::new(part.into()))
+}
+
+/// `s.isalpha()` (`kind` 0) or `s.isdigit()` (`kind` 1): 1 or 0.
+///
+/// # Safety
+///
+/// `s` is a live string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_str_is(s: *const PtStr, kind: u8) -> u8 {
+    // SAFETY: guaranteed by the caller.
+    let s = unsafe { borrow(s).text() };
+    u8::from(if kind == 0 {
+        text::is_alpha(s)
+    } else {
+        text::is_digit(s)
+    })
+}
+
+/// `s.ljust(width, fill)` (`align` 0), `s.rjust` (1) or `s.center` (2):
+/// a new string. A null `fill` is a space; one that is not a single code
+/// point, or a field past [`text::MAX_FILL`], ends the program as the
+/// fault CPython's `TypeError` or `MemoryError` is.
+///
+/// # Safety
+///
+/// `s` is a live string and `fill` null or one, and the site's words as
+/// [`crate::os::site`] takes them.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)] // The site's four words, as `pt_str_find` takes them.
+pub unsafe extern "C" fn pt_str_pad(
+    s: *const PtStr,
+    width: i64,
+    fill: *const PtStr,
+    align: u8,
+    head: *const u8,
+    head_len: usize,
+    tail: *const u8,
+    tail_len: usize,
+) -> *mut PtStr {
+    // SAFETY: guaranteed by the caller.
+    let (s, fill, site) = unsafe {
+        (
+            borrow(s).text(),
+            text_or_none(fill),
+            crate::os::site(head, head_len, tail, tail_len),
+        )
+    };
+    let Some(fill) = fill.map_or(Some(' '), single) else {
+        site.fail(text::FILL_MESSAGE)
+    };
+    let align = match align {
+        0 => text::Align::Left,
+        1 => text::Align::Right,
+        _ => text::Align::Center,
+    };
+    let Some(padded) = text::pad(s, width, fill, align) else {
+        site.fail(text::MEMORY_MESSAGE)
+    };
+    into_ptr(PtStr::new(padded.into()))
+}
+
+/// The one code point of `s`, if it is exactly one.
+fn single(s: &str) -> Option<char> {
+    let mut chars = s.chars();
+    chars.next().filter(|_| chars.next().is_none())
+}
+
+/// `s.zfill(width)`: a new string.
+///
+/// # Safety
+///
+/// `s` is a live string, and the site's words as [`crate::os::site`]
+/// takes them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_str_zfill(
+    s: *const PtStr,
+    width: i64,
+    head: *const u8,
+    head_len: usize,
+    tail: *const u8,
+    tail_len: usize,
+) -> *mut PtStr {
+    // SAFETY: guaranteed by the caller.
+    let (s, site) = unsafe {
+        (
+            borrow(s).text(),
+            crate::os::site(head, head_len, tail, tail_len),
+        )
+    };
+    let Some(padded) = text::zfill(s, width) else {
+        site.fail(text::MEMORY_MESSAGE)
+    };
+    into_ptr(PtStr::new(padded.into()))
+}
+
 /// `sep.join(xs)` of a `list[str]`: a new string.
 ///
 /// # Safety

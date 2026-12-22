@@ -3,6 +3,9 @@
 //! interpreter, which compiles this file too. Indices and lengths are
 //! code points (D49).
 
+#[path = "unicode.rs"]
+mod unicode;
+
 /// Which ends `strip` trims.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -82,6 +85,185 @@ pub fn case(s: &str, upper: bool) -> String {
     } else {
         s.to_lowercase()
     }
+}
+
+/// `s.partition(sep)` (`right` false) or `s.rpartition(sep)`: the text
+/// before the first or last `sep`, `sep`, and the text after; `s` and two
+/// empty parts (`("", "", s)` from the right) when `sep` is absent.
+/// `None` for an empty `sep`, which CPython refuses as `split` does.
+pub fn partition<'s>(s: &'s str, sep: &'s str, right: bool) -> Option<[&'s str; 3]> {
+    if sep.is_empty() {
+        return None;
+    }
+    let at = if right { s.rfind(sep) } else { s.find(sep) };
+    Some(match at {
+        Some(i) => [&s[..i], sep, &s[i + sep.len()..]],
+        None if right => ["", "", s],
+        None => [s, "", ""],
+    })
+}
+
+/// Whether `c` lies in the sorted, disjoint `table` of inclusive ranges.
+fn in_table(table: &[(u32, u32)], c: char) -> bool {
+    let c = u32::from(c);
+    table
+        .binary_search_by(|&(lo, hi)| match (hi < c, lo > c) {
+            (true, _) => std::cmp::Ordering::Less,
+            (_, true) => std::cmp::Ordering::Greater,
+            _ => std::cmp::Ordering::Equal,
+        })
+        .is_ok()
+}
+
+/// `s.isalpha()`: non-empty, and every code point a letter (categories
+/// Lm, Lt, Lu, Ll, Lo), as CPython's Unicode 15.1.
+pub fn is_alpha(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| in_table(&unicode::ALPHA, c))
+}
+
+/// `s.isdigit()`: non-empty, and every code point a decimal digit or
+/// another Numeric_Type Digit (superscripts, circled digits).
+pub fn is_digit(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| in_table(&unicode::DIGIT, c))
+}
+
+/// Where `ljust`, `rjust` and `center` put the text in the field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Right,
+    Center,
+}
+
+/// The most fill a field takes: a wider one is CPython's `MemoryError`.
+pub const MAX_FILL: usize = 1 << 30;
+
+/// The `TypeError` for a `fillchar` that is not one code point.
+pub const FILL_MESSAGE: &str = "TypeError: The fill character must be exactly one character long";
+
+/// The fault for a field past [`MAX_FILL`].
+pub const MEMORY_MESSAGE: &str = "MemoryError";
+
+/// `s.ljust(width, fill)`, `s.rjust` or `s.center`: `s` in a field of
+/// `width` code points, as is when it fills it. `center` puts the odd
+/// fill on the left when `width` is odd, as CPython does. `None` when
+/// the fill would pass [`MAX_FILL`].
+pub fn pad(s: &str, width: i64, fill: char, align: Align) -> Option<String> {
+    let len = s.chars().count();
+    let Some(gap) = usize::try_from(width).ok().and_then(|w| w.checked_sub(len)) else {
+        return Some(s.to_string());
+    };
+    if gap > MAX_FILL {
+        return None;
+    }
+    let left = match align {
+        Align::Left => 0,
+        Align::Right => gap,
+        Align::Center => gap / 2 + (gap & (width as usize) & 1),
+    };
+    let fill = |n: usize| std::iter::repeat_n(fill, n);
+    Some(
+        fill(left)
+            .chain(s.chars())
+            .chain(fill(gap - left))
+            .collect(),
+    )
+}
+
+/// `s.zfill(width)`: zeros on the left up to `width` code points, after
+/// a leading `+` or `-`. `None` when the fill would pass [`MAX_FILL`].
+pub fn zfill(s: &str, width: i64) -> Option<String> {
+    let len = s.chars().count();
+    let Some(gap) = usize::try_from(width).ok().and_then(|w| w.checked_sub(len)) else {
+        return Some(s.to_string());
+    };
+    if gap > MAX_FILL {
+        return None;
+    }
+    let sign = s
+        .strip_prefix(['+', '-'])
+        .map_or("", |rest| &s[..s.len() - rest.len()]);
+    let zeros = "0".repeat(gap);
+    Some(format!("{sign}{zeros}{}", &s[sign.len()..]))
+}
+
+/// `round(x, n)` of a float: `x` to `n` decimal digits (tens, hundreds
+/// for a negative `n`), correctly rounded on its exact value with ties
+/// to even, as CPython does. `None` when the result is too large for a
+/// float.
+pub fn round_float(x: f64, n: i64) -> Option<f64> {
+    // CPython's NDIGITS_MAX and NDIGITS_MIN: beyond them `x` is already
+    // exact, or rounds to a signed zero.
+    if !x.is_finite() || x == 0.0 || n > 323 {
+        return Some(x);
+    }
+    if n < -308 {
+        return Some(0.0_f64.copysign(x));
+    }
+    let r = match usize::try_from(n) {
+        Ok(places) => format!("{x:.places$}").parse().ok()?,
+        Err(_) => round_tens(x, n.unsigned_abs() as usize)?,
+    };
+    f64::is_finite(r).then_some(r)
+}
+
+/// `x` rounded to a multiple of `10**k`, `k` at least 1, ties to even,
+/// from the exact digits of its integer part.
+fn round_tens(x: f64, k: usize) -> Option<f64> {
+    let ax = x.abs();
+    let digits = format!("{:.0}", ax.trunc());
+    let Some(at) = digits.len().checked_sub(k) else {
+        return Some(0.0_f64.copysign(x));
+    };
+    let (keep, rest) = digits.split_at(at);
+    let (first, tail) = rest.split_at(1);
+    let inexact = tail.bytes().any(|b| b != b'0') || ax.fract() != 0.0;
+    let odd = keep.bytes().last().is_some_and(|b| b % 2 == 1);
+    let up = first > "5" || (first == "5" && (inexact || odd));
+    let mut kept: Vec<u8> = keep.bytes().collect();
+    if up {
+        bump(&mut kept);
+    }
+    let kept = String::from_utf8(kept).ok()?;
+    let r: f64 = format!("{}e{k}", if kept.is_empty() { "0" } else { &kept })
+        .parse()
+        .ok()?;
+    Some(r.copysign(x))
+}
+
+/// Adds one to the decimal digits `d` (empty is zero).
+fn bump(d: &mut Vec<u8>) {
+    for b in d.iter_mut().rev() {
+        if *b == b'9' {
+            *b = b'0';
+        } else {
+            *b += 1;
+            return;
+        }
+    }
+    d.insert(0, b'1');
+}
+
+/// `round(x, n)` of an int: a negative `n` rounds to tens, hundreds,
+/// ties to even. `None` when the result does not fit an int.
+pub fn round_int(x: i64, n: i64) -> Option<i64> {
+    let Some(k) = n.checked_neg().filter(|k| *k > 0) else {
+        return Some(x);
+    };
+    // 10**39 passes every int: the quotient is 0 or -1 and rounds to 0.
+    let Some(p) = u32::try_from(k)
+        .ok()
+        .and_then(|k| 10_i128.checked_pow(k))
+        .filter(|p| *p <= 10_i128.pow(38))
+    else {
+        return Some(0);
+    };
+    let x = i128::from(x);
+    let (mut q, r) = (x.div_euclid(p), x.rem_euclid(p));
+    if r > p - r || (r == p - r && q % 2 != 0) {
+        q += 1;
+    }
+    i64::try_from(q * p).ok()
 }
 
 /// The message of the `ValueError` `index` and `rindex` raise.
@@ -289,5 +471,111 @@ mod tests {
         assert_eq!(replace("aaa", "aa", "b"), "ba");
         assert_eq!(replace("ÿüÿ", "ü", "u"), "ÿuÿ");
         assert_eq!(replace("", "", "x"), "x");
+    }
+
+    #[test]
+    fn partition_splits_at_the_first_or_last_separator() {
+        assert_eq!(partition("a,b,c", ",", false), Some(["a", ",", "b,c"]));
+        assert_eq!(partition("a,b,c", ",", true), Some(["a,b", ",", "c"]));
+        assert_eq!(partition("abc", "x", false), Some(["abc", "", ""]));
+        assert_eq!(partition("abc", "x", true), Some(["", "", "abc"]));
+        assert_eq!(partition("aaa", "aa", true), Some(["a", "aa", ""]));
+        assert_eq!(partition("αβγ", "β", false), Some(["α", "β", "γ"]));
+        assert_eq!(partition("", "x", false), Some(["", "", ""]));
+        assert_eq!(partition("abc", "", false), None);
+        assert_eq!(partition("abc", "", true), None);
+    }
+
+    #[test]
+    fn is_alpha_and_is_digit_are_cpythons_at_the_boundaries() {
+        // CPython 3.13: ª ǅ are letters; ᛮ Ⅷ (Nl) are not; ² ٣ are digits; ½ is not.
+        for (s, alpha, digit) in [
+            ("abc", true, false),
+            ("ª", true, false),
+            ("ǅ", true, false),
+            ("日本", true, false),
+            ("ᛮ", false, false),
+            ("Ⅷ", false, false),
+            ("²", false, true),
+            ("٣", false, true),
+            ("①", false, true),
+            ("½", false, false),
+            ("\u{301}", false, false),
+            ("ab1", false, false),
+            ("", false, false),
+        ] {
+            assert_eq!((is_alpha(s), is_digit(s)), (alpha, digit), "{s:?}");
+        }
+        assert_eq!(unicode::ALPHA.len(), 660);
+        assert_eq!(unicode::DIGIT.len(), 83);
+        let count = |t: &[(u32, u32)]| t.iter().map(|(lo, hi)| hi - lo + 1).sum::<u32>();
+        assert_eq!(
+            (count(&unicode::ALPHA), count(&unicode::DIGIT)),
+            (136_726, 808)
+        );
+    }
+
+    #[test]
+    fn pad_centers_with_the_odd_fill_on_the_left_as_cpython() {
+        assert_eq!(pad("ab", 5, '*', Align::Center).as_deref(), Some("**ab*"));
+        assert_eq!(pad("a", 4, '*', Align::Center).as_deref(), Some("*a**"));
+        assert_eq!(pad("abc", 6, '*', Align::Center).as_deref(), Some("*abc**"));
+        assert_eq!(pad("ab", 4, '*', Align::Center).as_deref(), Some("*ab*"));
+        assert_eq!(pad("é", 3, '→', Align::Left).as_deref(), Some("é→→"));
+        assert_eq!(pad("é", 3, '→', Align::Right).as_deref(), Some("→→é"));
+        assert_eq!(pad("abc", 2, ' ', Align::Left).as_deref(), Some("abc"));
+        assert_eq!(pad("abc", -4, ' ', Align::Center).as_deref(), Some("abc"));
+        assert_eq!(pad("a", i64::MAX, ' ', Align::Left), None);
+    }
+
+    #[test]
+    fn zfill_keeps_the_sign_in_front() {
+        assert_eq!(zfill("-12", 6).as_deref(), Some("-00012"));
+        assert_eq!(zfill("+é", 5).as_deref(), Some("+000é"));
+        assert_eq!(zfill("", 3).as_deref(), Some("000"));
+        assert_eq!(zfill("-", 3).as_deref(), Some("-00"));
+        assert_eq!(zfill("12345", 3).as_deref(), Some("12345"));
+        assert_eq!(zfill("x", -1).as_deref(), Some("x"));
+        assert_eq!(zfill("x", i64::MAX), None);
+    }
+
+    #[test]
+    fn round_float_is_half_even_on_the_exact_value() {
+        assert_eq!(round_float(2.5, 0), Some(2.0));
+        assert_eq!(round_float(3.5, 0), Some(4.0));
+        assert_eq!(
+            round_float(-0.5, 0).map(f64::to_bits),
+            Some((-0.0_f64).to_bits())
+        );
+        assert_eq!(round_float(2.675, 2), Some(2.67));
+        assert_eq!(round_float(0.125, 2), Some(0.12));
+        assert_eq!(round_float(1250.0, -2), Some(1200.0));
+        assert_eq!(round_float(1350.0, -2), Some(1400.0));
+        assert_eq!(round_float(25.000_000_1, -1), Some(30.0));
+        assert_eq!(round_float(0.5, -1), Some(0.0));
+        assert_eq!(round_float(9.9e22, -22), Some(1e23));
+        assert_eq!(round_float(1e300, -400), Some(0.0));
+        assert_eq!(round_float(1.7976931348623157e308, -308), None);
+        assert!(round_float(f64::NAN, 2).is_some_and(f64::is_nan));
+        assert_eq!(round_float(f64::INFINITY, -2), Some(f64::INFINITY));
+        assert_eq!(round_float(0.1, 400), Some(0.1));
+    }
+
+    #[test]
+    fn round_int_is_half_even_and_fails_past_i64() {
+        assert_eq!(round_int(1250, -2), Some(1200));
+        assert_eq!(round_int(1350, -2), Some(1400));
+        assert_eq!(round_int(-1250, -2), Some(-1200));
+        assert_eq!(round_int(-5, -1), Some(0));
+        assert_eq!(round_int(15, -1), Some(20));
+        assert_eq!(round_int(7, 3), Some(7));
+        assert_eq!(round_int(7, -20), Some(0));
+        assert_eq!(round_int(i64::MIN, -40), Some(0));
+        assert_eq!(round_int(i64::MAX, -1), None);
+        assert_eq!(round_int(i64::MAX, 0), Some(i64::MAX));
+        assert_eq!(
+            round_int(9_223_372_036_854_775_800, -1),
+            Some(9_223_372_036_854_775_800)
+        );
     }
 }

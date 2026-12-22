@@ -1,0 +1,5 @@
+# deviation: bytes literals are not supported, so an adjacent bytes literal is not either (D242); CPython joins them.
+# expect-exit: 1
+# expect-error: string prefix 'b' is not supported
+
+print(b"a" b"b")
