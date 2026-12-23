@@ -1,0 +1,9 @@
+# expect-exit: 1
+# deviation: D230: `.code` of `SystemExit` is not supported yet (its type is int, str or None by value).
+# expect-error: `.code` of `SystemExit` is not supported yet
+import sys
+
+try:
+    sys.exit(3)
+except SystemExit as e:
+    print(e.code)

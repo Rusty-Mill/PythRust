@@ -2287,6 +2287,44 @@ fn print_to_files_matches_cpython() -> Res<()> {
     Ok(())
 }
 
+/// `sys.exit` hands the OS what CPython does: the status modulo 256,
+/// after running `finally` and closing a `with` file (D231). Unix only:
+/// Windows keeps the whole status in CPython, a listed difference.
+#[cfg(unix)]
+#[test]
+fn sys_exit_statuses_and_unwinding_match_cpython() -> Res<()> {
+    build_runtime()?;
+    let dir = scratch("sys_exit")?;
+    let path = dir.join("log.txt").to_string_lossy().into_owned();
+    let cases = [
+        ("wrap", "import sys\nsys.exit(256)\n".to_string()),
+        ("neg", "import sys\nsys.exit(-1)\n".to_string()),
+        ("big", "import sys\nsys.exit(300)\n".to_string()),
+        (
+            "unwind",
+            format!(
+                "import sys\n\
+                 try:\n\
+                 \x20   with open({path:?}, 'w') as f:\n\
+                 \x20       f.write('inside\\n')\n\
+                 \x20       sys.exit(7)\n\
+                 finally:\n\
+                 \x20   print('finally')\n"
+            ),
+        ),
+    ];
+    for (name, src) in cases {
+        let exe = native_case(&dir, name, &src)?;
+        let source = exe.with_extension("pyr");
+        let want = run_cpython(&source)?;
+        assert_eq!(run_pythrust(&source)?, want, "{name}");
+        assert_eq!(run(&mut Command::new(&exe), TIMEOUT)?, want, "{name}");
+    }
+    assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("inside\n"));
+    dir.pass();
+    Ok(())
+}
+
 /// Every exit flushes the files open for writing (D98): an uncaught
 /// exception, as CPython, and a fatal fault, which CPython has none of
 /// here (it promotes to a bigint), so `run` and native agree alone.

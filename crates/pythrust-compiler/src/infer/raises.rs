@@ -1511,7 +1511,7 @@ temper def f(s: str) -> int:
             "`TypeError` is not an exception; `raises` lists one of ArithmeticError, \
              Exception, FileNotFoundError, IndexError, IsADirectoryError, KeyError, \
              LookupError, NotADirectoryError, OSError, OverflowError, PermissionError, \
-             RecursionError, RuntimeError, UnicodeDecodeError, UnicodeError, ValueError, \
+             RecursionError, RuntimeError, SystemExit, UnicodeDecodeError, UnicodeError, ValueError, \
              ZeroDivisionError"
         );
         let twice = "temper def f() -> None raises ValueError, ValueError:\n    pass\n";

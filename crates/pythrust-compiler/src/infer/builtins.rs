@@ -133,7 +133,11 @@ impl Checker {
             _ if StdFn::from_name(name).is_some() => self.std(name, args, span),
             "UnicodeDecodeError" => Err(error(span, UNICODE_DECODE_GAP.to_string())),
             _ if is_exception(name) => {
-                self.positional(name, args, 0, 1, span)?;
+                for (t, at) in self.positional(name, args, 0, 1, span)? {
+                    if name == "SystemExit" {
+                        self.need(Need::ExitArg(t), at);
+                    }
+                }
                 Ok(Type::Exception)
             }
             _ => Err(error(span, format!("internal: `{name}` is not a builtin"))),
@@ -158,6 +162,10 @@ impl Checker {
             StdFn::Isdir | StdFn::Isfile | StdFn::Islink => (1, 1, Type::Bool),
             StdFn::Getsize => (1, 1, Type::Int),
             StdFn::Executor => (0, 0, Type::Executor),
+            StdFn::Exit => {
+                let msg = "`sys.exit` is only supported as a statement: `sys.exit(code)`";
+                return Err(error(span, msg.to_string()));
+            }
             StdFn::Open => return self.open(args, span),
             StdFn::Sha256 => return self.sha256(args, span),
             StdFn::Read

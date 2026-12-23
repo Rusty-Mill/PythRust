@@ -1,0 +1,11 @@
+# expect-exit: 1
+# deviation: D230: deriving from `SystemExit` is not supported yet.
+# expect-error: deriving from `SystemExit` is not supported yet
+class Quit(SystemExit):
+    pass
+
+
+try:
+    raise Quit()
+except SystemExit:
+    print("quit")

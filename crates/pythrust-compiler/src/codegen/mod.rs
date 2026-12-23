@@ -2379,11 +2379,13 @@ mod tests {
     /// so it holds for every class, outer and inner (B4).
     #[test]
     fn the_cycle_refusal_covers_every_exception_class() {
-        // `UnicodeDecodeError` cannot be constructed (D93).
+        // `UnicodeDecodeError` cannot be constructed (D93), and a
+        // `SystemExit` holds only an int or a str (D230), so neither
+        // can close a cycle.
         let made = || {
             ExcKind::ALL
                 .into_iter()
-                .filter(|k| *k != ExcKind::UnicodeDecode)
+                .filter(|k| !matches!(k, ExcKind::UnicodeDecode | ExcKind::SystemExit))
         };
         for outer in made() {
             for inner in made() {

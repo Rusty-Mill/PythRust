@@ -2,6 +2,7 @@
 //! hierarchy among them, which `except` and `raises` follow:
 //!
 //! ```text
+//! SystemExit
 //! Exception
 //! ├── ArithmeticError: OverflowError, ZeroDivisionError
 //! ├── LookupError: IndexError, KeyError
@@ -42,10 +43,11 @@ pub enum ExcKind {
     NotADirectory,
     Unicode,
     UnicodeDecode,
+    SystemExit,
 }
 
 impl ExcKind {
-    pub const ALL: [ExcKind; 17] = [
+    pub const ALL: [ExcKind; 18] = [
         ExcKind::Value,
         ExcKind::Index,
         ExcKind::ZeroDivision,
@@ -63,6 +65,7 @@ impl ExcKind {
         ExcKind::NotADirectory,
         ExcKind::Unicode,
         ExcKind::UnicodeDecode,
+        ExcKind::SystemExit,
     ];
 
     /// The builtin exception class named `name`.
@@ -89,13 +92,15 @@ impl ExcKind {
             ExcKind::NotADirectory => "NotADirectoryError",
             ExcKind::Unicode => "UnicodeError",
             ExcKind::UnicodeDecode => "UnicodeDecodeError",
+            ExcKind::SystemExit => "SystemExit",
         }
     }
 
-    /// The class this one derives from; `Exception` is the root.
+    /// The class this one derives from; `Exception` is a root, and so is
+    /// `SystemExit` (D230): `except Exception` does not catch it.
     pub fn base(self) -> Option<ExcKind> {
         match self {
-            ExcKind::Exception => None,
+            ExcKind::Exception | ExcKind::SystemExit => None,
             ExcKind::ZeroDivision | ExcKind::Overflow => Some(ExcKind::Arithmetic),
             ExcKind::Index | ExcKind::Key => Some(ExcKind::Lookup),
             ExcKind::Recursion => Some(ExcKind::Runtime),
@@ -297,7 +302,8 @@ mod tests {
     #[test]
     fn every_class_is_an_exception_and_itself() {
         for k in ExcKind::ALL {
-            assert!(k.is_a(k) && k.is_a(ExcKind::Exception));
+            assert!(k.is_a(k));
+            assert_eq!(k.is_a(ExcKind::Exception), k != ExcKind::SystemExit);
         }
     }
 
@@ -330,7 +336,7 @@ mod tests {
         let classes = Classes::of(&m);
         let (a, b) = (classes.get("A"), classes.get("B"));
         let codes = (a.as_ref().map(Class::code), b.as_ref().map(Class::code));
-        assert_eq!(codes, (Some(18), Some(17)));
+        assert_eq!(codes, (Some(19), Some(18)));
         assert_eq!(classes.get("KeyError"), Some(Class::Builtin(ExcKind::Key)));
         assert_eq!(classes.get("C"), None);
         assert_eq!(classes.users().count(), 2);
@@ -364,7 +370,7 @@ mod tests {
             "siblings and bases"
         );
         assert_eq!((c.builtin(), d.builtin()), (ExcKind::Key, ExcKind::Key));
-        assert_eq!(c.code(), 19);
+        assert_eq!(c.code(), 20);
     }
 
     #[test]

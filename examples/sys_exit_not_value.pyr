@@ -1,0 +1,6 @@
+# expect-exit: 1
+# expect-error: `sys.exit` is a builtin; it is not a function value yet
+import sys
+
+leave = sys.exit
+leave(1)

@@ -296,5 +296,5 @@ Nano's post-M6 order (2026-11-03), step 6: `key=`, lambda, closures. Decisions D
 Placed beside Nano's post-M6 steps 2-7 (D229); independent of them.
 
 - [x] *`sys.stdout`/`sys.stderr` and `print(file=)` (#1915 A, D229, D232).*
-- [ ] *`SystemExit` and `sys.exit` (#1915 B, D230, D231).*
+- [x] *`SystemExit` and `sys.exit` (#1915 B, D230, D231).*
 - [ ] *`sys.stdin` (#1915 C, D233).*

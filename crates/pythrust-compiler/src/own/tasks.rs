@@ -31,6 +31,7 @@ use super::alias::{inst_operands, inst_span};
 use super::body::{self, Flow, Obj, Objs};
 use super::{holds_list, Mode, Summary};
 use crate::diag::{DiagKind, Diagnostic, Result};
+use crate::exc::{Class, ExcKind};
 use crate::ir::{BlockId, Func, GlobalId, Inst, LocalId, Operand, Program, Rvalue, Task, Term, Ty};
 use crate::span::Span;
 
@@ -67,6 +68,8 @@ struct World {
     files: Vec<BTreeSet<GlobalId>>,
     /// Whether it may change or keep a list the module's values hold.
     changes: Vec<bool>,
+    /// Whether it may raise a `SystemExit` (D231).
+    exits: Vec<bool>,
     /// Whether the program makes an exception that holds a file.
     exc_files: bool,
 }
@@ -78,6 +81,7 @@ impl World {
             lists: vec![BTreeSet::new(); n],
             files: vec![BTreeSet::new(); n],
             changes: vec![false; n],
+            exits: vec![false; n],
             exc_files: exc_files(program),
         };
         let mut callees = vec![BTreeSet::new(); n];
@@ -120,6 +124,13 @@ impl World {
                 self.files[i].insert(*g);
             }
         }
+        if let Inst::Assign {
+            value: Rvalue::NewExc(Class::Builtin(ExcKind::SystemExit), _),
+            ..
+        } = inst
+        {
+            self.exits[i] = true;
+        }
         self.changes[i] |=
             matches!(inst, Inst::SetGlobal { .. }) || changes(flow, inst).contains(&Obj::World);
     }
@@ -141,6 +152,10 @@ impl World {
                     grew |= extend(&mut self.files, i, *c);
                     if self.changes[*c] && !self.changes[i] {
                         self.changes[i] = true;
+                        grew = true;
+                    }
+                    if self.exits[*c] && !self.exits[i] {
+                        self.exits[i] = true;
                         grew = true;
                     }
                 }
@@ -337,6 +352,11 @@ impl<'a> Cx<'a> {
                 );
                 return Err(error(c.span, msg));
             }
+        }
+        if self.world.exits[c.callee] {
+            let msg =
+                format!("`sys.exit` in a task function is not supported yet: `{name}` may exit");
+            return Err(error(c.span, msg));
         }
         if let Some(g) = self.world.files[c.callee].first() {
             let g = self.global_name(*g);

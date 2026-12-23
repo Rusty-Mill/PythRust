@@ -522,6 +522,9 @@ impl<'a> Parser<'a> {
             return self.ann_assign(lhs);
         }
         let Some(op) = aug_op(self.peek()) else {
+            if let Some(exit) = exit_stmt(&lhs) {
+                return exit;
+            }
             return match self.user_ordering {
                 true => Ok(StmtKind::Expr(lhs)),
                 false => key::sort_stmt(lhs),
@@ -1166,6 +1169,7 @@ impl<'a> Parser<'a> {
         };
         self.expect(&TokenKind::RParen)?;
         check_args(&args)?;
+        let args = exit_args(&func, args);
         if let Some(template) = format_template(&func) {
             let template = template.to_string();
             let span = self.span_from(func.span);
@@ -1892,4 +1896,42 @@ mod tests;
 /// it, swallowing a pending exception).
 fn leaves_finally(word: &str) -> String {
     format!("`{word}` inside `finally` is not supported")
+}
+
+/// `SystemExit(None)` and `sys.exit(None)` are `SystemExit()` and
+/// `sys.exit()` (D231).
+fn exit_args(func: &Expr, args: Vec<Arg>) -> Vec<Arg> {
+    let exits = matches!(&func.kind, ExprKind::Name(n) if n == "SystemExit" || n == "sys.exit");
+    match args.as_slice() {
+        [only] if exits && only.name.is_none() && only.value.kind == ExprKind::None => Vec::new(),
+        _ => args,
+    }
+}
+
+/// The statement `sys.exit(code)`, which is `raise SystemExit(code)`
+/// (D231); `None` for any other statement.
+fn exit_stmt(stmt: &Expr) -> Option<Result<StmtKind>> {
+    let ExprKind::Call { func, args } = &stmt.kind else {
+        return None;
+    };
+    if !matches!(&func.kind, ExprKind::Name(n) if n == "sys.exit") {
+        return None;
+    }
+    if let Some(kw) = args.iter().find_map(|a| a.name.as_ref()) {
+        let msg = "`sys.exit` takes its argument by position, as `sys.exit(code)`";
+        return Some(Err(error(kw.span, msg)));
+    }
+    let class = Expr {
+        kind: ExprKind::Name("SystemExit".to_string()),
+        span: func.span,
+    };
+    let call = ExprKind::Call {
+        func: Box::new(class),
+        args: args.clone(),
+    };
+    let raised = Expr {
+        kind: call,
+        span: stmt.span,
+    };
+    Some(Ok(StmtKind::Raise(raised)))
 }
