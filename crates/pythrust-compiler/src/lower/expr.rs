@@ -1089,7 +1089,13 @@ impl<'a> FnBuilder<'_, 'a> {
             }
             _ => {}
         }
-        let ty = self.ty_at(span)?;
+        let ty = match f {
+            // An import's variables share the import's span, so the type
+            // recorded there is the last one's.
+            StdFn::Argv => self.concrete(&Type::List(Box::new(Type::Str)), span)?,
+            StdFn::Stdout | StdFn::Stderr => Ty::File(crate::stdlib::Kind::TextWriter),
+            _ => self.ty_at(span)?,
+        };
         self.std_typed(f, ops, ty, span)
     }
 
@@ -1190,13 +1196,17 @@ impl<'a> FnBuilder<'_, 'a> {
     /// `str`, which fails at `span` before anything is printed if it
     /// nests too deep, as in `run`.
     fn print(&mut self, args: &[Arg], ops: Vec<Operand>, span: Span) -> Result<Operand> {
-        let (mut values, mut sep, mut end) = (Vec::new(), None, None);
+        let (mut values, mut sep, mut end, mut file) = (Vec::new(), None, None, None);
         for (a, op) in args.iter().zip(ops) {
             let Some(kw) = &a.name else {
                 values.push(op);
                 continue;
             };
             let slot = match kw.name.as_str() {
+                "file" => {
+                    file = Some(op);
+                    continue;
+                }
                 "sep" => &mut sep,
                 "end" => &mut end,
                 other => {
@@ -1230,12 +1240,51 @@ impl<'a> FnBuilder<'_, 'a> {
                 false => v,
             });
         }
+        if let Some(file) = file {
+            self.print_to(file, &rendered, sep, end, span)?;
+            return Ok(Operand::None);
+        }
         self.emit(Inst::Print {
             args: rendered,
             sep,
             end,
         });
         Ok(Operand::None)
+    }
+
+    /// `print(..., file=file)` (D232): each piece written to the text
+    /// writer, as `print` writes its pieces, so a failing write stops
+    /// the rest.
+    fn print_to(
+        &mut self,
+        file: Operand,
+        values: &[Operand],
+        sep: Option<Operand>,
+        end: Option<Operand>,
+        span: Span,
+    ) -> Result<()> {
+        let lit =
+            |this: &mut Self, text: &str| this.temp(Ty::Str, Rvalue::StrLit(text.into()), span);
+        let sep = sep.unwrap_or_else(|| lit(self, " "));
+        let end = end.unwrap_or_else(|| lit(self, "\n"));
+        for (i, v) in values.iter().enumerate() {
+            let text = match self.ty(*v) {
+                Ty::Str => *v,
+                _ => self.unary_builtin("str", &[*v], span)?,
+            };
+            let pieces = [(i > 0).then_some(sep), Some(text)];
+            for piece in pieces.into_iter().flatten() {
+                self.write_piece(file, piece, span)?;
+            }
+        }
+        self.write_piece(file, end, span)
+    }
+
+    /// `file.write(text)`, its count dropped, followed by the test for
+    /// the exception it may raise.
+    fn write_piece(&mut self, file: Operand, text: Operand, span: Span) -> Result<()> {
+        self.temp(Ty::Int, Rvalue::Std(StdFn::Write, vec![file, text]), span);
+        self.check_raised(span)
     }
 
     /// `len`, `list`, `str`, `int`, `float` and `bool` of one argument.

@@ -2275,6 +2275,39 @@ fn with_open_matches_cpython() -> Res<()> {
     Ok(())
 }
 
+/// `print(..., file=f)` to a file and to `sys.stdout` writes what
+/// `print` shows, in CPython's order, in both backends (D232). Not a
+/// corpus program: the file is made here.
+#[test]
+fn print_to_files_matches_cpython() -> Res<()> {
+    build_runtime()?;
+    let dir = scratch("print_file")?;
+    let path = dir.join("log.txt").to_string_lossy().into_owned();
+    let src = format!(
+        "import sys\n\
+         f = open({path:?}, 'w')\n\
+         print('a', 1, 2.5, sep='|', end='!\\n', file=f)\n\
+         print([1, 2], None, True, file=f)\n\
+         n = f.write('tail\\n')\n\
+         print(n, file=f)\n\
+         f.close()\n\
+         print('out', file=sys.stdout)\n\
+         sys.stdout.write('direct\\n')\n\
+         print('é', file=sys.stderr)\n\
+         for line in open({path:?}):\n\
+         \x20   print(line, end='')\n"
+    );
+    let exe = native_case(&dir, "print_file", &src)?;
+    let source = exe.with_extension("pyr");
+    let want = run_cpython(&source)?;
+    assert_eq!(want.status, 0, "{}", want.stdout);
+    assert!(want.stdout.contains("a|1|2.5!"), "{}", want.stdout);
+    assert_eq!(run_pythrust(&source)?, want);
+    assert_eq!(run(&mut Command::new(&exe), TIMEOUT)?, want);
+    dir.pass();
+    Ok(())
+}
+
 /// Every exit flushes the files open for writing (D98): an uncaught
 /// exception, as CPython, and a fatal fault, which CPython has none of
 /// here (it promotes to a bigint), so `run` and native agree alone.
@@ -2520,6 +2553,47 @@ const UNPRIVILEGED: [&str; 5] = [
     "-all",
     "--",
 ];
+
+/// logsum, the second app (`apps/logsum`), prints the same report for
+/// each fixture under CPython, `run` and a built program: a header CSV
+/// with non-ASCII keys, short and non-integer rows, negatives, an empty
+/// file and a missing column. Unix only, as the fclone drivers are.
+#[cfg(unix)]
+#[test]
+fn logsum_matches_cpython() -> Res<()> {
+    build_runtime()?;
+    let dir = scratch("logsum")?;
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/logsum");
+    let source = app.join("logsum.py");
+    let exe = native_case(&dir, "logsum", &read(&source)?)?;
+    let cases = [
+        ("requests.csv", "service", "ms"),
+        ("requests.csv", "status", "ms"),
+        ("requests.csv", "service", "nope"),
+        ("header_only.csv", "service", "ms"),
+        ("negatives.csv", "a", "b"),
+        ("empty.csv", "a", "b"),
+    ];
+    for (file, key, value) in cases {
+        let fixture = app.join("fixtures").join(file);
+        let args = [fixture.as_os_str(), key.as_ref(), value.as_ref()];
+        let mut cpython = Command::new(python());
+        cpython.args(["-I", "-X", "utf8"]).arg(&source).args(args);
+        let want = run(&mut cpython, TIMEOUT)?;
+        let mut interp = Command::new(pythrust_bin()?);
+        interp.arg("run").arg(&source).args(args);
+        assert_eq!(run(&mut interp, TIMEOUT)?, want, "run {file} {key} {value}");
+        let native = run(Command::new(&exe).args(args), TIMEOUT)?;
+        assert_eq!(native, want, "build {file} {key} {value}");
+        assert_eq!(want.status, 0, "{}", want.stdout);
+        if file == "requests.csv" && key == "service" && value == "ms" {
+            assert!(want.stdout.contains("東京"), "{}", want.stdout);
+            assert!(want.stdout.ends_with("skipped 2\n"), "{}", want.stdout);
+        }
+    }
+    dir.pass();
+    Ok(())
+}
 
 /// A built program sees its own arguments in `sys.argv`, as `run` sees
 /// those after the file. Not a corpus program: the harness passes none.

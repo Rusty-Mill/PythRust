@@ -1,0 +1,7 @@
+# expect-exit: 1
+# deviation: D232: `sys.stderr` cannot be reassigned; CPython rebinds it.
+# expect-error: assigning to a module's name (`sys.stderr`) is not supported yet
+import sys
+
+sys.stderr = sys.stdout
+print("done")

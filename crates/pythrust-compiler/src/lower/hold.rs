@@ -155,6 +155,8 @@ fn runs_unseen(value: &Rvalue) -> bool {
 fn std_changes_lists(f: StdFn) -> bool {
     match f {
         StdFn::Argv
+        | StdFn::Stdout
+        | StdFn::Stderr
         | StdFn::Listdir
         | StdFn::Join
         | StdFn::Isdir

@@ -1,0 +1,3 @@
+# expect-exit: 1
+# expect-error: `file` of `print` takes a text writer
+print("text", file=1)

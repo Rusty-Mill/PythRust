@@ -8,7 +8,7 @@ use crate::ast::{Arg, BinOp, Expr, ExprKind, Gather, UnaryOp, FORMAT};
 use crate::diag::Result;
 use crate::exc::ExcKind;
 use crate::span::Span;
-use crate::stdlib::{Mode, StdFn};
+use crate::stdlib::{Kind, Mode, StdFn};
 
 use super::expr::int_literal;
 use super::solve::{Binary, Need};
@@ -157,6 +157,7 @@ impl Checker {
         let strs = || Type::List(Box::new(Type::Str));
         let (min, max, result) = match f {
             StdFn::Argv => (0, 0, strs()),
+            StdFn::Stdout | StdFn::Stderr => (0, 0, Type::file(Kind::TextWriter)),
             StdFn::Listdir => (0, 1, strs()),
             StdFn::Join => (1, usize::MAX, Type::Str),
             StdFn::Isdir | StdFn::Isfile | StdFn::Islink => (1, 1, Type::Bool),
@@ -308,6 +309,10 @@ impl Checker {
                 self.printed(t, arg.value.span);
                 continue;
             };
+            if kw.name == "file" {
+                self.print_file(&t, arg.value.span)?;
+                continue;
+            }
             if kw.name != "sep" && kw.name != "end" {
                 let msg = format!("`print` got an unexpected keyword argument `{}`", kw.name);
                 return Err(error(kw.span, msg));
@@ -316,6 +321,22 @@ impl Checker {
             self.expect(arg.value.span, &Type::Str, &t, &what)?;
         }
         Ok(Type::None)
+    }
+
+    /// `print`'s `file=`: a text writer (D232).
+    fn print_file(&mut self, t: &Type, span: Span) -> Result<()> {
+        let writer = Type::file(Kind::TextWriter);
+        match self.subst.resolve(t) {
+            Type::File(false, _) => Err(error(
+                span,
+                "file opened for reading is not writable".to_string(),
+            )),
+            Type::File(..) | Type::Var(_) => self.expect(span, &writer, t, "`file` of `print`"),
+            _ => Err(error(
+                span,
+                "`file` of `print` takes a text writer".to_string(),
+            )),
+        }
     }
 
     /// An f-string's field `<format>(value, conv, spec)` (D219): a `str`.
