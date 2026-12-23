@@ -94,10 +94,9 @@ fn raises_unknown_exit(func: &Func) -> bool {
     // A local is unsafe when any assignment to it is not known; a copy
     // of an unsafe local, or of a parameter, is unsafe too.
     let assigned: BTreeSet<LocalId> = assigns().map(|(d, _)| d).collect();
-    let mut bad: BTreeSet<LocalId> = assigns()
-        .filter(|(_, v)| !known(v))
-        .map(|(d, _)| d)
-        .collect();
+    // A parameter's incoming value is unknown, whatever is assigned to it later.
+    let mut bad: BTreeSet<LocalId> = func.params.iter().copied().collect();
+    bad.extend(assigns().filter(|(_, v)| !known(v)).map(|(d, _)| d));
     let mut grew = true;
     while grew {
         grew = false;
