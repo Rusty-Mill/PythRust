@@ -22,11 +22,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::class::children_mut;
+use super::closure::expr_mut;
 use super::error;
 use super::key::{spans, Build};
 use crate::ast::{
-    is_lambda, Arg, BinOp, Block, Branch, CmpOp, CompFor, Expr, ExprKind, FuncDef, Gather, Handler,
-    Ident, Module, Param, Stmt, StmtKind, Target, TargetKind, TypeExpr, UnaryOp, CLOSURE, COUNT,
+    comp_name, is_lambda, Arg, BinOp, Block, Branch, CmpOp, CompFor, Expr, ExprKind, FuncDef,
+    Gather, Handler, Ident, Module, Param, Stmt, StmtKind, Target, TargetKind, TypeExpr, UnaryOp,
+    CLOSURE, COUNT,
 };
 use crate::diag::Result;
 use crate::span::Span;
@@ -487,6 +489,7 @@ impl Pass<'_> {
                 };
                 if let (Some(n), Some((class, args))) = (name, self.made(&value)) {
                     let t = self.track(&value, class, args, None)?;
+                    let value = self.made_args(value, env)?;
                     return Ok(self.construct(span, (&n, target.span), None, value, t));
                 }
                 let target = self.target(target, env)?;
@@ -507,6 +510,7 @@ impl Pass<'_> {
                     });
                 };
                 let t = self.track(&value, class, args, Some(&annotation))?;
+                let value = self.made_args(value, env)?;
                 let (name, at) = (target.name.clone(), target.span);
                 Ok(self.construct(span, (&name, at), Some(annotation), value, t))
             }
@@ -639,6 +643,33 @@ impl Pass<'_> {
 
     // The constructors.
 
+    /// The constructor call `call` with the expressions in its arguments
+    /// rewritten: what a `Counter` counts may read a tracked name, though
+    /// not hand one over whole (D236).
+    fn made_args(&self, call: Expr, env: &Env) -> Result<Expr> {
+        let ExprKind::Call { func, args } = call.kind else {
+            return Ok(call);
+        };
+        let args = args
+            .into_iter()
+            .map(|a| {
+                let whole = matches!(&a.value.kind, ExprKind::Name(n) if env.find(n).is_some());
+                if whole && a.name.is_none() {
+                    let msg = "`Counter` of a dict is not supported yet; build it from a list";
+                    return Err(error(a.value.span, msg));
+                }
+                Ok(Arg {
+                    value: self.expr(a.value, env, false)?,
+                    ..a
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok(Expr {
+            kind: ExprKind::Call { func, args },
+            span: call.span,
+        })
+    }
+
     /// `name = Counter(it)` or `name: T = defaultdict(F)`: the empty dict,
     /// then for a `Counter` of an iterable the loop that counts it.
     fn construct(
@@ -654,39 +685,36 @@ impl Pass<'_> {
             ExprKind::Call { args, .. } => args,
             _ => Vec::new(),
         };
-        let empty = Expr {
-            kind: ExprKind::Dict(Vec::new()),
-            span: call.span,
-        };
-        let first = match ann {
-            Some(a) => StmtKind::AnnAssign {
-                target: Ident {
-                    name: name.to_string(),
-                    span: name_span,
-                },
-                annotation: dict_of(a, t.class),
-                value: empty,
-            },
-            None => StmtKind::Assign {
-                target: Target {
-                    kind: TargetKind::Name(name.to_string()),
-                    span: name_span,
-                },
-                value: empty,
-            },
-        };
-        let mut out = vec![Stmt { kind: first, span }];
         let counted = args
             .into_iter()
             .next()
             .filter(|_| t.class == Class::Counter);
+        // A rebinding may count the old value: build in a temporary.
+        let temp = counted.as_ref().is_some_and(|a| mentions(&a.value, name));
+        let dest = match temp {
+            true => comp_name("<tmp>", call.span.start),
+            false => name.to_string(),
+        };
+        let dest_span = if temp { b.span() } else { name_span };
+        let annotation = ann.map(|a| dict_of(a, t.class));
+        let empty = |b: &mut Build| Expr {
+            kind: ExprKind::Dict(Vec::new()),
+            span: if temp { b.span() } else { call.span },
+        };
+        let first = bind(&dest, dest_span, annotation.clone(), empty(&mut b));
+        let mut out = vec![Stmt { kind: first, span }];
         let Some(arg) = counted else {
             return out;
         };
         out.push(Stmt {
-            kind: self.count_loop(&mut b, name, arg.value),
+            kind: self.count_loop(&mut b, &dest, arg.value),
             span: b.span(),
         });
+        if temp {
+            let done = var(&mut b, &dest);
+            let last = bind(name, name_span, annotation, done);
+            out.push(Stmt { kind: last, span });
+        }
         out
     }
 
@@ -772,7 +800,7 @@ impl Pass<'_> {
         let recv = var_of(&mut b, &base);
         let at = b.span();
         let read = read(&mut b, at, recv, &t, k2);
-        let sum = b.binary(op, read, value);
+        let in_place = t.class == Class::Default && t.zero == Zero::List;
         let store = Target {
             kind: TargetKind::Subscript {
                 value: base,
@@ -780,6 +808,25 @@ impl Pass<'_> {
             },
             span: target.span,
         };
+        if in_place {
+            // `d[k] += xs` extends the stored list, which others may hold:
+            // make the default, then the plain augmented store.
+            let ensure = Stmt {
+                kind: StmtKind::Expr(read),
+                span: b.span(),
+            };
+            out.push(ensure);
+            out.push(Stmt {
+                kind: StmtKind::AugAssign {
+                    target: store,
+                    op,
+                    value,
+                },
+                span,
+            });
+            return Ok(out);
+        }
+        let sum = b.binary(op, read, value);
         out.push(Stmt {
             kind: StmtKind::Assign {
                 target: store,
@@ -1124,6 +1171,37 @@ impl Pass<'_> {
 }
 
 // Builders.
+
+/// `name = value`, or `name: annotation = value`.
+fn bind(name: &str, span: Span, annotation: Option<TypeExpr>, value: Expr) -> StmtKind {
+    match annotation {
+        Some(annotation) => StmtKind::AnnAssign {
+            target: Ident {
+                name: name.to_string(),
+                span,
+            },
+            annotation,
+            value,
+        },
+        None => StmtKind::Assign {
+            target: Target {
+                kind: TargetKind::Name(name.to_string()),
+                span,
+            },
+            value,
+        },
+    }
+}
+
+/// Whether `e` reads the name `name`.
+fn mentions(e: &Expr, name: &str) -> bool {
+    let mut found = false;
+    let mut copy = e.clone();
+    expr_mut(&mut copy, &mut |x| {
+        found |= matches!(&x.kind, ExprKind::Name(n) if n == name);
+    });
+    found
+}
 
 fn call_of(span: Span, func: Expr, args: Vec<Arg>) -> Expr {
     Expr {

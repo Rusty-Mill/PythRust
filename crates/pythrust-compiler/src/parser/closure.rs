@@ -1015,7 +1015,7 @@ pub(super) fn walk_mut(block: &mut [Stmt], f: &mut impl FnMut(&mut Expr)) {
     }
 }
 
-fn expr_mut(e: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
+pub(super) fn expr_mut(e: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
     f(e);
     for part in parts_mut(e) {
         expr_mut(part, f);
