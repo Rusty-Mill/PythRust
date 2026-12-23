@@ -1,0 +1,6 @@
+# expect-exit: 1
+# deviation: D232: `print(flush=True)` is not supported yet (use `.flush()`); CPython accepts it.
+# expect-error: `print` got an unexpected keyword argument `flush`
+import sys
+
+print("text", file=sys.stdout, flush=True)

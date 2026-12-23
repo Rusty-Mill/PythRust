@@ -155,6 +155,8 @@ fn runs_unseen(value: &Rvalue) -> bool {
 fn std_changes_lists(f: StdFn) -> bool {
     match f {
         StdFn::Argv
+        | StdFn::Stdout
+        | StdFn::Stderr
         | StdFn::Listdir
         | StdFn::Join
         | StdFn::Isdir
@@ -184,6 +186,17 @@ fn std_changes_lists(f: StdFn) -> bool {
         | StdFn::Count
         | StdFn::Upper
         | StdFn::Lower
+        | StdFn::Partition
+        | StdFn::Rpartition
+        | StdFn::PartPiece
+        | StdFn::Isalpha
+        | StdFn::Isdigit
+        | StdFn::Ljust
+        | StdFn::Rjust
+        | StdFn::Center
+        | StdFn::Zfill
+        | StdFn::RoundFloat
+        | StdFn::RoundInt
         | StdFn::Format
         | StdFn::Repr
         | StdFn::Ord

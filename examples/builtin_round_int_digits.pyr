@@ -1,0 +1,15 @@
+# `round` with a negative `n` rounds to tens, hundreds, thousands (D240):
+# ints stay ints and floats stay floats, ties to even.
+def main() -> None:
+    print(round(1250, -2), round(1350, -2), round(1234, -2), round(1299, -2), round(-1250, -2))
+    print(round(5, -1), round(15, -1), round(25, -1), round(-5, -1), round(-15, -1), round(4, -1))
+    print(round(123456789, -4), round(123456789, -9), round(500000000, -9), round(1500000000, -9))
+    print(round(4611686018427387904, -19), round(5000000000000000000, -19), round(7, -20), round(-7, -25), round(7, -40))
+    print(round(1234.5, -2), round(1250.0, -2), round(1350.0, -2), round(0.5, -1), round(5.0, -1))
+    print(round(15.0, -1), round(25.0, -1), round(25.0000001, -1), round(-25.0, -1), round(12345.678, -5))
+    print(round(1e23, -22), round(1e23, -23), round(9.9999999999999e22, -22), round(5e22, -23))
+    print(round(1e300, -5), round(1e300, -299), round(1e300, -300), round(1e300, -400), round(-1e300, -400))
+    print(round(1.5, False), round(3, False), round(12, True))
+
+
+main()

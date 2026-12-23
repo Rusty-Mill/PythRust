@@ -1,0 +1,6 @@
+# deviation: a literal `""` separator of `partition` or `rpartition` is a compile error (D239); CPython raises `ValueError` at run time.
+# expect-exit: 1
+# expect-error: `str.partition` of an empty separator
+
+if len("abc") > 5:
+    print("abc".partition(""))

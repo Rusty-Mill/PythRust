@@ -1,0 +1,11 @@
+# Each adjacent piece is parsed on its own (D242): a plain piece's braces
+# are text, an f-string piece's are fields or escapes, so `"{" f"{x}" "}"`
+# is `{`, the value, `}` and not a doubled brace.
+def main() -> None:
+    x = 7
+    print("{" f"{x}" "}", "{x}" f"{x}", f"{{x}}" "{x}", "}" f"{x}" "{")
+    print("{{" f"{x}" "}}", f"{{" "{" f"{x}", "é{" f"{x}" "}è")
+    print("{}" "{0}" f"{x}", "%s" f"{x}" "%d")
+
+
+main()

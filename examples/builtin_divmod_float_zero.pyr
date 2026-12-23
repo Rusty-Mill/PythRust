@@ -1,0 +1,18 @@
+# deviation: `divmod` of floats by zero says `float floor division by zero`, the `//` message, where CPython says `float divmod()` (D241). The integer message matches.
+def main() -> None:
+    try:
+        print(divmod(1.5, 0.0))
+    except ZeroDivisionError as e:
+        print("float:", e)
+    try:
+        print(divmod(7, 0))
+    except ZeroDivisionError as e:
+        print("int:", e)
+    try:
+        print(divmod(7, 0.0))
+    except ZeroDivisionError as e:
+        print("mixed:", e)
+    print(divmod(0, 3))
+
+
+main()

@@ -30,7 +30,11 @@ pub const RUST_RUN_GAP: &str = "run cannot call Rust bindings yet; use build";
 pub const MODULES: &[ModuleDef] = &[
     ModuleDef {
         name: "sys",
-        vars: &[("sys.argv", StdFn::Argv)],
+        vars: &[
+            ("sys.argv", StdFn::Argv),
+            ("sys.stdout", StdFn::Stdout),
+            ("sys.stderr", StdFn::Stderr),
+        ],
         funcs: &[],
     },
     ModuleDef {
@@ -67,6 +71,10 @@ pub const DOTTED_IMPORT: (&str, &str) = ("concurrent", "futures");
 pub enum StdFn {
     /// `sys.argv`'s value: a new `list[str]` of the program's arguments.
     Argv,
+    /// `sys.stdout`'s value (D232): the text writer over standard output.
+    Stdout,
+    /// `sys.stderr`'s value (D232): the text writer over standard error.
+    Stderr,
     /// `os.listdir(path='.')`: a new `list[str]` of the entry names.
     Listdir,
     /// `os.path.join(a, *p)`: POSIX rules (a listed deviation on Windows).
@@ -130,6 +138,33 @@ pub enum StdFn {
     Upper,
     /// `s.lower()`: full Unicode case mapping (D49).
     Lower,
+    /// `s.partition(sep)`: a `tuple[str, str, str]`; lowering takes it
+    /// as three [`StdFn::PartPiece`]. An empty `sep` raises an untracked
+    /// `ValueError`, as `split`'s.
+    Partition,
+    /// `s.rpartition(sep)`.
+    Rpartition,
+    /// One of the three `str`s of a partition: the receiver, the
+    /// separator, the piece (0 to 2) and 1 from the right. Only
+    /// lowering writes it.
+    PartPiece,
+    /// `s.isalpha()`: CPython's Unicode 15.1 letters.
+    Isalpha,
+    /// `s.isdigit()`: CPython's Unicode 15.1 digits.
+    Isdigit,
+    /// `s.ljust(width[, fill])`.
+    Ljust,
+    /// `s.rjust(width[, fill])`.
+    Rjust,
+    /// `s.center(width[, fill])`.
+    Center,
+    /// `s.zfill(width)`.
+    Zfill,
+    /// `round(x, n)` of a float: a float. Only lowering writes it, for
+    /// `round(x)` too.
+    RoundFloat,
+    /// `round(x, n)` of an int.
+    RoundInt,
     /// A `str`, `int` or `float` formatted by a spec literal (D219): the
     /// value and the spec. Only an f-string's lowering writes it.
     Format,
@@ -154,8 +189,10 @@ pub enum StdFn {
 }
 
 impl StdFn {
-    pub const ALL: [StdFn; 38] = [
+    pub const ALL: [StdFn; 51] = [
         StdFn::Argv,
+        StdFn::Stdout,
+        StdFn::Stderr,
         StdFn::Listdir,
         StdFn::Join,
         StdFn::Isdir,
@@ -185,6 +222,17 @@ impl StdFn {
         StdFn::Count,
         StdFn::Upper,
         StdFn::Lower,
+        StdFn::Partition,
+        StdFn::Rpartition,
+        StdFn::PartPiece,
+        StdFn::Isalpha,
+        StdFn::Isdigit,
+        StdFn::Ljust,
+        StdFn::Rjust,
+        StdFn::Center,
+        StdFn::Zfill,
+        StdFn::RoundFloat,
+        StdFn::RoundInt,
         StdFn::Format,
         StdFn::Repr,
         StdFn::Ord,
@@ -201,6 +249,8 @@ impl StdFn {
     pub fn name(self) -> &'static str {
         match self {
             StdFn::Argv => "sys.__argv__",
+            StdFn::Stdout => "sys.__stdout__",
+            StdFn::Stderr => "sys.__stderr__",
             StdFn::Listdir => "os.listdir",
             StdFn::Join => "os.path.join",
             StdFn::Isdir => "os.path.isdir",
@@ -230,6 +280,17 @@ impl StdFn {
             StdFn::Count => "str.count",
             StdFn::Upper => "str.upper",
             StdFn::Lower => "str.lower",
+            StdFn::Partition => "str.partition",
+            StdFn::Rpartition => "str.rpartition",
+            StdFn::PartPiece => "str.__partition__",
+            StdFn::Isalpha => "str.isalpha",
+            StdFn::Isdigit => "str.isdigit",
+            StdFn::Ljust => "str.ljust",
+            StdFn::Rjust => "str.rjust",
+            StdFn::Center => "str.center",
+            StdFn::Zfill => "str.zfill",
+            StdFn::RoundFloat => "builtins.round",
+            StdFn::RoundInt => "builtins.round_int",
             StdFn::Format => "str.__format__",
             StdFn::Repr => "str.__repr__",
             StdFn::Ord => "builtins.ord",
@@ -292,6 +353,14 @@ impl StdFn {
             "count" => Some(StdFn::Count),
             "upper" => Some(StdFn::Upper),
             "lower" => Some(StdFn::Lower),
+            "partition" => Some(StdFn::Partition),
+            "rpartition" => Some(StdFn::Rpartition),
+            "isalpha" => Some(StdFn::Isalpha),
+            "isdigit" => Some(StdFn::Isdigit),
+            "ljust" => Some(StdFn::Ljust),
+            "rjust" => Some(StdFn::Rjust),
+            "center" => Some(StdFn::Center),
+            "zfill" => Some(StdFn::Zfill),
             _ => None,
         }
     }
@@ -303,7 +372,14 @@ impl StdFn {
         self.raises().is_some()
             || matches!(
                 self,
-                StdFn::Split | StdFn::Readline | StdFn::Write | StdFn::Flush | StdFn::Close
+                StdFn::Split
+                    | StdFn::Partition
+                    | StdFn::Rpartition
+                    | StdFn::PartPiece
+                    | StdFn::Readline
+                    | StdFn::Write
+                    | StdFn::Flush
+                    | StdFn::Close
             )
     }
 
@@ -316,6 +392,8 @@ impl StdFn {
             StdFn::Listdir | StdFn::Getsize | StdFn::Open | StdFn::Read => Some(ExcKind::Os),
             StdFn::Index | StdFn::Rindex | StdFn::Chr | StdFn::ListIndex => Some(ExcKind::Value),
             StdFn::Argv
+            | StdFn::Stdout
+            | StdFn::Stderr
             | StdFn::Join
             | StdFn::Isdir
             | StdFn::Isfile
@@ -339,6 +417,17 @@ impl StdFn {
             | StdFn::Count
             | StdFn::Upper
             | StdFn::Lower
+            | StdFn::Partition
+            | StdFn::Rpartition
+            | StdFn::PartPiece
+            | StdFn::Isalpha
+            | StdFn::Isdigit
+            | StdFn::Ljust
+            | StdFn::Rjust
+            | StdFn::Center
+            | StdFn::Zfill
+            | StdFn::RoundFloat
+            | StdFn::RoundInt
             | StdFn::Format
             | StdFn::Repr
             | StdFn::Ord
@@ -539,6 +628,14 @@ mod tests {
             "count",
             "upper",
             "lower",
+            "partition",
+            "rpartition",
+            "isalpha",
+            "isdigit",
+            "ljust",
+            "rjust",
+            "center",
+            "zfill",
         ];
         for attr in str_methods {
             let Some(f) = StdFn::str_method(attr) else {
@@ -552,9 +649,9 @@ mod tests {
     }
 
     #[test]
-    fn sys_exposes_argv_only() {
+    fn sys_exposes_argv_and_streams() {
         let sys = module("sys").map(ModuleDef::names);
-        assert_eq!(sys, Some(vec!["sys.argv"]));
+        assert_eq!(sys, Some(vec!["sys.argv", "sys.stderr", "sys.stdout"]));
         assert!(module("os.path").is_none());
         let Some(sys) = module("sys") else {
             panic!("sys is importable")

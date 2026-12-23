@@ -55,6 +55,8 @@ jobs:
       - run: rustup toolchain install stable-${{ matrix.target }} --profile minimal --component rustfmt,clippy && rustup default stable-${{ matrix.target }}
       - name: Verify native runner, Rust and CPython oracle
         run: python ci/check_host.py ${{ matrix.target }} ${{ matrix.architecture }}
+      # The isalpha/isdigit tables are CPython 3.13's own answers (D238).
+      - run: python ci/gen_unicode_tables.py --check
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked

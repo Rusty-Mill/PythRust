@@ -1640,7 +1640,12 @@ fn import_binds_each_module_variable_from_its_initializer_once() {
     let names: Vec<String> = m.body.iter().map(sx_stmt).collect();
     assert_eq!(
         names,
-        ["(= sys.argv (call sys.__argv__))", "(call print sys.argv)"]
+        [
+            "(= sys.argv (call sys.__argv__))",
+            "(= sys.stdout (call sys.__stdout__))",
+            "(= sys.stderr (call sys.__stderr__))",
+            "(call print sys.argv)"
+        ]
     );
 }
 
@@ -1648,7 +1653,7 @@ fn import_binds_each_module_variable_from_its_initializer_once() {
 fn a_module_name_spans_its_attributes() {
     let src = "import sys\nn = len(sys.argv)\n";
     let m = src_parse(src).unwrap();
-    let StmtKind::Assign { value, .. } = &m.body[1].kind else {
+    let StmtKind::Assign { value, .. } = &m.body[3].kind else {
         panic!("an assignment")
     };
     let ExprKind::Call { args, .. } = &value.kind else {
@@ -1674,7 +1679,7 @@ fn import_comes_first_at_module_level() {
     );
     assert_eq!(
         src_err("import sys.argv\n"),
-        "`sys.argv` is not a module; the `sys` names are: sys.argv"
+        "`sys.argv` is not a module; the `sys` names are: sys.argv, sys.stderr, sys.stdout"
     );
 }
 
@@ -1722,6 +1727,8 @@ fn from_copies_a_module_variable() {
         names,
         [
             "(= sys.argv (call sys.__argv__))",
+            "(= sys.stdout (call sys.__stdout__))",
+            "(= sys.stderr (call sys.__stderr__))",
             "(= a sys.argv)",
             "(call print a)"
         ]
@@ -1745,7 +1752,7 @@ fn from_and_as_refuse_what_cpython_would_not_bind_here() {
         ),
         (
             "from sys import platform\n",
-            "`sys.platform` is not supported; the `sys` names are: sys.argv",
+            "`sys.platform` is not supported; the `sys` names are: sys.argv, sys.stderr, sys.stdout",
         ),
         (
             "from os import path\npath = 1\n",
@@ -1828,11 +1835,11 @@ fn future_annotations_start_a_module_and_make_its_annotations_lazy() {
 fn a_module_is_not_a_value_and_exposes_only_its_names() {
     assert_eq!(
         src_err("import sys\nx = sys\n"),
-        "`sys` is a module, not a value; use one of its names: sys.argv"
+        "`sys` is a module, not a value; use one of its names: sys.argv, sys.stderr, sys.stdout"
     );
     assert_eq!(
         src_err("import sys\nprint(sys.path)\n"),
-        "`sys.path` is not supported; the `sys` names are: sys.argv"
+        "`sys.path` is not supported; the `sys` names are: sys.argv, sys.stderr, sys.stdout"
     );
     // Without the import, `sys` is an ordinary name.
     assert_eq!(ok("sys = 1 NL"), "(= sys 1)");
@@ -2043,8 +2050,8 @@ fn importing_a_binding_resolves_its_functions() {
         .unwrap_or_else(|d| panic!("{d}"));
     let stubs: Vec<&str> = m.stubs.iter().map(|f| f.name.name.as_str()).collect();
     assert_eq!(stubs, ["fastfs.file_xxh3", "fastfs.add", "fastfs.nothing"]);
-    let StmtKind::Assign { value, .. } = &m.body[1].kind else {
-        panic!("{:?}", m.body[1]);
+    let StmtKind::Assign { value, .. } = &m.body[3].kind else {
+        panic!("{:?}", m.body[3]);
     };
     let ExprKind::Call { func, .. } = &value.kind else {
         panic!("{value:?}");
@@ -2409,6 +2416,26 @@ fn fstring_sx(src: &str) -> String {
 }
 
 #[test]
+fn adjacent_literals_are_one_literal_or_one_fstring() {
+    assert_eq!(fstring_sx("'a' \"b\" 'c'\n"), "'abc'");
+    assert_eq!(fstring_sx("('a'\n 'é')\n"), "'aé'");
+    assert_eq!(fstring_sx("'' ''\n"), "''");
+    assert_eq!(
+        fstring_sx("f'{x}' 'b'\n"),
+        "(+ (call <format> x '' '') 'b')"
+    );
+    assert_eq!(
+        fstring_sx("'a' f'{x}'\n"),
+        "(+ 'a' (call <format> x '' ''))"
+    );
+    assert_eq!(
+        fstring_sx("'{' f'{x}' '}'\n"),
+        "(+ (+ '{' (call <format> x '' '')) '}')"
+    );
+    assert_eq!(fstring_sx("f(\"a\" 'b', 'c')\n"), "(call f 'ab' 'c')");
+}
+
+#[test]
 fn an_fstring_is_literals_and_format_calls() {
     assert_eq!(fstring_sx("f''\n"), "''");
     assert_eq!(fstring_sx("f'a'\n"), "'a'");
@@ -2470,7 +2497,8 @@ fn an_fstring_field_is_parsed_in_place() {
     );
     assert_eq!(
         fstring_sx("import sys\nf'{len(sys.argv)}'\n"),
-        "(= sys.argv (call sys.__argv__)) (call <format> (call len sys.argv) '' '')"
+        "(= sys.argv (call sys.__argv__)) (= sys.stdout (call sys.__stdout__)) \
+         (= sys.stderr (call sys.__stderr__)) (call <format> (call len sys.argv) '' '')"
     );
     assert_eq!(
         fstring_sx("f'{f'{x}'}'\n"),

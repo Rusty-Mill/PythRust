@@ -1,0 +1,5 @@
+# deviation: ints are i64, so a `round` result past it is a fault; CPython has bigints (D240).
+# expect-exit: 1
+print(round(9223372036854775807, 0), round(9223372036854775800, -1))
+print(round(9223372036854775807, -1))
+print("unreachable")

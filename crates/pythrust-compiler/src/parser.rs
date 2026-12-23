@@ -1307,11 +1307,7 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Int(value) => ExprKind::Int(int_literal(*value, tok.span)?),
             TokenKind::Float(value) => ExprKind::Float(*value),
-            TokenKind::Str(value) => ExprKind::Str(value.clone()),
-            TokenKind::FStr(pieces) => {
-                self.bump();
-                return self.fstring(pieces, tok.span);
-            }
+            TokenKind::Str(_) | TokenKind::FStr(_) => return self.adjacent(),
             TokenKind::True => ExprKind::Bool(true),
             TokenKind::False => ExprKind::Bool(false),
             TokenKind::None => ExprKind::None,

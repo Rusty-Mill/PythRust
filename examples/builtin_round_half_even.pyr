@@ -1,0 +1,12 @@
+# `round` is half to even on the exact value (D240): `2.5` is a tie and
+# `2.675` is not, since the float below it is not the decimal 2.675.
+def main() -> None:
+    print(round(0.5), round(1.5), round(2.5), round(3.5), round(-0.5), round(-1.5), round(-2.5))
+    print(round(0.125, 2), round(0.375, 2), round(0.625, 2), round(0.875, 2))
+    print(round(2.675, 2), round(1.005, 2), round(0.285, 2), round(1.015, 2), round(5.015, 2))
+    print(round(0.5, 0), round(1.5, 0), round(2.5, 0), round(-0.5, 0), round(-0.4, 0))
+    print(round(1e22, 2), round(1.7976931348623157e308, 3), round(5e-324, 3), round(5e-324, 400))
+    print(round(123456789012345678.0, 1), round(4503599627370497.0, 0), round(0.1, 323))
+
+
+main()
