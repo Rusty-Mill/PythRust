@@ -169,7 +169,10 @@ impl<'a> Sites<'a> {
                     ExprKind::Name(name) => {
                         let lines =
                             name == "list" && args.iter().any(|a| self.may_be_file(&a.value));
-                        self.faults |= name == "open" || lines;
+                        // `divmod` divides by its second argument, as `//` does.
+                        let divmod = name == "divmod"
+                            && !args.get(1).is_some_and(|a| nonzero_literal(&a.value));
+                        self.faults |= name == "open" || lines || divmod;
                         self.calls.insert(name);
                     }
                     ExprKind::Attr { value, attr } => {

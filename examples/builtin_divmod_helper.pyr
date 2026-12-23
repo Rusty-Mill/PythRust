@@ -1,0 +1,24 @@
+# `divmod` by zero inside a helper reaches the caller's handler (D241), as
+# `//` does: the helper's only fault is the `divmod`.
+def pair(a: int, z: int) -> tuple[int, int]:
+    return divmod(a, z)
+
+
+def fpair(a: float, z: float) -> tuple[float, float]:
+    return divmod(a, z)
+
+
+def main() -> None:
+    print(pair(7, 2), fpair(7.5, 2.0))
+    try:
+        print(pair(7, 0))
+    except ZeroDivisionError as e:
+        print("int:", e)
+    try:
+        print(fpair(7.5, 0.0))
+    except ZeroDivisionError:
+        print("float")
+    print(pair(-7, 2))
+
+
+main()

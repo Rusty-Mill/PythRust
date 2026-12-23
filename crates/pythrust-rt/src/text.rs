@@ -247,9 +247,11 @@ fn bump(d: &mut Vec<u8>) {
 /// `round(x, n)` of an int: a negative `n` rounds to tens, hundreds,
 /// ties to even. `None` when the result does not fit an int.
 pub fn round_int(x: i64, n: i64) -> Option<i64> {
-    let Some(k) = n.checked_neg().filter(|k| *k > 0) else {
+    if n >= 0 {
         return Some(x);
-    };
+    }
+    // `unsigned_abs` keeps `i64::MIN`, whose negation overflows.
+    let k = n.unsigned_abs();
     // 10**39 passes every int: the quotient is 0 or -1 and rounds to 0.
     let Some(p) = u32::try_from(k)
         .ok()
@@ -570,6 +572,8 @@ mod tests {
         assert_eq!(round_int(15, -1), Some(20));
         assert_eq!(round_int(7, 3), Some(7));
         assert_eq!(round_int(7, -20), Some(0));
+        assert_eq!(round_int(7, i64::MIN), Some(0));
+        assert_eq!(round_int(-7, i64::MIN), Some(0));
         assert_eq!(round_int(i64::MIN, -40), Some(0));
         assert_eq!(round_int(i64::MAX, -1), None);
         assert_eq!(round_int(i64::MAX, 0), Some(i64::MAX));

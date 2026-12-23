@@ -530,6 +530,7 @@ const NATIVE: &[&str] = &[
     "builtin_divmod_unpack",
     "builtin_divmod_float_zero",
     "builtin_divmod_overflow",
+    "builtin_divmod_helper",
     "str_adjacent_literals",
     "str_adjacent_continued",
     "fstring_adjacent",
