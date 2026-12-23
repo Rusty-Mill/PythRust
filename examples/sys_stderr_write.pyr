@@ -1,0 +1,7 @@
+import sys
+
+n = sys.stderr.write("to stderr\n")
+print(n)
+sys.stderr.flush()
+m = sys.stderr.write("héllo\n")
+print(m)

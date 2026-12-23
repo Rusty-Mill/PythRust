@@ -209,6 +209,7 @@ enum Rt {
     ListOf,
     ListSort,
     Argv,
+    StdStream,
     OsListdir,
     OsPathJoin,
     OsPathIs,
@@ -259,7 +260,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 128] = [
+    const ALL: [Rt; 129] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -341,6 +342,7 @@ impl Rt {
         Rt::ListOf,
         Rt::ListSort,
         Rt::Argv,
+        Rt::StdStream,
         Rt::OsListdir,
         Rt::OsPathJoin,
         Rt::OsPathIs,
@@ -473,6 +475,7 @@ impl Rt {
             Rt::ListOf => "pt_list_of",
             Rt::ListSort => "pt_list_sort",
             Rt::Argv => "pt_argv",
+            Rt::StdStream => "pt_std_stream",
             Rt::OsListdir => "pt_os_listdir",
             Rt::OsPathJoin => "pt_os_path_join",
             Rt::OsPathIs => "pt_os_path_is",
@@ -593,6 +596,7 @@ impl Rt {
             Rt::ListIndex => (vec![ptr, I64, I8, ptr, ptr, ptr, ptr], Some(I64)),
             Rt::ListCount => (vec![ptr, I64], Some(I64)),
             Rt::Argv => (vec![ptr, ptr], Some(ptr)),
+            Rt::StdStream => (vec![I8], Some(ptr)),
             Rt::OsListdir => (vec![ptr; 7], Some(ptr)),
             Rt::OsPathJoin => (vec![ptr, ptr], Some(ptr)),
             Rt::OsPathIs => (vec![ptr, I8], Some(I8)),

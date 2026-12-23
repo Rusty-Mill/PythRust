@@ -1016,7 +1016,7 @@ impl<'m> Interp<'m, '_> {
             }
             Value::Builtin(Builtin::Format) => self.format(&evaluated)?,
             Value::Builtin(b) => builtins::call(b, evaluated, self.out)?,
-            Value::Method(m) => methods::call(&m, evaluated)?,
+            Value::Method(m) => methods::call(&m, evaluated, self.out)?,
             Value::Class(def) if def.kind == RecordKind::Plain => {
                 self.new_object(def, evaluated)?
             }

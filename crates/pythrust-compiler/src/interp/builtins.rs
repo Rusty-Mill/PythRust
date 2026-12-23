@@ -289,17 +289,21 @@ fn reject_keywords(func: &str, args: &Args) -> Result<()> {
 }
 
 /// `print(*values, sep=' ', end='\n')`.
-fn print<'m>(args: &Args<'m>, out: &mut dyn Write) -> Result<Value<'m>> {
+fn print<'m>(args: &Args<'m>, out: &mut dyn Write) -> Exec<'m, Value<'m>> {
     let (mut sep, mut end) = (" ".to_string(), "\n".to_string());
+    let mut file = None;
     for (name, v) in &args.keywords {
         let slot = match name.name.as_str() {
+            "file" => {
+                file = Some(v);
+                continue;
+            }
             "sep" => &mut sep,
             "end" => &mut end,
             other => {
-                return Err(rt_err(
-                    name.span,
-                    format!("TypeError: '{other}' is an invalid keyword argument for print()"),
-                ))
+                let msg =
+                    format!("TypeError: '{other}' is an invalid keyword argument for print()");
+                return Err(rt_err(name.span, msg).into());
             }
         };
         if let Some(s) = print_option(name, v)? {
@@ -312,6 +316,9 @@ fn print<'m>(args: &Args<'m>, out: &mut dyn Write) -> Result<Value<'m>> {
         .map(|v| v.to_str(args.span))
         .collect::<Result<Vec<String>>>()?;
     let line = text.join(&sep) + &end;
+    if let Some(Value::File(f)) = file {
+        return super::stdlib::print_to(f, &line, out, args.span);
+    }
     out.write_all(line.as_bytes())
         .map_err(|e| rt_err(args.span, format!("OSError: cannot write output: {e}")))?;
     Ok(Value::None)

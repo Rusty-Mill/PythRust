@@ -1,0 +1,16 @@
+import sys
+
+
+def emit(out, label: str, n: int) -> int:
+    print(label, n, file=out)
+    out.write("ok\n")
+    return n + 1
+
+
+def main() -> None:
+    n = emit(sys.stdout, "stdout", 1)
+    n = emit(sys.stderr, "stderr", n)
+    print(n)
+
+
+main()

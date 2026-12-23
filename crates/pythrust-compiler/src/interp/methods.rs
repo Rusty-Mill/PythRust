@@ -259,7 +259,11 @@ pub(super) fn bind<'m>(v: Value<'m>, attr: &Ident) -> Result<Value<'m>> {
 }
 
 /// Calls a bound method. Only `list.sort` takes a keyword, `reverse`.
-pub(super) fn call<'m>(m: &Method<'m>, args: Args<'m>) -> Exec<'m, Value<'m>> {
+pub(super) fn call<'m>(
+    m: &Method<'m>,
+    args: Args<'m>,
+    out: &mut dyn std::io::Write,
+) -> Exec<'m, Value<'m>> {
     let name = m.name().as_str();
     let mut reverse = false;
     for (kw, v) in &args.keywords {
@@ -276,7 +280,7 @@ pub(super) fn call<'m>(m: &Method<'m>, args: Args<'m>) -> Exec<'m, Value<'m>> {
     }
     match m {
         Method::Str(name, s) => str_call(*name, s, pos, span),
-        Method::File(name, f) => stdlib::file_call(*name, f, pos, span),
+        Method::File(name, f) => stdlib::file_call(*name, f, pos, out, span),
         Method::List(name, list) => list_call(*name, list, pos, reverse, span),
         Method::Table(name, _, table) => table_call(*name, table, pos, span),
     }

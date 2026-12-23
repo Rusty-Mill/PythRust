@@ -1,0 +1,18 @@
+# deviation: no file reaches a task (M6c, D232); CPython runs it.
+# expect-exit: 1
+# expect-error: a file cannot reach a task
+import concurrent.futures
+import sys
+
+
+def note(n: int) -> int:
+    print(n, file=sys.stderr)
+    return n
+
+
+def main() -> None:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        print(ex.submit(note, 1).result())
+
+
+main()

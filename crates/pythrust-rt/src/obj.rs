@@ -319,6 +319,30 @@ pub unsafe extern "C" fn pt_open(
     into_ptr(Obj::File(file))
 }
 
+/// The process's stdout as the runtime buffers it ([`crate::write`]),
+/// which `sys.stdout` writes to (D232), so it orders with `print`.
+struct Stdout;
+
+impl std::io::Write for Stdout {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        crate::write(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        crate::flush();
+        Ok(())
+    }
+}
+
+/// `sys.stderr` (`err` nonzero) or `sys.stdout`: a new text writer.
+#[unsafe(no_mangle)]
+pub extern "C" fn pt_std_stream(err: u8) -> *mut PtObj {
+    into_ptr(Obj::File(Arc::new(Mutex::new(textio::File::std_stream(
+        err != 0,
+    )))))
+}
+
 /// The arguments of a file method: the file and the site of the call.
 ///
 /// # Safety
@@ -422,7 +446,7 @@ pub unsafe extern "C" fn pt_file_write_str(
             pstr::borrow(s).text(),
         )
     };
-    let n = on_file(f, at, |file| file.write_text(s)).unwrap_or(0);
+    let n = on_file(f, at, |file| file.write_text_with(s, &mut Stdout)).unwrap_or(0);
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
@@ -463,7 +487,7 @@ pub unsafe extern "C" fn pt_file_flush(
 ) {
     // SAFETY: guaranteed by the caller.
     let (f, at) = unsafe { file_site(f, head, head_len, tail, tail_len) };
-    on_file(f, at, textio::File::flush);
+    on_file(f, at, |file| file.flush_with(&mut Stdout));
 }
 
 /// `f.close()`: flushes a writer and closes `f` now, with an `OSError`

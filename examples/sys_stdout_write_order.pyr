@@ -1,0 +1,11 @@
+import sys
+
+print("one")
+sys.stdout.write("two\n")
+print("three", end="")
+sys.stdout.write(" four\n")
+n = sys.stdout.write("five\n")
+print(n)
+sys.stdout.flush()
+print(sys.stdout)
+print(sys.stderr)
