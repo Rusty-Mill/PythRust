@@ -216,10 +216,13 @@ fn object_with(
     let suppress = not(exit(), m.flag);
     let reraise = stmt(StmtKind::Raise(name(&err, m.err)), start);
     let handler = Handler {
-        classes: vec![Ident {
-            name: "Exception".to_string(),
-            span: start,
-        }],
+        // `SystemExit` is no `Exception` (D230), yet `__exit__` must see it.
+        classes: ["Exception", "SystemExit"]
+            .map(|name| Ident {
+                name: name.to_string(),
+                span: start,
+            })
+            .to_vec(),
         binding: Some(Ident {
             name: err.clone(),
             span: m.err,

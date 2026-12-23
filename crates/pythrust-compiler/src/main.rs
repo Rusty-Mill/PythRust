@@ -243,7 +243,10 @@ fn run(sources: &Sources, module: &Module, types: &Types, argv: &[String]) -> Ex
     let result = interp::run_status(module, types, argv, &mut out)
         .and_then(|status| flush(&mut out).map(|()| status));
     match result {
-        Ok(status) => ExitCode::from(status as u8),
+        // The whole status goes to the OS (Windows keeps more than 8 bits,
+        // as native `pt_uncaught` does); `ExitCode` would truncate it.
+        Ok(0) => ExitCode::SUCCESS,
+        Ok(status) => std::process::exit(status),
         Err(diag) => {
             // The diagnostic is the error worth reporting; a flush failure
             // here would only repeat a broken stdout.

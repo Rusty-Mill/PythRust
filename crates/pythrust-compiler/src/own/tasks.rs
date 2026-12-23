@@ -74,6 +74,32 @@ struct World {
     exc_files: bool,
 }
 
+/// Whether `func` raises an exception value it did not build or catch
+/// itself (a parameter, a global, a call's result), which may be a
+/// `SystemExit` the submitter made (D231).
+fn raises_unknown_exit(func: &Func) -> bool {
+    let insts = || func.blocks.iter().flat_map(|b| &b.insts);
+    let mut safe: BTreeSet<LocalId> = BTreeSet::new();
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for inst in insts() {
+            let Inst::Assign { dest, value, .. } = inst else {
+                continue;
+            };
+            let known = match value {
+                Rvalue::NewExc(class, _) => *class != Class::Builtin(ExcKind::SystemExit),
+                Rvalue::Raised => true,
+                Rvalue::Use(Operand::Local(l)) => safe.contains(l),
+                _ => false,
+            };
+            grew |= known && safe.insert(*dest);
+        }
+    }
+    insts()
+        .any(|inst| matches!(inst, Inst::Raise { exc: Operand::Local(l), .. } if !safe.contains(l)))
+}
+
 impl World {
     fn new(program: &Program, summaries: &[Summary]) -> World {
         let n = program.funcs.len();
@@ -89,6 +115,7 @@ impl World {
         for (i, func) in program.funcs.iter().enumerate() {
             let flow = body::settle(program, func, summaries);
             nested |= holds_world(&flow);
+            world.exits[i] = raises_unknown_exit(func);
             for inst in func.blocks.iter().flat_map(|b| &b.insts) {
                 world.direct(program, &flow, i, inst);
                 if let Inst::Assign {

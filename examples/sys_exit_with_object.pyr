@@ -1,0 +1,26 @@
+# expect-exit: 3
+import sys
+
+
+class Guard:
+    def __init__(self, keep: bool) -> None:
+        self.keep = keep
+
+    def __enter__(self) -> int:
+        return 1
+
+    def __exit__(self, a, b, c) -> bool:
+        print("exit", b is None, self.keep)
+        return self.keep
+
+
+def quit(keep: bool) -> None:
+    with Guard(keep) as g:
+        print("in", g)
+        sys.exit(3)
+    print("after")
+
+
+quit(True)
+quit(False)
+print("unreachable")
