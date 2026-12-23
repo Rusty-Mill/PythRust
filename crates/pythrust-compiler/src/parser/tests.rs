@@ -2412,6 +2412,26 @@ fn fstring_sx(src: &str) -> String {
 }
 
 #[test]
+fn adjacent_literals_are_one_literal_or_one_fstring() {
+    assert_eq!(fstring_sx("'a' \"b\" 'c'\n"), "'abc'");
+    assert_eq!(fstring_sx("('a'\n 'é')\n"), "'aé'");
+    assert_eq!(fstring_sx("'' ''\n"), "''");
+    assert_eq!(
+        fstring_sx("f'{x}' 'b'\n"),
+        "(+ (call <format> x '' '') 'b')"
+    );
+    assert_eq!(
+        fstring_sx("'a' f'{x}'\n"),
+        "(+ 'a' (call <format> x '' ''))"
+    );
+    assert_eq!(
+        fstring_sx("'{' f'{x}' '}'\n"),
+        "(+ (+ '{' (call <format> x '' '')) '}')"
+    );
+    assert_eq!(fstring_sx("f(\"a\" 'b', 'c')\n"), "(call f 'ab' 'c')");
+}
+
+#[test]
 fn an_fstring_is_literals_and_format_calls() {
     assert_eq!(fstring_sx("f''\n"), "''");
     assert_eq!(fstring_sx("f'a'\n"), "'a'");

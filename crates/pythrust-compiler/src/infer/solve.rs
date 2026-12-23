@@ -118,7 +118,8 @@ pub(super) enum Need {
         out: Type,
     },
     /// `abs(arg)`, or `sum` of `arg`s, named by `func`, is `out`: an
-    /// int of ints or bools, a float of floats.
+    /// int of ints or bools, a float of floats. `round(arg)` (`round`)
+    /// is an int, and `round(arg, n)` (`round2`) has `arg`'s type.
     Numeric {
         func: &'static str,
         arg: Type,
@@ -1226,8 +1227,13 @@ fn numeric(s: &mut Subst, c: &Constraint, func: &str, arg: &Type, out: &Type) ->
         return Ok(Step::Waiting);
     };
     let result = match (&t, func) {
+        (Type::Float, "round") => Type::Int,
         (Type::Int | Type::Bool, _) => Type::Int,
         (Type::Float, _) => Type::Float,
+        (_, "round" | "round2") => {
+            let msg = format!("type {} doesn't define __round__ method", s.zonk(&t));
+            return Err(error(c, msg));
+        }
         (Type::Str, "sum") => {
             let msg = "sum() can't sum strings [use ''.join(seq) instead]";
             return Err(error(c, msg.to_string()));

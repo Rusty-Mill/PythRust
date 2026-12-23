@@ -138,6 +138,33 @@ pub enum StdFn {
     Upper,
     /// `s.lower()`: full Unicode case mapping (D49).
     Lower,
+    /// `s.partition(sep)`: a `tuple[str, str, str]`; lowering takes it
+    /// as three [`StdFn::PartPiece`]. An empty `sep` raises an untracked
+    /// `ValueError`, as `split`'s.
+    Partition,
+    /// `s.rpartition(sep)`.
+    Rpartition,
+    /// One of the three `str`s of a partition: the receiver, the
+    /// separator, the piece (0 to 2) and 1 from the right. Only
+    /// lowering writes it.
+    PartPiece,
+    /// `s.isalpha()`: CPython's Unicode 15.1 letters.
+    Isalpha,
+    /// `s.isdigit()`: CPython's Unicode 15.1 digits.
+    Isdigit,
+    /// `s.ljust(width[, fill])`.
+    Ljust,
+    /// `s.rjust(width[, fill])`.
+    Rjust,
+    /// `s.center(width[, fill])`.
+    Center,
+    /// `s.zfill(width)`.
+    Zfill,
+    /// `round(x, n)` of a float: a float. Only lowering writes it, for
+    /// `round(x)` too.
+    RoundFloat,
+    /// `round(x, n)` of an int.
+    RoundInt,
     /// A `str`, `int` or `float` formatted by a spec literal (D219): the
     /// value and the spec. Only an f-string's lowering writes it.
     Format,
@@ -162,7 +189,7 @@ pub enum StdFn {
 }
 
 impl StdFn {
-    pub const ALL: [StdFn; 40] = [
+    pub const ALL: [StdFn; 51] = [
         StdFn::Argv,
         StdFn::Stdout,
         StdFn::Stderr,
@@ -195,6 +222,17 @@ impl StdFn {
         StdFn::Count,
         StdFn::Upper,
         StdFn::Lower,
+        StdFn::Partition,
+        StdFn::Rpartition,
+        StdFn::PartPiece,
+        StdFn::Isalpha,
+        StdFn::Isdigit,
+        StdFn::Ljust,
+        StdFn::Rjust,
+        StdFn::Center,
+        StdFn::Zfill,
+        StdFn::RoundFloat,
+        StdFn::RoundInt,
         StdFn::Format,
         StdFn::Repr,
         StdFn::Ord,
@@ -242,6 +280,17 @@ impl StdFn {
             StdFn::Count => "str.count",
             StdFn::Upper => "str.upper",
             StdFn::Lower => "str.lower",
+            StdFn::Partition => "str.partition",
+            StdFn::Rpartition => "str.rpartition",
+            StdFn::PartPiece => "str.__partition__",
+            StdFn::Isalpha => "str.isalpha",
+            StdFn::Isdigit => "str.isdigit",
+            StdFn::Ljust => "str.ljust",
+            StdFn::Rjust => "str.rjust",
+            StdFn::Center => "str.center",
+            StdFn::Zfill => "str.zfill",
+            StdFn::RoundFloat => "builtins.round",
+            StdFn::RoundInt => "builtins.round_int",
             StdFn::Format => "str.__format__",
             StdFn::Repr => "str.__repr__",
             StdFn::Ord => "builtins.ord",
@@ -304,6 +353,14 @@ impl StdFn {
             "count" => Some(StdFn::Count),
             "upper" => Some(StdFn::Upper),
             "lower" => Some(StdFn::Lower),
+            "partition" => Some(StdFn::Partition),
+            "rpartition" => Some(StdFn::Rpartition),
+            "isalpha" => Some(StdFn::Isalpha),
+            "isdigit" => Some(StdFn::Isdigit),
+            "ljust" => Some(StdFn::Ljust),
+            "rjust" => Some(StdFn::Rjust),
+            "center" => Some(StdFn::Center),
+            "zfill" => Some(StdFn::Zfill),
             _ => None,
         }
     }
@@ -315,7 +372,14 @@ impl StdFn {
         self.raises().is_some()
             || matches!(
                 self,
-                StdFn::Split | StdFn::Readline | StdFn::Write | StdFn::Flush | StdFn::Close
+                StdFn::Split
+                    | StdFn::Partition
+                    | StdFn::Rpartition
+                    | StdFn::PartPiece
+                    | StdFn::Readline
+                    | StdFn::Write
+                    | StdFn::Flush
+                    | StdFn::Close
             )
     }
 
@@ -353,6 +417,17 @@ impl StdFn {
             | StdFn::Count
             | StdFn::Upper
             | StdFn::Lower
+            | StdFn::Partition
+            | StdFn::Rpartition
+            | StdFn::PartPiece
+            | StdFn::Isalpha
+            | StdFn::Isdigit
+            | StdFn::Ljust
+            | StdFn::Rjust
+            | StdFn::Center
+            | StdFn::Zfill
+            | StdFn::RoundFloat
+            | StdFn::RoundInt
             | StdFn::Format
             | StdFn::Repr
             | StdFn::Ord
@@ -553,6 +628,14 @@ mod tests {
             "count",
             "upper",
             "lower",
+            "partition",
+            "rpartition",
+            "isalpha",
+            "isdigit",
+            "ljust",
+            "rjust",
+            "center",
+            "zfill",
         ];
         for attr in str_methods {
             let Some(f) = StdFn::str_method(attr) else {

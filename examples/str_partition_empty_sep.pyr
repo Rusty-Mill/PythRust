@@ -1,0 +1,7 @@
+# expect-exit: 1
+# A computed empty separator raises `ValueError: empty separator`
+# (D239): uncaught here, it ends the program.
+sep = "é"[1:]
+print("été".partition("t"))
+print("été".rpartition(sep))
+print("unreachable")

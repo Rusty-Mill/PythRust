@@ -1,0 +1,5 @@
+# deviation: `round(x, None)` and `ndigits=` are not supported yet (D240); CPython accepts both.
+# expect-exit: 1
+# expect-error: `ndigits` of `round` is not supported yet
+
+print(round(2.5, ndigits=1))

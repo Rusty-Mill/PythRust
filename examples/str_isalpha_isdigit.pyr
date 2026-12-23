@@ -1,0 +1,25 @@
+# `str.isalpha` and `str.isdigit` (D238) give CPython 3.13's answer for
+# every code point (Unicode 15.1): letters are categories Lm, Lt, Lu, Ll
+# and Lo; digits are Numeric_Type Digit or Decimal, so superscripts and
+# circled digits count and fractions and Roman numerals do not. The empty
+# string is false for both.
+def classify(s: str) -> str:
+    return str(s.isalpha()) + " " + str(s.isdigit())
+
+
+def main() -> None:
+    words = ["abc", "ABC", "é", "ß", "ǅ", "ª", "日本", "αβγ", "Ж", "ᛮ", "Ⅷ", "ⅷ", "ﬁ"]
+    marks = ["\u0301", "\u093e", "e\u0301", "ⓐ", "Ⓐ", "·", "_", "-", " ", "", "ab c", "ab1"]
+    nums = ["0123", "٣", "१२३", "²", "³", "¹", "①", "⑴", "½", "¼", "Ⅷ", "三", "𝟘", "⁹", "1.5", "12a"]
+    for group in [words, marks, nums]:
+        for s in group:
+            print(s, len(s), classify(s))
+    print("é".isalpha(), "e".isalpha() and "é".isalpha(), "".isalpha(), "".isdigit())
+    count = 0
+    for s in words + marks + nums:
+        if s.isalpha() or s.isdigit():
+            count += 1
+    print(count)
+
+
+main()

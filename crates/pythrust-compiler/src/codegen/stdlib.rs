@@ -148,6 +148,55 @@ impl FnGen<'_, '_, '_> {
                 let upper = self.flag(f == StdFn::Upper);
                 self.call_rt_value(Rt::StrCase, &[*s, upper])
             }
+            (StdFn::PartPiece, [s, sep, ..]) => {
+                let &[_, _, Operand::Int(piece), Operand::Int(right)] = operands else {
+                    return Err(backend(
+                        "a partition piece without its constants".to_string(),
+                    ));
+                };
+                let (piece, right) = (
+                    self.b.ins().iconst(types::I8, piece),
+                    self.b.ins().iconst(types::I8, right),
+                );
+                let site = self.site(span)?;
+                let args = [[*s, *sep, piece, right].as_slice(), &site].concat();
+                self.call_rt_value(Rt::StrPart, &args)
+            }
+            (StdFn::Isalpha | StdFn::Isdigit, [s]) => {
+                let kind = self
+                    .b
+                    .ins()
+                    .iconst(types::I8, i64::from(f == StdFn::Isdigit));
+                self.call_rt_value(Rt::StrIs, &[*s, kind])
+            }
+            (StdFn::Ljust | StdFn::Rjust | StdFn::Center, [s, width, rest @ ..]) => {
+                let fill = match rest {
+                    [fill] => *fill,
+                    _ => self.null(),
+                };
+                let align = match f {
+                    StdFn::Ljust => 0,
+                    StdFn::Rjust => 1,
+                    _ => 2,
+                };
+                let align = self.b.ins().iconst(types::I8, align);
+                let site = self.site(span)?;
+                let args = [[*s, *width, fill, align].as_slice(), &site].concat();
+                self.call_rt_value(Rt::StrPad, &args)
+            }
+            (StdFn::Zfill, [s, width]) => {
+                let site = self.site(span)?;
+                self.call_rt_value(Rt::StrZfill, &[[*s, *width].as_slice(), &site].concat())
+            }
+            (StdFn::RoundFloat | StdFn::RoundInt, [x, n]) => {
+                let rt = if f == StdFn::RoundFloat {
+                    Rt::RoundFloat
+                } else {
+                    Rt::RoundInt
+                };
+                let site = self.site(span)?;
+                self.call_rt_value(rt, &[[*x, *n].as_slice(), &site].concat())
+            }
             (StdFn::Format, [v, spec]) => {
                 let rt = match self.func.ty(operands[0]) {
                     Ty::Int => Rt::FmtInt,
