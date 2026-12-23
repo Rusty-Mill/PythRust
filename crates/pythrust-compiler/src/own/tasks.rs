@@ -76,28 +76,42 @@ struct World {
 
 /// Whether `func` raises an exception value it did not build or catch
 /// itself (a parameter, a global, a call's result), which may be a
-/// `SystemExit` the submitter made (D231).
+/// `SystemExit` the submitter made (D231). A caught value came from a
+/// raise in this call graph, which is checked on its own.
 fn raises_unknown_exit(func: &Func) -> bool {
     let insts = || func.blocks.iter().flat_map(|b| &b.insts);
-    let mut safe: BTreeSet<LocalId> = BTreeSet::new();
+    let assigns = || {
+        insts().filter_map(|i| match i {
+            Inst::Assign { dest, value, .. } => Some((*dest, value)),
+            _ => None,
+        })
+    };
+    let known = |v: &Rvalue| match v {
+        Rvalue::NewExc(class, _) => *class != Class::Builtin(ExcKind::SystemExit),
+        Rvalue::Catch | Rvalue::Unstash | Rvalue::Use(Operand::Local(_)) => true,
+        _ => false,
+    };
+    // A local is unsafe when any assignment to it is not known; a copy
+    // of an unsafe local, or of a parameter, is unsafe too.
+    let assigned: BTreeSet<LocalId> = assigns().map(|(d, _)| d).collect();
+    let mut bad: BTreeSet<LocalId> = assigns()
+        .filter(|(_, v)| !known(v))
+        .map(|(d, _)| d)
+        .collect();
     let mut grew = true;
     while grew {
         grew = false;
-        for inst in insts() {
-            let Inst::Assign { dest, value, .. } = inst else {
-                continue;
-            };
-            let known = match value {
-                Rvalue::NewExc(class, _) => *class != Class::Builtin(ExcKind::SystemExit),
-                Rvalue::Raised => true,
-                Rvalue::Use(Operand::Local(l)) => safe.contains(l),
-                _ => false,
-            };
-            grew |= known && safe.insert(*dest);
+        for (dest, value) in assigns() {
+            if let Rvalue::Use(Operand::Local(src)) = value {
+                let unsafe_src = bad.contains(src) || !assigned.contains(src);
+                grew |= unsafe_src && bad.insert(dest);
+            }
         }
     }
-    insts()
-        .any(|inst| matches!(inst, Inst::Raise { exc: Operand::Local(l), .. } if !safe.contains(l)))
+    insts().any(|inst| {
+        matches!(inst, Inst::Raise { exc: Operand::Local(l), .. }
+            if bad.contains(l) || !assigned.contains(l))
+    })
 }
 
 impl World {

@@ -2287,10 +2287,9 @@ fn print_to_files_matches_cpython() -> Res<()> {
     Ok(())
 }
 
-/// `sys.exit` hands the OS what CPython does: the status modulo 256,
-/// after running `finally` and closing a `with` file (D231). Unix only:
-/// Windows keeps the whole status in CPython, a listed difference.
-#[cfg(unix)]
+/// `sys.exit` hands the OS what CPython does on each platform (modulo 256
+/// on Unix, the whole status on Windows), after running `finally` and
+/// closing a `with` file (D231).
 #[test]
 fn sys_exit_statuses_and_unwinding_match_cpython() -> Res<()> {
     build_runtime()?;
@@ -2320,7 +2319,8 @@ fn sys_exit_statuses_and_unwinding_match_cpython() -> Res<()> {
         assert_eq!(run_pythrust(&source)?, want, "{name}");
         assert_eq!(run(&mut Command::new(&exe), TIMEOUT)?, want, "{name}");
     }
-    assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("inside\n"));
+    let written = fs::read_to_string(&path).ok();
+    assert_eq!(written.as_deref().map(str::trim_end), Some("inside"));
     dir.pass();
     Ok(())
 }
