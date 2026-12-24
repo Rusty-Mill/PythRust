@@ -20,8 +20,10 @@ def sound() -> dict:
     ]}}}
     jobs["driver"] = {"strategy": {"matrix": {"os": list(check_jobs.EXPECTED_DRIVER_OS)}}}
     jobs["all"] = {"needs": sorted(check_jobs.EXPECTED_JOBS - {"all"})}
-    for body in jobs.values():
-        body["runs-on"] = "ubuntu-latest"
+    for name, body in jobs.items():
+        body["runs-on"] = (
+            check_jobs.MATRIX_RUNNER if name in check_jobs.MATRIX_JOBS else check_jobs.FIXED_RUNNER
+        )
     return {True: {"push": {"branches": ["main"]}, "pull_request": None}, "jobs": jobs}
 
 
@@ -88,6 +90,21 @@ class Problems(unittest.TestCase):
         w = sound()
         del w["jobs"]["driver"]["strategy"]
         self.assertEqual(len(check_jobs.problems(w)), 1)
+
+    def test_a_noncanonical_runner_is_one_for_every_job(self) -> None:
+        for job in sorted(check_jobs.EXPECTED_JOBS):
+            for runner in ["macos-latest", "windows-latest", "ubuntu-22.04", ["macos-latest"]]:
+                w = sound()
+                w["jobs"][job]["runs-on"] = runner
+                found = check_jobs.problems(w)
+                self.assertEqual(len(found), 1, (job, runner))
+                self.assertIn(f"job `{job}` runs on", found[0])
+
+    def test_a_valid_matrix_with_a_fixed_runner_is_one(self) -> None:
+        for job in sorted(check_jobs.MATRIX_JOBS):
+            w = sound()
+            w["jobs"][job]["runs-on"] = "ubuntu-latest"
+            self.assertEqual(len(check_jobs.problems(w)), 1, job)
 
     def test_a_gate_missing_a_job_is_one(self) -> None:
         w = copy.deepcopy(sound())

@@ -40,6 +40,12 @@ EXPECTED_TARGETS = {
     "windows-latest": ("x86_64-pc-windows-msvc", "x64"),
     "windows-11-arm": ("aarch64-pc-windows-msvc", "arm64"),
 }
+# What each job's `runs-on` must be: the matrix jobs take their runner from
+# their lanes, every other job is fixed on Linux. A matrix that is right but
+# paired with another `runs-on` would run somewhere else, so this is checked.
+MATRIX_RUNNER = "${{ matrix.os }}"
+FIXED_RUNNER = "ubuntu-latest"
+MATRIX_JOBS = {"check", "driver"}
 # The runners of the `driver` job: exactly these, no macOS.
 EXPECTED_DRIVER_OS = ["ubuntu-latest", "windows-latest"]
 GATE = "all"
@@ -52,6 +58,10 @@ def problems(workflow: object) -> list[str]:
     jobs: dict = workflow["jobs"]
     found = triggers(workflow)
     found += [f"job `{j}` has no `runs-on`" for j, body in jobs.items() if "runs-on" not in body]
+    for j, body in jobs.items():
+        want = MATRIX_RUNNER if j in MATRIX_JOBS else FIXED_RUNNER
+        if "runs-on" in body and body["runs-on"] != want:
+            found.append(f"job `{j}` runs on {body['runs-on']!r}, expected {want!r}")
     if set(jobs) != EXPECTED_JOBS:
         found.append(f"jobs are {sorted(jobs)}, expected {sorted(EXPECTED_JOBS)}")
     matrix = jobs.get("check", {}).get("strategy", {}).get("matrix", {})
