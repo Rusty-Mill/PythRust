@@ -5,6 +5,7 @@
 
 use crate::re_parse::{self, Assert, Item, Node, ReError, Set};
 use crate::text;
+use std::rc::Rc;
 
 /// A match attempt past this many steps is `re.error` (D252).
 const MAX_STEPS: u64 = 10_000_000;
@@ -32,7 +33,7 @@ pub enum Mode {
 enum Inst {
     Char(char),
     Any,
-    Set(usize),
+    Set(Rc<Set>),
     Assert(Assert),
     Save(usize),
     Split(usize, usize),
@@ -50,7 +51,6 @@ enum Inst {
 #[derive(Debug, Clone)]
 pub struct Pattern {
     insts: Vec<Inst>,
-    sets: Vec<Set>,
     groups: usize,
     slots: usize,
     icase: bool,
@@ -65,7 +65,6 @@ impl Pattern {
         let parsed = re_parse::parse(pattern)?;
         let mut c = Compiler {
             insts: Vec::new(),
-            sets: Vec::new(),
             slots: 2 * (parsed.groups + 1),
             icase,
             work: 0,
@@ -78,7 +77,6 @@ impl Pattern {
         };
         Ok(Pattern {
             insts: c.insts,
-            sets: c.sets,
             groups: parsed.groups,
             slots: c.slots,
             icase,
@@ -267,10 +265,8 @@ impl Pattern {
                     text.get(pos).is_some_and(|&t| self.same(t, *c)) && step(&mut pc, &mut pos)
                 }
                 Inst::Any => text.get(pos).is_some_and(|&t| t != '\n') && step(&mut pc, &mut pos),
-                Inst::Set(k) => {
-                    text.get(pos)
-                        .is_some_and(|&t| self.in_set(&self.sets[*k], t))
-                        && step(&mut pc, &mut pos)
+                Inst::Set(set) => {
+                    text.get(pos).is_some_and(|&t| self.in_set(set, t)) && step(&mut pc, &mut pos)
                 }
                 Inst::Assert(a) => holds(*a, text, pos) && next(&mut pc),
                 Inst::Save(n) => {
@@ -325,7 +321,7 @@ impl Pattern {
 
     fn in_set(&self, set: &Set, t: char) -> bool {
         let hit = |c| set.items.iter().any(|i| item_has(i, c));
-        let found = hit(t) || (self.icase && hit(fold(t)));
+        let found = hit(t) || (self.icase && same_case(t, hit));
         found != set.negate
     }
 }
@@ -419,62 +415,27 @@ fn lower(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
 }
 
-/// Letters CPython's `re.I` folds together that their lowercase does
-/// not: (letter, what it folds to).
-const FOLDS: [(char, char); 15] = [
-    ('\u{131}', 'i'),
-    ('\u{17f}', 's'),
-    ('\u{b5}', '\u{3bc}'),
-    ('\u{345}', '\u{3b9}'),
-    ('\u{1fbe}', '\u{3b9}'),
-    ('\u{3d0}', '\u{3b2}'),
-    ('\u{3f5}', '\u{3b5}'),
-    ('\u{3d1}', '\u{3b8}'),
-    ('\u{3f0}', '\u{3ba}'),
-    ('\u{3d6}', '\u{3c0}'),
-    ('\u{3f1}', '\u{3c1}'),
-    ('\u{3c2}', '\u{3c3}'),
-    ('\u{3d5}', '\u{3c6}'),
-    ('\u{1e9b}', '\u{1e61}'),
-    ('\u{fb06}', '\u{fb05}'),
-];
-
-/// What `re.I` compares: the simple lowercase, with CPython's small
-/// sets of letters that case-fold together folded to one.
+/// What `re.I` compares: the simple lowercase, with CPython's extra
+/// equivalences (`ı` with `i`, `ſ` with `s`) folded to one.
 fn fold(c: char) -> char {
-    let l = lower(c);
-    FOLDS.iter().find(|(f, _)| *f == l).map_or(l, |(_, k)| *k)
+    text::re_fold(lower(c))
 }
 
-/// `set` with the fold of each member of its ranges added, so testing
-/// the fold of a character finds a member that folds as it does (`[K]`
-/// with the Kelvin sign, `[i]` with `ı`). Wide ranges are left as they
-/// are: they hold their own folds.
-fn fold_set(set: &Set) -> Set {
-    let mut items = set.items.clone();
-    for item in &set.items {
-        let Item::Range(lo, hi) = *item else { continue };
-        if u32::from(hi) - u32::from(lo) > 0x1000 {
-            continue;
-        }
-        let mut run: Option<(char, char)> = None;
-        for c in (lo..=hi).filter(|&c| fold(c) != c) {
-            let f = fold(c);
-            run = match run {
-                Some((a, b)) if u32::from(f) == u32::from(b) + 1 => Some((a, f)),
-                Some((a, b)) => {
-                    items.push(Item::Range(a, b));
-                    Some((f, f))
-                }
-                None => Some((f, f)),
-            };
-        }
-        items.extend(run.map(|(a, b)| Item::Range(a, b)));
+/// The simple uppercase: `c` itself when its mapping is several
+/// characters (`ß`), as in CPython.
+fn upper(c: char) -> char {
+    let mut u = c.to_uppercase();
+    match (u.next(), u.next()) {
+        (Some(one), None) => one,
+        _ => c,
     }
-    Set {
-        items,
-        ..set.clone()
-    }
+}
+
+/// Whether `hit` holds for a character `re.I` treats as the same as
+/// `t`: its fold, that one's uppercase, or one of the irregular rest.
+fn same_case(t: char, hit: impl Fn(char) -> bool) -> bool {
+    let f = fold(t);
+    hit(f) || hit(upper(f)) || text::re_extra_hit(f, hit)
 }
 
 fn span_text(text: &[char], span: Option<(usize, usize)>) -> String {
@@ -483,7 +444,6 @@ fn span_text(text: &[char], span: Option<(usize, usize)>) -> String {
 
 struct Compiler {
     insts: Vec<Inst>,
-    sets: Vec<Set>,
     slots: usize,
     icase: bool,
     /// Nodes compiled so far, which nested counts like `(a{0}){65535}`
@@ -519,9 +479,7 @@ impl Compiler {
                 self.push(Inst::Any)?;
             }
             Node::Set(s) => {
-                let s = if self.icase { fold_set(s) } else { s.clone() };
-                self.sets.push(s);
-                self.push(Inst::Set(self.sets.len() - 1))?;
+                self.push(Inst::Set(Rc::clone(s)))?;
             }
             Node::Assert(a) => {
                 self.push(Inst::Assert(*a))?;
@@ -1001,15 +959,29 @@ mod tests {
 
     #[test]
     fn icase_sets_use_cpythons_case_classes() {
+        // Each row was checked against CPython 3.13 for every code point.
         let hit = |pat: &str, t: &str| {
             let p = Pattern::new(pat, true).unwrap();
             p.find(&chars(t), 0, Mode::Full, false).unwrap().is_some()
         };
-        assert!(hit("[i]", "\u{131}"));
-        assert!(hit("[\u{212a}]", "k"));
-        assert!(hit("[a-z]", "\u{212a}"));
-        assert!(!hit("[S]", "\u{df}"));
-        assert!(hit("[^S]", "\u{df}"));
+        for (pat, t, want) in [
+            ("[i]", "\u{131}", true),
+            ("[\u{212a}]", "k", true),
+            ("[a-z]", "\u{212a}", true),
+            ("[\u{1000}-\u{212a}]", "k", true),
+            ("[\u{1000}-\u{212a}]", "K", true),
+            ("[^\u{1000}-\u{212a}]", "k", false),
+            ("[^\u{1000}-\u{212a}]", "a", true),
+            ("[S]", "\u{df}", false),
+            ("[^S]", "\u{df}", true),
+            ("[\u{432}]", "\u{1c80}", true),
+            ("[\u{1c80}]", "\u{412}", true),
+            ("[\u{1c5}]", "\u{1c6}", true),
+            ("\u{1c80}", "\u{412}", true),
+            ("[\u{3c3}]", "\u{3c2}", true),
+        ] {
+            assert_eq!(hit(pat, t), want, "{pat:?} on {t:?}");
+        }
     }
 
     #[test]

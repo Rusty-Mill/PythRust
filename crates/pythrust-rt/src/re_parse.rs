@@ -4,6 +4,7 @@
 //! file. Positions count code points (D49).
 
 use std::fmt;
+use std::rc::Rc;
 
 /// An invalid or unsupported pattern: CPython's `re.error`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +75,7 @@ pub enum Node {
     Empty,
     Char(char),
     Any,
-    Set(Set),
+    Set(Rc<Set>),
     Assert(Assert),
     /// A group, with its capture number when it captures.
     Group(Box<Node>, Option<usize>),
@@ -174,7 +175,7 @@ impl Parser {
         match c {
             '(' => self.group(at, depth),
             ')' => Err(ReError::at("unbalanced parenthesis", at)),
-            '[' => self.set(at).map(Node::Set),
+            '[' => self.set(at).map(|s| Node::Set(Rc::new(s))),
             '.' => Ok(Node::Any),
             '^' => Ok(Node::Assert(Assert::Start)),
             '$' => Ok(Node::Assert(Assert::End)),
@@ -300,10 +301,10 @@ impl Parser {
         };
         self.i += 1;
         let class = |item| {
-            Node::Set(Set {
+            Node::Set(Rc::new(Set {
                 negate: false,
                 items: vec![item],
-            })
+            }))
         };
         Ok(match c {
             'd' | 'D' => class(Item::Digit(c == 'D')),

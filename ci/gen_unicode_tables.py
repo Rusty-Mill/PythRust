@@ -1,5 +1,6 @@
 """Generate crates/pythrust-rt/src/unicode.rs: the code points CPython's
-`str.isalpha`, `isdigit`, `isdecimal` and `isalnum` accept (D238, D252).
+`str.isalpha`, `isdigit`, `isdecimal` and `isalnum` accept (D238, D252),
+and what `re.I` adds to a simple lowercase (D252).
 
     python ci/gen_unicode_tables.py          # rewrite the file
     python ci/gen_unicode_tables.py --check  # fail if it differs
@@ -13,6 +14,9 @@ refuses to run.
 import pathlib
 import sys
 import unicodedata
+
+import _sre
+from re._casefix import _EXTRA_CASES
 
 VERSION = "15.1.0"
 OUT = pathlib.Path(__file__).resolve().parent.parent / "crates/pythrust-rt/src/unicode.rs"
@@ -37,6 +41,61 @@ def ranges(predicate) -> list[tuple[int, int]]:
     return runs
 
 
+def folds() -> dict[int, int]:
+    """CPython's extra case equivalences as lowercase -> the least
+    lowercase of its group (what `re.I` compares)."""
+    parent: dict[int, int] = {}
+
+    def find(x: int) -> int:
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for lower, others in _EXTRA_CASES.items():
+        for other in others:
+            parent[find(other)] = find(lower)
+    groups: dict[int, list[int]] = {}
+    for x in list(parent):
+        groups.setdefault(find(x), []).append(x)
+    return {x: min(g) for g in groups.values() for x in g if x != min(g)}
+
+
+def simple_upper(cp: int) -> int:
+    """`str.upper` when it is one character, else the character."""
+    up = chr(cp).upper()
+    return ord(up) if len(up) == 1 else cp
+
+
+def case_extras(fold: dict[int, int]) -> list[tuple[int, int]]:
+    """(f, c) for each `c` below U+20000 that `re.I` matches to `f` and
+    that is neither `f` nor its simple uppercase."""
+    out = []
+    for cp in range(0x20000):
+        lower = _sre.unicode_tolower(cp)
+        f = fold.get(lower, lower)
+        if f != cp and cp != simple_upper(f):
+            out.append((f, cp))
+    return sorted(out)
+
+
+def render_case(out: list[str]) -> None:
+    fold = folds()
+    for name, doc, pairs in [
+            ("FOLDS", "a lowercase `re.I` folds to another, and to which", sorted(fold.items())),
+            ("CASE_EXTRAS", "(f, c): `c` is `re.I`-equal to `f` but neither `f` nor its "
+             "simple uppercase", case_extras(fold))]:
+        out += [f"/// {doc} (Unicode {VERSION}).", "#[rustfmt::skip]",
+                f"pub(crate) static {name}: [(u32, u32); {len(pairs)}] = ["]
+        row: list[str] = []
+        for a, b in pairs:
+            row.append(f"(0x{a:x}, 0x{b:x}),")
+            if len(" ".join(row)) > 80:
+                out.append("    " + " ".join(row))
+                row = []
+        out += (["    " + " ".join(row)] if row else []) + ["];", ""]
+
+
 def render() -> str:
     """The text of unicode.rs."""
     if unicodedata.unidata_version != VERSION:
@@ -56,6 +115,7 @@ def render() -> str:
                 out.append("    " + " ".join(row))
                 row = []
         out += (["    " + " ".join(row)] if row else []) + ["];", ""]
+    render_case(out)
     return "\n".join(out).rstrip("\n") + "\n"
 
 

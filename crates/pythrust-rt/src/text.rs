@@ -137,6 +137,28 @@ pub fn is_alnum_char(c: char) -> bool {
     in_table(&unicode::ALNUM, c)
 }
 
+/// What `re.I` compares for the simple lowercase `l`: CPython's extra
+/// equivalences fold it to the least of its group (D252).
+pub fn re_fold(l: char) -> char {
+    for &(from, to) in &unicode::FOLDS {
+        if from == u32::from(l) {
+            return char::from_u32(to).unwrap_or(l);
+        }
+    }
+    l
+}
+
+/// Whether `hit` holds for a character `re.I` treats as the fold `f`
+/// that is neither `f` nor its simple uppercase (D252).
+pub fn re_extra_hit(f: char, hit: impl Fn(char) -> bool) -> bool {
+    for &(rep, c) in &unicode::CASE_EXTRAS {
+        if rep == u32::from(f) && char::from_u32(c).is_some_and(&hit) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Where `ljust`, `rjust` and `center` put the text in the field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {

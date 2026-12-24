@@ -1,0 +1,33 @@
+# re.I on sets (D252): a set matches a character that CPython's case
+# rules equate with one of its members, also from a wide range and when
+# negated.
+import re
+
+
+def hits(pattern: str, text: str) -> str:
+    p = re.compile(pattern, re.I)
+    out = ""
+    for ch in text:
+        out += "1" if p.fullmatch(ch) is not None else "0"
+    return out
+
+
+chars = "kKaA\u212a\u0131iIsS\u017f\u00df\u1e9e\u03c3\u03c2\u03a3\u0412\u0432\u1c80\u01c4\u01c5\u01c6"
+for pat in [
+    "[a-z]",
+    "[k]",
+    "[\u212a]",
+    "[i]",
+    "[\u0131]",
+    "[S]",
+    "[\u00df]",
+    "[\u0432]",
+    "[\u1c80]",
+    "[\u01c5]",
+    "[\u03c3]",
+    "[\u1000-\u212a]",
+    "[^\u1000-\u212a]",
+    "[^a]",
+    "\u03c2",
+]:
+    print(hits(pat, chars))

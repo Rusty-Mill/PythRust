@@ -550,6 +550,7 @@ const NATIVE: &[&str] = &[
     "re_compile",
     "re_error",
     "re_alias",
+    "re_icase_sets",
     "with_open_read",
     "with_object",
     "sort_key",
