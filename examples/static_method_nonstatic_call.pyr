@@ -1,0 +1,13 @@
+# deviation: D147: calling a method through its class is not supported yet; CPython runs it.
+# expect-error: `Box` is a record, not a value
+# expect-exit: 1
+class Box:
+    def __init__(self, n: int):
+        self.n = n
+
+    def get(self) -> int:
+        return self.n
+
+
+b = Box(3)
+print(Box.get(b))

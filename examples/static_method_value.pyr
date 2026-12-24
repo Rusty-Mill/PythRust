@@ -1,0 +1,17 @@
+# deviation: D267, D190: a static method is not a value yet; CPython allows `f = P.m`.
+# expect-error: `Point` is a record, not a value
+# expect-exit: 1
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Point:
+    x: int
+
+    @staticmethod
+    def add(a: int, b: int) -> int:
+        return a + b
+
+
+f = Point.add
+print(f(1, 2))

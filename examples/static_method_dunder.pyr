@@ -1,0 +1,13 @@
+# deviation: D267: a dunder method cannot be static; CPython runs it.
+# expect-error: `__repr__` cannot be a static method
+# expect-exit: 1
+class Box:
+    def __init__(self, n: int):
+        self.n = n
+
+    @staticmethod
+    def __repr__() -> str:
+        return "box"
+
+
+print(Box(1))

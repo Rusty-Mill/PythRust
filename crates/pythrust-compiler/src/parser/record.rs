@@ -6,6 +6,9 @@
 //! [`method_name`]) right after the record, its `self` annotated `P`, so
 //! every later stage sees an ordinary function.
 
+use std::collections::BTreeSet;
+
+use super::closure::{expr_mut, walk_mut};
 use super::{error, Parser};
 use crate::ast::{
     method_name, Expr, ExprKind, Field, FuncDef, Ident, LocalModule, Module, ParamMode, RecordDef,
@@ -22,11 +25,16 @@ use crate::token::TokenKind;
 const SPELLING: &str =
     "write `@dataclass` or `@dataclass(frozen=True)`; other spellings are not supported yet";
 
+/// D267's error for `@staticmethod` anywhere but on a class's method.
+pub(super) const STATIC_OUTSIDE: &str = "`@staticmethod` applies only to a method in a class body";
+
 /// What a record's body holds, gathered member by member.
 #[derive(Default)]
 pub(super) struct Body {
     pub fields: Vec<Field>,
     pub methods: Vec<FuncDef>,
+    /// The names of the methods under `@staticmethod` (D267).
+    pub statics: Vec<String>,
 }
 
 impl Body {
@@ -57,6 +65,7 @@ impl Parser<'_> {
         let span = self.span_from(start);
         let record = RecordDef {
             name: name.clone(),
+            statics: statics(&body),
             fields: body.fields,
             methods: body.methods.iter().map(|m| m.name.clone()).collect(),
             kind: match frozen {
@@ -65,12 +74,34 @@ impl Parser<'_> {
             },
             span,
         };
-        let methods = body.methods.into_iter().map(|m| method(&name, m));
+        let statics = body.statics;
+        let methods = body.methods.into_iter().map(|m| method(&name, &statics, m));
         let first = Stmt {
             kind: StmtKind::Record(record),
             span,
         };
         Ok(std::iter::once(first).chain(methods).collect())
+    }
+
+    /// The decorator line before a method, if any: `@staticmethod`
+    /// alone (D267), whether the method is static. Any other decorator,
+    /// or two, is a named error (D131, D149).
+    pub(super) fn method_decorator(&mut self) -> Result<bool> {
+        if !self.at(&TokenKind::At) {
+            return Ok(false);
+        }
+        let at = self.tok(0).span;
+        let fixed = matches!(&self.tok(1).kind, TokenKind::Name(n) if n == "staticmethod")
+            && self.tok(2).kind == TokenKind::Newline
+            && matches!(self.tok(3).kind, TokenKind::Def | TokenKind::Temper);
+        if !fixed {
+            let msg = "decorators on methods are not supported yet";
+            return Err(error(at, msg));
+        }
+        (0..3).for_each(|_| {
+            self.bump();
+        });
+        Ok(true)
     }
 
     /// The decorator line before `class`: `@dataclass(frozen=True)`, or
@@ -79,6 +110,9 @@ impl Parser<'_> {
     fn decorator(&mut self) -> Result<bool> {
         let at = self.expect(&TokenKind::At)?.span;
         let name = self.expect_name("a decorator name")?;
+        if name.name == "staticmethod" {
+            return Err(error(at.merge(name.span), STATIC_OUTSIDE));
+        }
         if name.name != "dataclass" {
             let msg = "decorators are not supported yet, except `@dataclass(frozen=True)` \
                        on a class";
@@ -157,20 +191,19 @@ impl Parser<'_> {
                 self.expect(&TokenKind::Newline)?;
                 Ok(())
             }
-            TokenKind::Def | TokenKind::Temper => {
+            TokenKind::Def | TokenKind::Temper | TokenKind::At => {
+                let is_static = self.method_decorator()?;
                 let def = self.nested(|p| p.func_head(|p| p.expect_name("a method name")))?;
                 let kind = if frozen {
                     RecordKind::Frozen
                 } else {
                     RecordKind::Data
                 };
-                check_method(record, kind, &def, body)?;
+                check_method(record, kind, is_static, &def, body)?;
+                body.statics
+                    .extend(is_static.then(|| def.name.name.clone()));
                 body.methods.push(def);
                 Ok(())
-            }
-            TokenKind::At => {
-                let msg = "decorators on methods are not supported yet";
-                Err(error(tok.span, msg))
             }
             TokenKind::Name(_) if self.tok(1).kind == TokenKind::Colon => {
                 let field = self.field()?;
@@ -255,11 +288,15 @@ fn check_member(name: &Ident, body: &Body, kind: RecordKind) -> Result<()> {
 pub(super) fn check_method(
     record: &Ident,
     kind: RecordKind,
+    is_static: bool,
     def: &FuncDef,
     body: &Body,
 ) -> Result<()> {
     let frozen = kind == RecordKind::Frozen;
     check_member(&def.name, body, kind)?;
+    if is_static {
+        return check_static(def);
+    }
     let Some(first) = def.params.first() else {
         let msg = format!(
             "method `{}` needs `self` as its first parameter",
@@ -354,11 +391,79 @@ fn from_self(e: &Expr) -> bool {
     }
 }
 
+/// `P.m(args)` of a static method (D267) as the call `P.m(args)` of its
+/// top-level def, whose name no source can spell: after linking, names
+/// are final, so every later stage sees an ordinary function call. Any
+/// other use of `P.m` stays what it was (D147, D190).
+pub(super) fn static_calls(module: &mut Module) {
+    let names: BTreeSet<String> = module
+        .body
+        .iter()
+        .filter_map(|s| match &s.kind {
+            StmtKind::Record(r) => Some(r),
+            _ => None,
+        })
+        .flat_map(|r| r.statics.iter().map(|m| method_name(&r.name.name, &m.name)))
+        .collect();
+    if names.is_empty() {
+        return;
+    }
+    let mut lift = |e: &mut Expr| lift_call(e, &names);
+    for s in &mut module.body {
+        match &mut s.kind {
+            StmtKind::FuncDef(f) => {
+                let defaults = f.params.iter_mut().filter_map(|p| p.default.as_mut());
+                defaults.for_each(|d| expr_mut(d, &mut lift));
+                walk_mut(&mut f.body, &mut lift);
+            }
+            _ => walk_mut(std::slice::from_mut(s), &mut lift),
+        }
+    }
+}
+
+fn lift_call(e: &mut Expr, names: &BTreeSet<String>) {
+    let ExprKind::Call { func, .. } = &mut e.kind else {
+        return;
+    };
+    let ExprKind::Attr { value, attr } = &func.kind else {
+        return;
+    };
+    let ExprKind::Name(class) = &value.kind else {
+        return;
+    };
+    let name = method_name(class, &attr.name);
+    if names.contains(&name) {
+        func.kind = ExprKind::Name(name);
+    }
+}
+
+/// The statics' names as identifiers, for the record's own list.
+pub(super) fn statics(body: &Body) -> Vec<Ident> {
+    let named = |m: &&FuncDef| body.statics.contains(&m.name.name);
+    body.methods
+        .iter()
+        .filter(named)
+        .map(|m| m.name.clone())
+        .collect()
+}
+
+/// A static method (D267) has no `self`, so none of `self`'s rules
+/// apply; a dunder is the class's own protocol, never static.
+fn check_static(def: &FuncDef) -> Result<()> {
+    let n = &def.name.name;
+    if n.starts_with("__") && n.ends_with("__") {
+        let msg = format!("`{n}` cannot be a static method");
+        return Err(error(def.name.span, msg));
+    }
+    Ok(())
+}
+
 /// Method `def` of `record` as the top-level `def` named `P.m`, `self`
-/// annotated with the record.
-pub(super) fn method(record: &Ident, mut def: FuncDef) -> Stmt {
+/// annotated with the record unless the method is static (D267).
+pub(super) fn method(record: &Ident, statics: &[String], mut def: FuncDef) -> Stmt {
+    let is_static = statics.contains(&def.name.name);
     def.name.name = method_name(&record.name, &def.name.name);
-    if let Some(slf) = def.params.first_mut() {
+    if let Some(slf) = def.params.first_mut().filter(|_| !is_static) {
         slf.annotation = Some(record_type(record, slf.name.span));
     }
     let span = def.span;

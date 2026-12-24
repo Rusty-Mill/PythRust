@@ -524,6 +524,7 @@ fn run_pythrust(source: &Path) -> Res<Run> {
 
 /// Programs the native backend must compile; it grows with the subset.
 const NATIVE: &[&str] = &[
+    "static_method",
     "listcomp",
     "listcomp_narrow",
     "listcomp_tasks",
