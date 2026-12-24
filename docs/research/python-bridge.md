@@ -12,7 +12,7 @@
 2. **Crossing (D244).** `int float bool None str bytes` cross by value; `list[T]` and `dict[K, V]` of those by copy, so the Python object is never aliased and the ownership rules (D3, D4, tasks rule 4) see no shared mutable state. Anything else is `dyn`. A value that does not match the stub at the crossing is a fatal fault (D7, amended by D257) printing CPython's `TypeError` line naming the stub, function, position and received type.
 3. **Tasks and the GIL (D245).** Python calls from tasks are serialized because the one helper process (D253) handles one request at a time (D258; no GIL is held by Pythrust); Pythrust-only work in other tasks stays parallel. A `dyn` value is not shared between tasks. Free-threaded CPython is out of the first cut.
 4. **Manifest and lock (D246).** M6e-4 un-reserves `[python]` (D31): package name to exact version, in the same strict TOML subset (no inline tables, D42/D43). `pythrust.lock` gains one section per package with version and artifact hash; `lock`, `lock --check` and the missing, stale and extra errors apply as for Rust bindings. `[pythrust]` stays reserved. The exact spelling is #1290's. How packages are fetched needs approval before any new dependency.
-5. **CI.** `ci.yml` already pins CPython 3.13 (the oracle). M6e-3 extends bridge fixtures to the Linux, macOS and Windows jobs.
+5. **CI.** `ci.yml` already pins CPython 3.13 (the oracle). M6e-3 runs bridge fixtures on the existing Linux and Windows lanes of the canonical workflow (#199); macOS is not reintroduced.
 
 ## Decided by Nano (2026-12-24)
 
@@ -37,7 +37,7 @@ All four stay, in this order. Each cites this note and changes only where marked
 | Card | Scope | Depends on |
 | --- | --- | --- |
 | #1288 M6e-2 | `dyn` in the front end and interpreter; tempered code still rejects it (D1) | none |
-| #1289 M6e-3 | `import` of a Python module, stubs, crossing check, exceptions, the subprocess helper (D253), CI fixtures on three OSes | none (Q32 working name) |
+| #1289 M6e-3 | `import` of a Python module, stubs, crossing check, exceptions, the subprocess helper (D253), CI fixtures on the Linux and Windows lanes | none (Q32 working name) |
 | #1290 M6e-4 | `[python]` table and lock sections; the fetch method | approval for the fetch method |
 | #1150 M6e-5 | M6 exit driver: logsum with `python-dateutil`, matched against CPython | all above |
 
