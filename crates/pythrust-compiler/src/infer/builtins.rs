@@ -162,6 +162,7 @@ impl Checker {
         let (min, max, result) = match f {
             StdFn::Argv => (0, 0, strs()),
             StdFn::Stdout | StdFn::Stderr => (0, 0, Type::file(Kind::TextWriter)),
+            StdFn::Stdin => (0, 0, Type::file(Kind::TextReader)),
             StdFn::Listdir => (0, 1, strs()),
             StdFn::Join => (1, usize::MAX, Type::Str),
             StdFn::Isdir | StdFn::Isfile | StdFn::Islink => (1, 1, Type::Bool),

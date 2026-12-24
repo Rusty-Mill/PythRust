@@ -272,7 +272,7 @@ impl Checker {
             }
         }
         if let (ExprKind::Name(n), "close") = (&value.kind, name) {
-            if matches!(n.as_str(), "sys.stdout" | "sys.stderr") {
+            if matches!(n.as_str(), "sys.stdout" | "sys.stderr" | "sys.stdin") {
                 let msg = format!("closing `{n}` is not supported yet");
                 return Err(error(attr.span, msg));
             }

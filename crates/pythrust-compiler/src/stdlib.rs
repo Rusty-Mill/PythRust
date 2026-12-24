@@ -34,6 +34,7 @@ pub const MODULES: &[ModuleDef] = &[
             ("sys.argv", StdFn::Argv),
             ("sys.stdout", StdFn::Stdout),
             ("sys.stderr", StdFn::Stderr),
+            ("sys.stdin", StdFn::Stdin),
         ],
         funcs: &[StdFn::Exit],
     },
@@ -80,6 +81,8 @@ pub enum StdFn {
     Stdout,
     /// `sys.stderr`'s value (D232): the text writer over standard error.
     Stderr,
+    /// `sys.stdin`'s value (D233): the text reader over standard input.
+    Stdin,
     /// `sys.exit(code)` (D231): only as a statement, which the parser
     /// rewrites to `raise SystemExit(code)`.
     Exit,
@@ -212,10 +215,11 @@ pub enum StdFn {
 }
 
 impl StdFn {
-    pub const ALL: [StdFn; 57] = [
+    pub const ALL: [StdFn; 58] = [
         StdFn::Argv,
         StdFn::Stdout,
         StdFn::Stderr,
+        StdFn::Stdin,
         StdFn::Exit,
         StdFn::Listdir,
         StdFn::Join,
@@ -280,6 +284,7 @@ impl StdFn {
             StdFn::Argv => "sys.__argv__",
             StdFn::Stdout => "sys.__stdout__",
             StdFn::Stderr => "sys.__stderr__",
+            StdFn::Stdin => "sys.__stdin__",
             StdFn::Exit => "sys.exit",
             StdFn::Listdir => "os.listdir",
             StdFn::Join => "os.path.join",
@@ -434,6 +439,7 @@ impl StdFn {
             StdFn::Argv
             | StdFn::Stdout
             | StdFn::Stderr
+            | StdFn::Stdin
             | StdFn::Exit
             | StdFn::Join
             | StdFn::Isdir
@@ -710,7 +716,13 @@ mod tests {
         let sys = module("sys").map(ModuleDef::names);
         assert_eq!(
             sys,
-            Some(vec!["sys.argv", "sys.exit", "sys.stderr", "sys.stdout"])
+            Some(vec![
+                "sys.argv",
+                "sys.exit",
+                "sys.stderr",
+                "sys.stdin",
+                "sys.stdout"
+            ])
         );
         assert!(module("os.path").is_none());
         let Some(sys) = module("sys") else {

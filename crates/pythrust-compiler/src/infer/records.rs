@@ -10,8 +10,8 @@
 use std::collections::BTreeSet;
 
 use crate::ast::{
-    method_name, source_name, unqualified, Arg, Expr, Ident, Module, RecordDef, RecordKind,
-    StmtKind,
+    method_name, source_name, unqualified, Arg, Expr, ExprKind, Ident, Module, RecordDef,
+    RecordKind, StmtKind,
 };
 use crate::diag::Result;
 use crate::span::Span;
@@ -140,6 +140,10 @@ impl Checker {
     /// `value.attr`, read: a field of a record.
     pub(super) fn field(&mut self, value: &Expr, attr: &Ident) -> Result<Type> {
         let receiver = self.expr(value)?;
+        if matches!(&value.kind, ExprKind::Name(n) if n == "sys.stdin") && attr.name == "buffer" {
+            let msg = "`sys.stdin.buffer` is not supported yet".to_string();
+            return Err(error(attr.span, msg));
+        }
         let record = self.owner(&receiver, attr, |r| r.field(&attr.name).is_some())?;
         let found = self.records.get(&record).and_then(|r| r.field(&attr.name));
         match found {

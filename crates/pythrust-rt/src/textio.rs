@@ -189,6 +189,8 @@ enum Io {
     Stdout,
     /// `sys.stderr` (D232): written through, never buffered.
     Stderr,
+    /// `sys.stdin` (D233): read from the process's stdin.
+    Stdin(io::Stdin, Decoder),
 }
 
 /// CPython's message for an operation on a closed file of `mode`.
@@ -232,6 +234,16 @@ impl File {
         }
     }
 
+    /// `sys.stdin`, a text reader.
+    pub fn std_in() -> File {
+        File {
+            name: "<stdin>".into(),
+            mode: Mode::R,
+            encoding: "utf-8".into(),
+            io: Some(Io::Stdin(io::stdin(), stdin_decoder())),
+        }
+    }
+
     /// The kind of file it is.
     pub fn kind(&self) -> Kind {
         self.mode.kind()
@@ -252,10 +264,11 @@ impl File {
     }
 
     /// The reader `op` reads with, or why there is none.
-    fn reader(&mut self, op: &str) -> Result<(&mut fs::File, &mut Decoder), FileError> {
+    fn reader(&mut self, op: &str) -> Result<(&mut dyn Read, &mut Decoder), FileError> {
         let kind = self.kind();
         match &mut self.io {
             Some(Io::Read(file, decoder)) => Ok((file, decoder)),
+            Some(Io::Stdin(stdin, decoder)) => Ok((stdin, decoder)),
             _ => Err(closed(kind, op)),
         }
     }
@@ -272,9 +285,9 @@ impl File {
     /// `f.read()`: the rest of the file.
     pub fn read(&mut self) -> Result<Data, FileError> {
         let text = self.kind().is_text();
-        let (file, decoder) = self.reader("read")?;
+        let (mut file, decoder) = self.reader("read")?;
         if text {
-            return Ok(Data::Text(decoder.read_all(file)?));
+            return Ok(Data::Text(decoder.read_all(&mut file)?));
         }
         let mut data = Vec::new();
         file.read_to_end(&mut data)?;
@@ -283,8 +296,8 @@ impl File {
 
     /// `f.readline()` of a text file: `""` at the end.
     pub fn readline(&mut self) -> Result<String, FileError> {
-        let (file, decoder) = self.reader("readline")?;
-        Ok(decoder.readline(file)?)
+        let (mut file, decoder) = self.reader("readline")?;
+        Ok(decoder.readline(&mut file)?)
     }
 
     /// `f.write(s)` of a text file: how many code points it wrote.
@@ -329,10 +342,21 @@ impl File {
     }
 
     /// `f.close()`: flushes a writer, then closes; closing again does
-    /// nothing. The file is closed even when the flush fails.
-    pub fn close(&mut self) -> io::Result<()> {
+    /// nothing. The file is closed even when the flush fails. A standard
+    /// stream stays open and valid: closing one is refused, whatever name
+    /// reached it (D232, D233).
+    pub fn close(&mut self) -> Result<(), FileError> {
+        let refusal = match &self.io {
+            Some(Io::Stdout) => Some("closing `sys.stdout` is not supported yet"),
+            Some(Io::Stderr) => Some("closing `sys.stderr` is not supported yet"),
+            Some(Io::Stdin(..)) => Some("closing `sys.stdin` is not supported yet"),
+            _ => None,
+        };
+        if let Some(message) = refusal {
+            return Err(FileError::Closed(message));
+        }
         match self.io.take() {
-            Some(Io::Write(mut w)) => w.flush(),
+            Some(Io::Write(mut w)) => Ok(w.flush()?),
             _ => Ok(()),
         }
     }
@@ -366,6 +390,11 @@ pub struct Decoder {
     text: String,
     cr: bool,
     eof: bool,
+    /// Newlines stay as read: CPython's `sys.stdin` off Windows.
+    raw: bool,
+    /// A fill takes what one read gives instead of a whole chunk, so a
+    /// line from a terminal or an open pipe returns when it arrives.
+    short_reads: bool,
 }
 
 impl Decoder {
@@ -399,7 +428,10 @@ impl Decoder {
         let mut raw = std::mem::take(&mut self.pending);
         let start = raw.len();
         raw.resize(start + CHUNK, 0);
-        let got = read_full(src, &mut raw[start..])?;
+        let got = match self.short_reads {
+            true => read_some(src, &mut raw[start..])?,
+            false => read_full(src, &mut raw[start..])?,
+        };
         raw.truncate(start + got);
         let last = got == 0;
         self.eof = last;
@@ -412,6 +444,10 @@ impl Decoder {
     /// Appends decoded `s` with `"\r\n"` and `"\r"` read as `"\n"`. A
     /// `"\r"` ending `s` waits for the next piece unless `last`.
     fn push(&mut self, s: &str, last: bool) {
+        if self.raw {
+            self.text.push_str(s);
+            return;
+        }
         let mut s = match std::mem::take(&mut self.cr) {
             true => format!("\r{s}"),
             false => s.to_string(),
@@ -422,6 +458,27 @@ impl Decoder {
         }
         self.text
             .push_str(&s.replace("\r\n", "\n").replace('\r', "\n"));
+    }
+}
+
+/// `sys.stdin`'s decoder: CPython reads standard input with universal
+/// newlines on Windows only, and as written elsewhere (D94, D233).
+fn stdin_decoder() -> Decoder {
+    Decoder {
+        raw: !cfg!(windows),
+        short_reads: true,
+        ..Decoder::default()
+    }
+}
+
+/// One read of `src` into `buf`, retried when interrupted: how many bytes
+/// it gave, 0 at the end.
+fn read_some(src: &mut impl Read, buf: &mut [u8]) -> io::Result<usize> {
+    loop {
+        match src.read(buf) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            other => return other,
+        }
     }
 }
 
@@ -503,6 +560,13 @@ pub fn is_utf8(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn raw_decoder() -> Decoder {
+        Decoder {
+            raw: true,
+            ..Decoder::default()
+        }
+    }
 
     fn lines(data: &[u8]) -> Vec<String> {
         let (mut d, mut src) = (Decoder::default(), data);
@@ -668,6 +732,83 @@ mod tests {
                 .map_err(|e| e.kind());
             assert_eq!(kind, Err(io::ErrorKind::IsADirectory), "{m:?}");
         }
+    }
+
+    #[test]
+    fn a_raw_decoder_keeps_carriage_returns() {
+        let (mut d, mut src) = (raw_decoder(), &b"a\r\nb\rc\nd"[..]);
+        let mut got = Vec::new();
+        loop {
+            match d.readline(&mut src) {
+                Ok(l) if l.is_empty() => break,
+                Ok(l) => got.push(l),
+                Err(e) => panic!("{e:?}"),
+            }
+        }
+        assert_eq!(got, ["a\r\n", "b\rc\n", "d"]);
+        let (mut d, mut src) = (raw_decoder(), &b"x\r\ny\r"[..]);
+        assert_eq!(d.read_all(&mut src).ok().as_deref(), Some("x\r\ny\r"));
+    }
+
+    /// A source that gives its bytes once, then fails the test if read
+    /// again: a producer still waiting for the consumer.
+    struct Once(Option<&'static [u8]>);
+
+    impl Read for Once {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let data = self.0.take().expect("read again before the line returned");
+            buf[..data.len()].copy_from_slice(data);
+            Ok(data.len())
+        }
+    }
+
+    #[test]
+    fn stdin_returns_a_line_without_waiting_for_a_full_chunk() {
+        let mut d = stdin_decoder();
+        let mut src = Once(Some(b"hi\nrest"));
+        assert_eq!(d.readline(&mut src).ok().as_deref(), Some("hi\n"));
+        // A multibyte character split across two reads still decodes whole.
+        let mut d = stdin_decoder();
+        let (a, b) = "é\n".as_bytes().split_at(1);
+        let mut parts = vec![a, b].into_iter();
+        struct Parts<I>(I);
+        impl<I: Iterator<Item = &'static [u8]>> Read for Parts<I> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let data = self.0.next().unwrap_or(&[]);
+                buf[..data.len()].copy_from_slice(data);
+                Ok(data.len())
+            }
+        }
+        let mut src = Parts(std::iter::from_fn(|| parts.next()));
+        assert_eq!(d.readline(&mut src).ok().as_deref(), Some("é\n"));
+    }
+
+    #[test]
+    fn a_standard_stream_refuses_to_close_and_stays_open() {
+        for (mut file, name) in [
+            (File::std_stream(false), "sys.stdout"),
+            (File::std_stream(true), "sys.stderr"),
+            (File::std_in(), "sys.stdin"),
+        ] {
+            let want = format!("closing `{name}` is not supported yet");
+            for _ in 0..2 {
+                match file.close() {
+                    Err(FileError::Closed(m)) => assert_eq!(m, want),
+                    other => panic!("{other:?}"),
+                }
+            }
+            assert!(file.io.is_some(), "{name} stays open");
+        }
+    }
+
+    #[test]
+    fn stdin_is_a_text_reader_named_for_the_stream() {
+        let stdin = File::std_in();
+        assert_eq!(stdin.kind(), Kind::TextReader);
+        assert_eq!(
+            stdin.repr(|n| format!("'{n}'")),
+            "<_io.TextIOWrapper name='<stdin>' mode='r' encoding='utf-8'>"
+        );
     }
 
     #[test]

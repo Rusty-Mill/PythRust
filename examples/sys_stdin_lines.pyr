@@ -1,0 +1,12 @@
+# stdin: 3 apples\n5 pears\n\n2 plums\n
+import sys
+
+total = 0
+count = 0
+for line in sys.stdin:
+    count += 1
+    words = line.split()
+    if len(words) == 0:
+        continue
+    total += int(words[0])
+print(count, total)

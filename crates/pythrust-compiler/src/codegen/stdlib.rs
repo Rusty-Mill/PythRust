@@ -52,12 +52,15 @@ impl FnGen<'_, '_, '_> {
                 let (desc, len) = self.descriptor(ty)?;
                 self.call_rt_value(Rt::Argv, &[desc, len])
             }
-            (StdFn::Stdout | StdFn::Stderr, []) => {
-                let err = self
-                    .b
-                    .ins()
-                    .iconst(types::I8, i64::from(f == StdFn::Stderr));
-                self.call_rt_value(Rt::StdStream, &[err])
+            (StdFn::Stdout | StdFn::Stderr | StdFn::Stdin, []) => {
+                // `pt_std_stream`'s argument: 0 stdout, 1 stderr, 2 stdin.
+                let which = match f {
+                    StdFn::Stdout => 0,
+                    StdFn::Stderr => 1,
+                    _ => 2,
+                };
+                let which = self.b.ins().iconst(types::I8, which);
+                self.call_rt_value(Rt::StdStream, &[which])
             }
             (StdFn::Listdir, [p]) => {
                 let (desc, len) = self.descriptor(ty)?;

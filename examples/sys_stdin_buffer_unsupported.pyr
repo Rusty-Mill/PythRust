@@ -1,0 +1,6 @@
+# deviation: D233: `sys.stdin.buffer` is not supported yet; CPython has it.
+# expect-exit: 1
+# expect-error: `sys.stdin.buffer` is not supported yet
+import sys
+
+data = sys.stdin.buffer.read()

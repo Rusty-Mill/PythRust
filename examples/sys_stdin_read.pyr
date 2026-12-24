@@ -1,0 +1,7 @@
+# stdin: alpha\nbeta\ngamma\n
+import sys
+
+text = sys.stdin.read()
+print(len(text))
+print(text.split("\n"))
+print([sys.stdin.read()])
