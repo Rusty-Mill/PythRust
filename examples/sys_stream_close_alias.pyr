@@ -1,0 +1,9 @@
+# deviation: D232: closing `sys.stderr` through an alias is refused when it runs ("closing `sys.stderr` is not supported yet", a `ValueError`) and the stream stays open; CPython closes it.
+import sys
+
+err = sys.stderr
+try:
+    err.close()
+except ValueError as e:
+    print(e)
+print("still open", err.write("x\n"))

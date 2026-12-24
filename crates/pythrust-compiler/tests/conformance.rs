@@ -2443,6 +2443,70 @@ fn sys_stdin_newlines_match_cpython() -> Res<()> {
     Ok(())
 }
 
+/// Standard input is read as it arrives: a program answers a complete
+/// line while its producer still holds the pipe open and waits for that
+/// answer, in `run` and in the built binary (D233). Reading a full chunk
+/// first would leave both waiting, and the first reply would time out.
+#[test]
+fn sys_stdin_answers_a_line_before_its_producer_closes() -> Res<()> {
+    build_runtime()?;
+    let dir = scratch("stdin_lines_arrive")?;
+    let src = "import sys\n\nfirst = sys.stdin.readline()\nprint(\"got\", first.strip())\n\
+               sys.stdout.flush()\nfor line in sys.stdin:\n    print(\"then\", line.strip())\n";
+    let exe = native_case(&dir, "answer", src)?;
+    let source = exe.with_extension("pyr");
+    let mut run_cmd = Command::new(pythrust_bin()?);
+    run_cmd.arg("run").arg(&source);
+    converse(&mut run_cmd)?;
+    converse(&mut Command::new(&exe))?;
+    dir.pass();
+    Ok(())
+}
+
+/// Drives `cmd` over pipes: sends a line, waits for its reply while the
+/// pipe stays open, sends another, closes, and checks the rest.
+fn converse(cmd: &mut Command) -> Res<()> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::mpsc;
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("cannot run {cmd:?}: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("stdin not captured")?;
+    let stdout = child.stdout.take().ok_or("stdout not captured")?;
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            if tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let next = |what: &str| -> Res<String> {
+        match rx.recv_timeout(TIMEOUT) {
+            Ok(Ok(line)) => Ok(line),
+            Ok(Err(e)) => Err(format!("{what}: {e}")),
+            Err(_) => Err(format!("{what}: no reply while the pipe stayed open")),
+        }
+    };
+    let outcome = (|| -> Res<()> {
+        stdin.write_all(b"one\n").map_err(|e| e.to_string())?;
+        stdin.flush().map_err(|e| e.to_string())?;
+        assert_eq!(next("first line")?, "got one");
+        stdin.write_all(b"two\n").map_err(|e| e.to_string())?;
+        drop(stdin);
+        assert_eq!(next("second line")?, "then two");
+        Ok(())
+    })();
+    if outcome.is_err() {
+        let _ = child.kill();
+    }
+    child.wait().map_err(|e| e.to_string())?;
+    outcome
+}
+
 /// Every exit flushes the files open for writing (D98): an uncaught
 /// exception, as CPython, and a fatal fault, which CPython has none of
 /// here (it promotes to a bigint), so `run` and native agree alone.

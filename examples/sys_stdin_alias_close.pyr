@@ -1,10 +1,11 @@
+# deviation: D233: closing `sys.stdin` through an alias is refused when it runs ("closing `sys.stdin` is not supported yet", a `ValueError`) and the stream stays open; CPython closes it.
 # stdin: kept
 import sys
 
 stream = sys.stdin
 print([stream.read()])
-stream.close()
 try:
-    stream.read()
-except ValueError:
-    print("closed")
+    stream.close()
+except ValueError as e:
+    print(e)
+print([stream.read()])

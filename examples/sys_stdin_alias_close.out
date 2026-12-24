@@ -1,2 +1,3 @@
 ['kept']
-closed
+closing `sys.stdin` is not supported yet
+['']

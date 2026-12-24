@@ -142,7 +142,7 @@ pub(super) fn file_call<'m>(
         (Name::Write, [Value::Str(s)]) => file.write_text_with(s, out).map(count),
         (Name::Write, [Value::Bytes(b)]) => file.write_bytes(b).map(count),
         (Name::Flush, []) => file.flush_with(out).map(|()| Value::None),
-        (Name::Close, []) => file.close().map(|()| Value::None).map_err(FileError::Os),
+        (Name::Close, []) => file.close().map(|()| Value::None),
         _ => {
             let msg = format!("internal: file method `{}` here", name.as_str());
             return Err(rt_err(span, msg).into());

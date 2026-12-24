@@ -527,7 +527,7 @@ pub unsafe extern "C" fn pt_file_close(
 ) {
     // SAFETY: guaranteed by the caller.
     let (f, at) = unsafe { file_site(f, head, head_len, tail, tail_len) };
-    on_file(f, at, |file| file.close().map_err(FileError::Os));
+    on_file(f, at, |file| file.close());
 }
 
 /// The dialect of one-character strings `delim` and `quote`; inference

@@ -342,10 +342,21 @@ impl File {
     }
 
     /// `f.close()`: flushes a writer, then closes; closing again does
-    /// nothing. The file is closed even when the flush fails.
-    pub fn close(&mut self) -> io::Result<()> {
+    /// nothing. The file is closed even when the flush fails. A standard
+    /// stream stays open and valid: closing one is refused, whatever name
+    /// reached it (D232, D233).
+    pub fn close(&mut self) -> Result<(), FileError> {
+        let refusal = match &self.io {
+            Some(Io::Stdout) => Some("closing `sys.stdout` is not supported yet"),
+            Some(Io::Stderr) => Some("closing `sys.stderr` is not supported yet"),
+            Some(Io::Stdin(..)) => Some("closing `sys.stdin` is not supported yet"),
+            _ => None,
+        };
+        if let Some(message) = refusal {
+            return Err(FileError::Closed(message));
+        }
         match self.io.take() {
-            Some(Io::Write(mut w)) => w.flush(),
+            Some(Io::Write(mut w)) => Ok(w.flush()?),
             _ => Ok(()),
         }
     }
@@ -770,6 +781,24 @@ mod tests {
         }
         let mut src = Parts(std::iter::from_fn(|| parts.next()));
         assert_eq!(d.readline(&mut src).ok().as_deref(), Some("é\n"));
+    }
+
+    #[test]
+    fn a_standard_stream_refuses_to_close_and_stays_open() {
+        for (mut file, name) in [
+            (File::std_stream(false), "sys.stdout"),
+            (File::std_stream(true), "sys.stderr"),
+            (File::std_in(), "sys.stdin"),
+        ] {
+            let want = format!("closing `{name}` is not supported yet");
+            for _ in 0..2 {
+                match file.close() {
+                    Err(FileError::Closed(m)) => assert_eq!(m, want),
+                    other => panic!("{other:?}"),
+                }
+            }
+            assert!(file.io.is_some(), "{name} stays open");
+        }
     }
 
     #[test]
