@@ -2649,7 +2649,10 @@ main()
         .args(["-I", "-X", "utf8"])
         .arg(&source)
         .arg(out("cpython.csv"));
-    let want = run(&mut cpython, TIMEOUT)?;
+    let mut want = run(&mut cpython, TIMEOUT)?;
+    // CPython's `print` ends lines with `"\r\n"` on Windows; Pythrust's
+    // does not, and the output holds no raw `"\r"` (bytes show it escaped).
+    want.stdout = want.stdout.replace("\r\n", "\n");
     let mut interp = Command::new(pythrust_bin()?);
     interp.arg("run").arg(&source).arg(out("run.csv"));
     assert_eq!(run(&mut interp, TIMEOUT)?, want, "run");
