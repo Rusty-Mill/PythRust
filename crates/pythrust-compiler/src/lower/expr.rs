@@ -1094,6 +1094,7 @@ impl<'a> FnBuilder<'_, 'a> {
             // recorded there is the last one's.
             StdFn::Argv => self.concrete(&Type::List(Box::new(Type::Str)), span)?,
             StdFn::Stdout | StdFn::Stderr => Ty::File(crate::stdlib::Kind::TextWriter),
+            StdFn::Stdin => Ty::File(crate::stdlib::Kind::TextReader),
             _ => self.ty_at(span)?,
         };
         self.std_typed(f, ops, ty, span)

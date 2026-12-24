@@ -50,8 +50,11 @@ impl<'m> Interp<'m, '_> {
             .map(|v| v.and_then(|v| path(v, span)))
             .collect::<Exec<'m, Vec<&str>>>()?;
         Ok(match (f, paths.as_slice()) {
-            (StdFn::Stdout | StdFn::Stderr, []) => {
-                let file = textio::File::std_stream(f == StdFn::Stderr);
+            (StdFn::Stdout | StdFn::Stderr | StdFn::Stdin, []) => {
+                let file = match f {
+                    StdFn::Stdin => textio::File::std_in(),
+                    _ => textio::File::std_stream(f == StdFn::Stderr),
+                };
                 Value::File(Rc::new(File {
                     file: RefCell::new(file),
                 }))

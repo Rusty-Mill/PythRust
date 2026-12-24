@@ -157,6 +157,7 @@ fn std_changes_lists(f: StdFn) -> bool {
         StdFn::Argv
         | StdFn::Stdout
         | StdFn::Stderr
+        | StdFn::Stdin
         | StdFn::Exit
         | StdFn::Listdir
         | StdFn::Join

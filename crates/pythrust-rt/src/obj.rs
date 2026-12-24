@@ -335,12 +335,15 @@ impl std::io::Write for Stdout {
     }
 }
 
-/// `sys.stderr` (`err` nonzero) or `sys.stdout`: a new text writer.
+/// `sys.stdout` (0) or `sys.stderr` (1), a new text writer, or `sys.stdin`
+/// (2), a new text reader.
 #[unsafe(no_mangle)]
-pub extern "C" fn pt_std_stream(err: u8) -> *mut PtObj {
-    into_ptr(Obj::File(Arc::new(Mutex::new(textio::File::std_stream(
-        err != 0,
-    )))))
+pub extern "C" fn pt_std_stream(which: u8) -> *mut PtObj {
+    let file = match which {
+        2 => textio::File::std_in(),
+        _ => textio::File::std_stream(which != 0),
+    };
+    into_ptr(Obj::File(Arc::new(Mutex::new(file))))
 }
 
 /// The arguments of a file method: the file and the site of the call.

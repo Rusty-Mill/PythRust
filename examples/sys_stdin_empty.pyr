@@ -1,0 +1,9 @@
+# stdin:
+import sys
+
+print([sys.stdin.read()])
+print([sys.stdin.readline()])
+n = 0
+for line in sys.stdin:
+    n += 1
+print(n)
