@@ -1,0 +1,28 @@
+# Adjacent literals continue across lines inside brackets and after a
+# backslash (D242), with comments between the pieces.
+MESSAGE = (
+    "line one, "  # first
+    "line two, "
+    'ünï'
+    "code"
+)
+LONG = "a" \
+    "b" \
+    "c"
+
+
+def banner(name: str) -> str:
+    return ("== "
+            "héllo "
+            + name +
+            " ==")
+
+
+print(MESSAGE, LONG)
+print(banner("wörld"))
+print("x",
+      "y" "z",
+      "w")
+total = len("one"
+            "two" "three")
+print(total)

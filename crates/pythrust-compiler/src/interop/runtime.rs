@@ -92,6 +92,10 @@ pub const EMBEDDED: &[(&str, &str)] = &[
         "src/textio.rs",
         include_str!("../../../pythrust-rt/src/textio.rs"),
     ),
+    (
+        "src/unicode.rs",
+        include_str!("../../../pythrust-rt/src/unicode.rs"),
+    ),
 ];
 
 /// The workspace manifest whose `[workspace.package]` the runtime's

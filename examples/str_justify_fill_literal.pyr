@@ -1,0 +1,6 @@
+# deviation: a literal fill of other than one character is a compile error (D239); CPython raises `TypeError` at run time.
+# expect-exit: 1
+# expect-error: The fill character must be exactly one character long
+
+if len("abc") > 5:
+    print("abc".center(9, "ab"))

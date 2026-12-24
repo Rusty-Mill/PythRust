@@ -36,6 +36,14 @@ pub(super) enum Name {
     Count,
     Upper,
     Lower,
+    Partition,
+    Rpartition,
+    Isalpha,
+    Isdigit,
+    Ljust,
+    Rjust,
+    Center,
+    Zfill,
     Append,
     Pop,
     Extend,
@@ -74,6 +82,14 @@ impl Name {
             Name::Count => "count",
             Name::Upper => "upper",
             Name::Lower => "lower",
+            Name::Partition => "partition",
+            Name::Rpartition => "rpartition",
+            Name::Isalpha => "isalpha",
+            Name::Isdigit => "isdigit",
+            Name::Ljust => "ljust",
+            Name::Rjust => "rjust",
+            Name::Center => "center",
+            Name::Zfill => "zfill",
             Name::Append => "append",
             Name::Pop => "pop",
             Name::Extend => "extend",
@@ -217,6 +233,14 @@ pub(super) fn bind<'m>(v: Value<'m>, attr: &Ident) -> Result<Value<'m>> {
         "count" => Some(Name::Count),
         "upper" => Some(Name::Upper),
         "lower" => Some(Name::Lower),
+        "partition" => Some(Name::Partition),
+        "rpartition" => Some(Name::Rpartition),
+        "isalpha" => Some(Name::Isalpha),
+        "isdigit" => Some(Name::Isdigit),
+        "ljust" => Some(Name::Ljust),
+        "rjust" => Some(Name::Rjust),
+        "center" => Some(Name::Center),
+        "zfill" => Some(Name::Zfill),
         "append" => Some(Name::Append),
         "pop" => Some(Name::Pop),
         "extend" => Some(Name::Extend),
@@ -293,6 +317,7 @@ fn arity(m: &Method) -> (usize, usize) {
         (Name::Pop | Name::Get | Name::Setdefault, _) => (1, 2),
         (Name::Split | Name::Strip | Name::Lstrip | Name::Rstrip, _) => (0, 1),
         (Name::Replace | Name::Insert, _) => (2, 2),
+        (Name::Ljust | Name::Rjust | Name::Center, _) => (1, 2),
         (
             Name::Keys
             | Name::Values
@@ -303,6 +328,8 @@ fn arity(m: &Method) -> (usize, usize) {
             | Name::Close
             | Name::Upper
             | Name::Lower
+            | Name::Isalpha
+            | Name::Isdigit
             | Name::Sort,
             _,
         ) => (0, 0),
@@ -513,6 +540,9 @@ fn view<'m>(name: Name, dict: &TableRef<'m>) -> Value<'m> {
 /// A `str` method on `s`. Inference gave each its `str` arguments, and
 /// `join` a list of them.
 fn str_call<'m>(name: Name, s: &str, args: Vec<Value<'m>>, span: Span) -> Exec<'m, Value<'m>> {
+    if let Some(done) = str_pad_or_part(name, s, &args, span) {
+        return done;
+    }
     let strs: Vec<Rc<str>> = args
         .iter()
         .filter_map(|a| match a {
@@ -541,6 +571,57 @@ fn str_call<'m>(name: Name, s: &str, args: Vec<Value<'m>>, span: Span) -> Exec<'
         _ => return Err(rt_err(span, format!("`{}` is not a str method", name.as_str())).into()),
     };
     Ok(Value::str(&out))
+}
+
+/// `partition`, `rpartition`, `isalpha`, `isdigit`, `ljust`, `rjust`,
+/// `center` and `zfill` of `s`; `None` for any other method.
+fn str_pad_or_part<'m>(
+    name: Name,
+    s: &str,
+    args: &[Value<'m>],
+    span: Span,
+) -> Option<Exec<'m, Value<'m>>> {
+    let width = || args.first().and_then(Value::int).unwrap_or(0);
+    let align = match name {
+        Name::Partition | Name::Rpartition => return Some(partition(name, s, args, span)),
+        Name::Isalpha => return Some(Ok(Value::Bool(text::is_alpha(s)))),
+        Name::Isdigit => return Some(Ok(Value::Bool(text::is_digit(s)))),
+        Name::Zfill => {
+            let padded = text::zfill(s, width());
+            return Some(padded.map(|p| Value::str(&p)).ok_or_else(|| too_big(span)));
+        }
+        Name::Ljust => text::Align::Left,
+        Name::Rjust => text::Align::Right,
+        Name::Center => text::Align::Center,
+        _ => return None,
+    };
+    let fill = match args.get(1) {
+        Some(Value::Str(f)) => {
+            let mut chars = f.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) => c,
+                _ => return Some(Err(rt_err(span, text::FILL_MESSAGE.to_string()).into())),
+            }
+        }
+        _ => ' ',
+    };
+    let padded = text::pad(s, width(), fill, align);
+    Some(padded.map(|p| Value::str(&p)).ok_or_else(|| too_big(span)))
+}
+
+/// A field past [`text::MAX_FILL`]: CPython's `MemoryError`, a fault.
+fn too_big<'m>(span: Span) -> super::Unwind<'m> {
+    rt_err(span, text::MEMORY_MESSAGE.to_string()).into()
+}
+
+/// `s.partition(sep)` or `s.rpartition(sep)`: a tuple of three strings.
+fn partition<'m>(name: Name, s: &str, args: &[Value<'m>], span: Span) -> Exec<'m, Value<'m>> {
+    let Some(Value::Str(sep)) = args.first() else {
+        return Err(rt_err(span, "`partition` needs a string".to_string()).into());
+    };
+    let parts = text::partition(s, sep, name == Name::Rpartition)
+        .ok_or_else(|| raised(ExcKind::Value, text::EMPTY_SEPARATOR.to_string(), span))?;
+    Ok(Value::Tuple(parts.map(Value::str).into_iter().collect()))
 }
 
 /// A `str` method that looks for `sub` in `s`: a test, an index or a
