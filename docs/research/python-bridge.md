@@ -19,6 +19,13 @@
 - **How `run` and `build` reach CPython (Q31, D253): subprocess now, embed later.** Both spawn `python3` with a small fixed helper script and a line protocol; `python3` must be installed. No bridge code and no new `unsafe` in M6e until call cost is measured; D27/D176 are unchanged and `run` and `build` behave alike. D244's crossing contract holds either way. Embedding libpython is a later, separate decision that needs Nano.
 - **logsum's package (Q30, D254): `python-dateutil`.** Pure Python; parses the messy timestamps logs carry and returns `datetime`, so it exercises `dyn` and a real crossing. #1290's fetch method (pip download with hashes, or a vendored wheel) still needs approval before any new dependency.
 
+## Obligations for #1289 (Codex review of #196, non-blocking, nothing here changes a decision)
+
+- **Line protocol is lossless or it refuses.** #1289 specifies the encoding of every crossing type: `bool` stays distinct from `int`; an `int` outside `i64` is a crossing failure; `bytes` cross in a binary-safe form; embedded newlines and non-finite floats are encoded or refused, never altered; `dict` keys not `str`, `int`, `bool` or `None` are refused; `None` and an absent result are different messages.
+- **`dyn` values are remote references.** A `dyn` (a `datetime` from `python-dateutil`) is a handle to an object kept alive in the helper process. #1289 specifies the handle's lifetime and release (when Pythrust drops it), that copies of a handle alias one Python object, and that a handle is not shared between tasks (D245).
+- **The crossing error needs a class.** The builtin registry (`exc.rs`, `ExcKind::ALL`) has no catchable `TypeError`; grammar.md's `TypeError` text is a fatal diagnostic. D244's "existing builtin" was wrong on that point. #1289 either adds a catchable `TypeError` or names another class, separate from Q32's Python-exception mapping, and states its `raises` treatment. Left for the expert to record.
+- **Serialization is the helper's, not the GIL's.** The helper handles one request to completion at a time, with request and response synchronized across concurrent Pythrust callers. The GIL is an interpreter requirement, not the mechanism for D245's non-overlap.
+
 ## Open
 
 **Q32 (non-blocking):** what a Python exception becomes at the crossing: one `PythonError(Exception)` carrying class name and message, listed in `raises`; same-named builtins; or both. Expert recommendation: one `PythonError`, so a caller can tell a library failure from its own. This note uses `PythonError` as the working name.
