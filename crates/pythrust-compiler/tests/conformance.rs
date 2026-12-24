@@ -481,6 +481,7 @@ const NATIVE: &[&str] = &[
     "closure_key_generic",
     "comp_generic_raise",
     "lambda_task",
+    "closure_task_capture",
     "sort_key_mutates_list",
     "unicode_error",
     "raises_finally",
