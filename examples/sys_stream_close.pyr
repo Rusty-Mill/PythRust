@@ -1,0 +1,7 @@
+# expect-exit: 1
+# deviation: D232: closing `sys.stdout` is not supported yet; CPython closes it.
+# expect-error: closing `sys.stdout` is not supported yet
+import sys
+
+print("before")
+sys.stdout.close()

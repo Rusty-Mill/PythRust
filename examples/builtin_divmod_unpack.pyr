@@ -1,0 +1,34 @@
+# `divmod` unpacks to a static pair (D241) and each operand is evaluated
+# once, left to right.
+calls = []
+
+
+def a() -> int:
+    calls.append("a")
+    return 17
+
+
+def b() -> int:
+    calls.append("b")
+    return 5
+
+
+def digits(n: int) -> list[int]:
+    out = []
+    while n > 0:
+        n, d = divmod(n, 10)
+        out.append(d)
+    return out
+
+
+def main() -> None:
+    q, r = divmod(a(), b())
+    print(q, r, calls)
+    print(digits(90210), digits(7), digits(0))
+    for x, y in [divmod(i, 4) for i in range(6)]:
+        print(x, y)
+    pairs = [divmod(n, 3) for n in [10, -10]]
+    print(pairs, sorted(pairs))
+
+
+main()

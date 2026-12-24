@@ -1,0 +1,6 @@
+# deviation: `divmod(i64::MIN, -1)` overflows i64 as `//` does; CPython promotes to a bigint (D241).
+# expect-exit: 1
+m = -9223372036854775807 - 1
+print(divmod(m, 2))
+print(divmod(m, -1))
+print("unreachable")

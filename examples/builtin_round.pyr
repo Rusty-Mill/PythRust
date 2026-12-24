@@ -1,0 +1,24 @@
+# `round` (D240): `round(x)` is an `int`, half to even; `round(x, n)` keeps
+# `x`'s type; a bool counts as an int. In a generic function the result
+# type follows the argument.
+def whole(x):
+    return round(x)
+
+
+def places(x, n):
+    return round(x, n)
+
+
+def main() -> None:
+    print(round(2.4), round(2.6), round(-2.4), round(-2.6), round(7), round(True))
+    print(round(3.14159, 2), round(3.14159, 0), round(1234.5678, 3), round(5, 2), round(5, True))
+    print(round(1e15 + 0.5), round(123456789.987654321, 4), round(-0.0), round(0.0, 3))
+    print(round(2.5) == 2, round(2.5, 1), round(2.55, 1), round(2.65, 1))
+    print(whole(2.5), whole(3.5), whole(9), places(2.675, 2), places(1250, -2), places(0.1 + 0.2, 10))
+    total = 0
+    for price in [19.99, 5.49, 3.333]:
+        total += round(price * 100)
+    print(total, round(total / 100, 2))
+
+
+main()

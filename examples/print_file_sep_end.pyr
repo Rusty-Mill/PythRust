@@ -1,0 +1,6 @@
+import sys
+
+print("a", "b", "c", sep="-", end="!\n", file=sys.stdout)
+print(file=sys.stdout)
+print(1, 2, 3, file=sys.stdout, sep="")
+print("é", 4.5, file=sys.stdout)

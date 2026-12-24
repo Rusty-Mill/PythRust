@@ -1,0 +1,14 @@
+# `divmod` of an int and a float is a pair of floats, as `//` and `%` of
+# the same operands are (D241): arithmetic promotes within an expression.
+def split(total, size):
+    return divmod(total, size)
+
+
+def main() -> None:
+    print(divmod(7, 2.0), divmod(7.5, 2), divmod(True, 2.0), divmod(-7, 2.0), divmod(7, -2.0))
+    print(split(7, 2), split(7.0, 2), split(7, 2.5), split(-7.5, 2))
+    q, r = divmod(9, 4.0)
+    print(q, r, q * 4.0 + r)
+
+
+main()

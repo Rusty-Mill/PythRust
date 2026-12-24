@@ -1,0 +1,47 @@
+# `str.partition` and `str.rpartition` (D239): a `tuple[str, str, str]`
+# split at the first or last separator, counted in code points, with the
+# whole string on one side when the separator is absent. An empty
+# separator raises `ValueError`, caught here and from a task.
+import concurrent.futures
+
+
+def key_value(line: str) -> tuple[str, str]:
+    key, sep, value = line.partition("=")
+    if sep == "":
+        return line, ""
+    return key.strip(), value.strip()
+
+
+def extension(path: str) -> str:
+    return path.rpartition(".")[2]
+
+
+def cut(s: str, sep: str) -> str:
+    return s.partition(sep)[0]
+
+
+def main() -> None:
+    print("a,b,c".partition(","), "a,b,c".rpartition(","))
+    print("abc".partition("x"), "abc".rpartition("x"), "".partition("x"), "".rpartition("x"))
+    print("αβγβα".partition("β"), "αβγβα".rpartition("β"), "日本語".partition("本"))
+    print("naïve – café – ünï".partition(" – "), "naïve – café – ünï".rpartition(" – "))
+    print("ßaßa".partition("aß"), "ßaßa".rpartition("a"), "aaa".partition("aa"), "aaa".rpartition("aa"))
+    print(key_value("ключ = значение"), key_value("no separator"), extension("文件.tar.gz"))
+    head, sep, tail = "x→y→z".partition("→")
+    print(head, sep, tail, len(head), len(sep), len(tail))
+    for s in ["a=b", "é=è=ê"]:
+        a, _, b = s.rpartition("=")
+        print(a, b)
+    try:
+        print(cut("abc", ""))
+    except ValueError as e:
+        print("caught:", e)
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        f = ex.submit(cut, "añb", "")
+        try:
+            print(f.result())
+        except ValueError as e:
+            print("task:", e)
+
+
+main()

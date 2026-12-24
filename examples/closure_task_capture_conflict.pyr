@@ -1,0 +1,22 @@
+# deviation: a task that captures a list another party changes is a compile error (rule 4, D203); CPython runs it.
+# expect-exit: 1
+# expect-error: two tasks of this block share `xs`, and one changes it
+from concurrent.futures import ThreadPoolExecutor
+
+
+def main() -> None:
+    xs: list[int] = [1]
+
+    def grow(n: int) -> None:
+        xs.append(n)
+
+    def peek(n: int) -> int:
+        return len(xs) + n
+
+    with ThreadPoolExecutor() as ex:
+        a = ex.submit(grow, 1)
+        b = ex.submit(peek, 2)
+    print(xs)
+
+
+main()
