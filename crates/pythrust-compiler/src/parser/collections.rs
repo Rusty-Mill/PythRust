@@ -155,6 +155,12 @@ impl Env<'_> {
         }
         self.global.and_then(|g| g.tracked.get(name))
     }
+
+    /// Whether the program binds `name` itself, so it is no builtin.
+    fn shadows(&self, name: &str) -> bool {
+        let bound = |s: &Scope| s.plain.contains(name) || s.tracked.contains_key(name);
+        bound(self.local) || self.global.is_some_and(bound)
+    }
 }
 
 /// Builtins that read an iterable and keep no reference to it.
@@ -389,6 +395,7 @@ impl Pass<'_> {
                 plain_targets(target, scope)
             }
             StmtKind::With { binding, .. } => scope.bind_plain(&binding.name, binding.span),
+            StmtKind::FuncDef(def) => scope.bind_plain(&def.name.name, def.name.span),
             StmtKind::Try { handlers, .. } => {
                 for b in handlers.iter().filter_map(|h| h.binding.as_ref()) {
                     scope.bind_plain(&b.name, b.span)?;
@@ -1124,7 +1131,7 @@ impl Pass<'_> {
                 }
             }
         }
-        let allow = READERS.contains(&f.as_str()) || f == "zip";
+        let allow = !env.shadows(f) && (READERS.contains(&f.as_str()) || f == "zip");
         let args = self.args(args, env, allow)?;
         Ok(call_of(span, func, args))
     }
