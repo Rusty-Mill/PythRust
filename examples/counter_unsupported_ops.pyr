@@ -1,0 +1,8 @@
+# deviation: D236: Counter.update is not supported yet; CPython adds counts.
+# expect-error: `Counter.update` is not supported yet
+# expect-exit: 1
+from collections import Counter
+
+c = Counter("aab")
+c.update("abc")
+print(c["a"])

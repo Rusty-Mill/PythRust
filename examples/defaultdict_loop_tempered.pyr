@@ -1,0 +1,16 @@
+# deviation: D235: in tempered code a `defaultdict` read can insert, so D4 refuses it inside a `for` over the same `defaultdict`; CPython accepts it when the key exists.
+# expect-error: changes `d` while a `for` loop over it is running
+# expect-exit: 1
+from collections import defaultdict
+
+
+temper def bump(words: list[str]) -> int:
+    d: defaultdict[str, int] = defaultdict(int)
+    for w in words:
+        d[w] += 1
+    for k in d:
+        d[k] += 1
+    return len(d)
+
+
+print(bump(["a", "b", "a"]))

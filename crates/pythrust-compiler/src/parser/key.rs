@@ -245,8 +245,8 @@ fn key_function(call: &str, key: &Arg) -> Result<Option<Expr>> {
 }
 
 /// Builds nodes at spans no other node has.
-struct Build {
-    used: HashSet<Span>,
+pub(super) struct Build {
+    pub(super) used: HashSet<Span>,
     range: Span,
     next: (usize, usize),
     offset: usize,
@@ -254,7 +254,7 @@ struct Build {
 
 impl Build {
     /// Spans inside `range`, the source call, that `e` does not use.
-    fn new(e: &Expr, range: Span) -> Build {
+    pub(super) fn new(e: &Expr, range: Span) -> Build {
         let mut used = HashSet::new();
         spans(e, &mut used);
         Build {
@@ -266,7 +266,7 @@ impl Build {
     }
 
     /// The next span inside the call that nothing uses.
-    fn span(&mut self) -> Span {
+    pub(super) fn span(&mut self) -> Span {
         loop {
             let (a, b) = self.next;
             self.next = if b < self.range.end {
@@ -285,21 +285,21 @@ impl Build {
         }
     }
 
-    fn e(&mut self, kind: ExprKind) -> Expr {
+    pub(super) fn e(&mut self, kind: ExprKind) -> Expr {
         let span = self.span();
         Expr { kind, span }
     }
 
-    fn name(&mut self, n: &str) -> Expr {
+    pub(super) fn name(&mut self, n: &str) -> Expr {
         let name = comp_name(n, self.offset);
         self.e(ExprKind::Name(name))
     }
 
-    fn int(&mut self, n: i64) -> Expr {
+    pub(super) fn int(&mut self, n: i64) -> Expr {
         self.e(ExprKind::Int(n))
     }
 
-    fn target(&mut self, n: &str) -> Target {
+    pub(super) fn target(&mut self, n: &str) -> Target {
         let span = self.span();
         Target {
             kind: TargetKind::Name(comp_name(n, self.offset)),
@@ -307,16 +307,16 @@ impl Build {
         }
     }
 
-    fn list(&mut self, items: Vec<Expr>) -> Expr {
+    pub(super) fn list(&mut self, items: Vec<Expr>) -> Expr {
         self.e(ExprKind::List(items))
     }
 
-    fn binary(&mut self, op: BinOp, left: Expr, right: Expr) -> Expr {
+    pub(super) fn binary(&mut self, op: BinOp, left: Expr, right: Expr) -> Expr {
         let (left, right) = (Box::new(left), Box::new(right));
         self.e(ExprKind::Binary { op, left, right })
     }
 
-    fn neg(&mut self, operand: Expr) -> Expr {
+    pub(super) fn neg(&mut self, operand: Expr) -> Expr {
         let operand = Box::new(operand);
         self.e(ExprKind::Unary {
             op: UnaryOp::Neg,
@@ -324,13 +324,13 @@ impl Build {
         })
     }
 
-    fn call(&mut self, func: &str, args: Vec<Expr>) -> Expr {
+    pub(super) fn call(&mut self, func: &str, args: Vec<Expr>) -> Expr {
         let func = Box::new(self.e(ExprKind::Name(func.to_string())));
         let args = args.into_iter().map(Self::arg).collect();
         self.e(ExprKind::Call { func, args })
     }
 
-    fn arg(value: Expr) -> Arg {
+    pub(super) fn arg(value: Expr) -> Arg {
         Arg {
             name: None,
             span: value.span,
@@ -338,13 +338,13 @@ impl Build {
         }
     }
 
-    fn index(&mut self, value: Expr, index: Expr) -> Expr {
+    pub(super) fn index(&mut self, value: Expr, index: Expr) -> Expr {
         let (value, index) = (Box::new(value), Box::new(index));
         self.e(ExprKind::Subscript { value, index })
     }
 
     /// `[gather for target in iter]` clauses, one `for` each.
-    fn comp(&mut self, gather: Expr, clauses: Vec<(Target, Expr)>) -> Expr {
+    pub(super) fn comp(&mut self, gather: Expr, clauses: Vec<(Target, Expr)>) -> Expr {
         let clauses = clauses
             .into_iter()
             .map(|(target, iter)| CompFor {
@@ -484,7 +484,7 @@ enum Sign {
 }
 
 /// Every span of `e`'s expressions, targets and names.
-fn spans(e: &Expr, out: &mut HashSet<Span>) {
+pub(super) fn spans(e: &Expr, out: &mut HashSet<Span>) {
     out.insert(e.span);
     let mut go = |x: &Expr| spans(x, out);
     match &e.kind {

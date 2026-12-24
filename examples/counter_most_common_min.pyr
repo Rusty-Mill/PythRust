@@ -1,0 +1,16 @@
+from collections import Counter
+
+
+def main() -> None:
+    c = Counter("abcd")
+    c["a"] += 5
+    c["x"] -= 9223372036854775807
+    c["x"] -= 1
+    c["y"] -= 9223372036854775807
+    c["y"] -= 1
+    c["z"] += 9223372036854775807
+    print(c.most_common())
+    print(c.most_common(3))
+
+
+main()

@@ -1,0 +1,6 @@
+# deviation: D234: Counter(...) must be assigned to a name; CPython allows it anywhere.
+# expect-error: `Counter(...)` must be assigned to a name
+# expect-exit: 1
+from collections import Counter
+
+print(len(Counter("aab")))

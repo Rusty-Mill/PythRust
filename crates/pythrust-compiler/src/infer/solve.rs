@@ -38,6 +38,9 @@ pub(super) enum Need {
     },
     /// `len(x)`.
     Len(Type),
+    /// The loop a `Counter(it)` became counts what `it` iterates; a
+    /// dict's counts would be copied by CPython, not counted (D236).
+    NotDict(Type),
     /// Iterating `iterable` yields `elem` (`in`, the builtins that read
     /// an iterable).
     Iter {
@@ -252,6 +255,7 @@ pub(super) fn rename(s: &Subst, need: &Need, map: &HashMap<TypeVar, Type>) -> Ne
             right: r(right),
         },
         Need::Len(t) => Need::Len(r(t)),
+        Need::NotDict(t) => Need::NotDict(r(t)),
         Need::Iter { iterable, elem } => Need::Iter {
             iterable: r(iterable),
             elem: r(elem),
@@ -345,6 +349,7 @@ fn need_types(need: &Need) -> Vec<&Type> {
         Need::Negate { operand, out } => vec![operand, out],
         Need::Equal { left, right } | Need::Order { left, right } => vec![left, right],
         Need::Len(t)
+        | Need::NotDict(t)
         | Need::SliceBound(t)
         | Need::Hashable(t)
         | Need::Printable { value: t, .. }
@@ -383,6 +388,7 @@ fn step(s: &mut Subst, records: &HashMap<String, Record>, c: &Constraint) -> Res
         Need::Equal { left, right } => equal(s, c, left, right),
         Need::Order { left, right } => order(s, c, left, right),
         Need::Len(t) => len(s, c, t),
+        Need::NotDict(t) => not_dict(s, c, t),
         Need::SliceBound(t) => slice_bound(s, c, t),
         Need::Iter { iterable, elem } => iter(s, c, iterable, elem),
         Need::Loop { iterable, elem } => match known(s, iterable) {
@@ -903,6 +909,18 @@ fn len(s: &mut Subst, c: &Constraint, t: &Type) -> Result<Step> {
     }
     let msg = format!("object of type {} has no len()", s.zonk(&t));
     Err(error(c, msg))
+}
+
+/// [`Need::NotDict`].
+fn not_dict(s: &mut Subst, c: &Constraint, t: &Type) -> Result<Step> {
+    match known(s, t) {
+        None => Ok(Step::Waiting),
+        Some(Type::Dict(..)) => {
+            let msg = "`Counter` of a dict is not supported yet; build it from a list";
+            Err(error(c, msg.to_string()))
+        }
+        Some(_) => Ok(Step::Done(vec![])),
+    }
 }
 
 /// A text reader's lines are `str`s (D91); other files have none to

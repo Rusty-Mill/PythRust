@@ -1,0 +1,20 @@
+from collections import defaultdict
+
+
+def main() -> None:
+    f: defaultdict[str, float] = defaultdict(float)
+    f["x"] += 1.5
+    f["x"] += 2.0
+    print(f["x"], f["y"], len(f))
+    s: defaultdict[str, str] = defaultdict(str)
+    s["a"] += "hi"
+    s["a"] += "!"
+    print(s["a"], len(s["b"]), len(s))
+    t: defaultdict[str, set[int]] = defaultdict(set)
+    t["a"].add(1)
+    t["a"].add(1)
+    t["b"].add(2)
+    print(sorted(t["a"]), sorted(t["b"]), len(t))
+
+
+main()
