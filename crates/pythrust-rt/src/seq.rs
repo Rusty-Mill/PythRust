@@ -2102,6 +2102,11 @@ mod tests {
         assert_eq!(obj.rc.get(), threads + 1);
         seen.iter().for_each(|p| dec(DESC, *p));
         assert_eq!(obj.rc.get(), 1);
+        // A program never frees it; the test does, so Miri finds no leak.
+        // It was left out of the leak count, so count it back in first.
+        CELL.store(0, Relaxed);
+        crate::live_inc();
+        dec(DESC, seen[0]);
     }
 
     #[test]
