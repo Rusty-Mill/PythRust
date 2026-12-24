@@ -123,7 +123,7 @@ impl<'a> FnBuilder<'_, 'a> {
     }
 
     /// `value.attr(args)` on a record: a call of its method `P.attr`
-    /// with the record as `self`; `None` when `value` is no record.
+    /// with the record as `self` (none for a static method, D267); `None` when `value` is no record.
     pub(super) fn record_method(
         &mut self,
         value: &Expr,
@@ -145,8 +145,9 @@ impl<'a> FnBuilder<'_, 'a> {
             ops.push(self.expr(&a.value)?);
         }
         let params: Vec<&str> = def.params.iter().map(|p| p.name.name.as_str()).collect();
-        let mut slots = bind_slots(&params, 1, args, ops)?;
-        if let Some(slf) = slots.first_mut() {
+        let is_static = self.cx.statics.contains(&name);
+        let mut slots = bind_slots(&params, usize::from(!is_static), args, ops)?;
+        if let Some(slf) = slots.first_mut().filter(|_| !is_static) {
             *slf = Some(receiver);
         }
         let node = self.node_type(span)?;
