@@ -159,6 +159,7 @@ enum Rt {
     FloatParse,
     IntParse,
     SeqNew,
+    StaticClosure,
     ObjNew,
     ObjSet,
     RegisterRepr,
@@ -278,7 +279,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 147] = [
+    const ALL: [Rt; 148] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -310,6 +311,7 @@ impl Rt {
         Rt::FloatParse,
         Rt::IntParse,
         Rt::SeqNew,
+        Rt::StaticClosure,
         Rt::ObjNew,
         Rt::ObjSet,
         Rt::RegisterRepr,
@@ -461,6 +463,7 @@ impl Rt {
             Rt::FloatParse => "pt_float_parse",
             Rt::IntParse => "pt_int_parse",
             Rt::SeqNew => "pt_seq_new",
+            Rt::StaticClosure => "pt_static_closure",
             Rt::ObjNew => "pt_obj_new",
             Rt::ObjSet => "pt_obj_set",
             Rt::RegisterRepr => "pt_register_repr",
@@ -610,6 +613,7 @@ impl Rt {
             Rt::FloatParse => (vec![ptr, ptr], Some(F64)),
             Rt::IntParse => (vec![ptr, ptr], Some(I64)),
             Rt::SeqNew | Rt::ObjNew => (vec![ptr, ptr, I64], Some(ptr)),
+            Rt::StaticClosure => (vec![ptr, ptr, ptr, I64], Some(ptr)),
             Rt::ObjSet => (vec![ptr, I64, I64], None),
             Rt::RegisterRepr => (vec![I64, ptr], None),
             Rt::RegisterDesc => (vec![I64, ptr, ptr], None),
@@ -707,6 +711,9 @@ struct Codegen<'r> {
     rt: HashMap<&'static str, ClifFunc>,
     /// Read-only byte strings (failure messages, literals), deduplicated.
     bytes: HashMap<String, (DataId, usize)>,
+    /// The writable word holding each capture-free closure's shared
+    /// object (D228).
+    statics: HashMap<ir::FuncId, DataId>,
     ptr: types::Type,
     /// `ir::Program::globals`: each a zeroed, module-private word.
     globals: Vec<(DataId, Ty)>,
@@ -756,6 +763,7 @@ impl<'r> Codegen<'r> {
             render,
             rt: HashMap::new(),
             bytes: HashMap::new(),
+            statics: HashMap::new(),
             ptr,
             globals: Vec::new(),
             rets: Vec::new(),
@@ -865,6 +873,23 @@ impl<'r> Codegen<'r> {
         let entry = (id, text.len());
         self.bytes.insert(text, entry);
         Ok(entry)
+    }
+
+    /// The zeroed word that holds the shared closure object of `f` (D228).
+    fn static_cell(&mut self, f: ir::FuncId) -> Result<DataId> {
+        if let Some(id) = self.statics.get(&f) {
+            return Ok(*id);
+        }
+        let id = self
+            .module
+            .declare_anonymous_data(true, false)
+            .map_err(module_err)?;
+        let mut data = DataDescription::new();
+        data.define_zeroinit(8);
+        data.set_align(8);
+        self.module.define_data(id, &data).map_err(module_err)?;
+        self.statics.insert(f, id);
+        Ok(id)
     }
 
     fn define(&mut self, id: ClifFunc, what: Ctx<'_>) -> Result<()> {
