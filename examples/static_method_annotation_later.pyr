@@ -1,0 +1,14 @@
+# expect-error: `B` is not defined yet
+# expect-exit: 1
+class A:
+    @staticmethod
+    def foo(x: B) -> int:
+        return 1
+
+
+class B:
+    def __init__(self):
+        self.n = 1
+
+
+print(A.foo(B()))

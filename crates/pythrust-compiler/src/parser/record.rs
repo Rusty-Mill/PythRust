@@ -510,9 +510,13 @@ pub(super) fn check_module(body: &[Stmt], lazy: bool) -> Result<()> {
     if lazy {
         return Ok(());
     }
+    let statics: BTreeSet<String> = records
+        .iter()
+        .flat_map(|(_, r)| r.statics.iter().map(|m| method_name(&r.name.name, &m.name)))
+        .collect();
     for (at, s) in body.iter().enumerate() {
         let at = runs_at(s, at, &records);
-        for t in evaluated(s) {
+        for t in evaluated(s, &statics) {
             check_defined(t, at, &records)?;
         }
     }
@@ -606,7 +610,7 @@ fn source(n: &str) -> String {
 }
 
 /// The annotations statement `s` evaluates when it runs.
-fn evaluated(s: &Stmt) -> Vec<&TypeExpr> {
+fn evaluated<'a>(s: &'a Stmt, statics: &BTreeSet<String>) -> Vec<&'a TypeExpr> {
     match &s.kind {
         // A plain class's field annotations sit in `__init__`'s body,
         // which CPython does not evaluate (D151).
@@ -617,8 +621,10 @@ fn evaluated(s: &Stmt) -> Vec<&TypeExpr> {
             .filter_map(|f| f.annotation.as_ref())
             .collect(),
         StmtKind::FuncDef(f) => {
-            // A method's `self` is annotated by the parser, not the source.
-            let skip = usize::from(f.name.name.contains('.'));
+            // A method's `self` is annotated by the parser, not the source;
+            // a static method's first parameter is the source's (D267).
+            let own_self = f.name.name.contains('.') && !statics.contains(&f.name.name);
+            let skip = usize::from(own_self);
             let params = f.params.iter().skip(skip);
             let params = params.filter_map(|p| p.annotation.as_ref());
             params.chain(f.returns.as_ref()).collect()
