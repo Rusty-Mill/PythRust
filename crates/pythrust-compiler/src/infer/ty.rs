@@ -38,6 +38,10 @@ pub enum Type {
     Exception,
     /// Immutable bytes, as `f.read()` returns (M6a).
     Bytes,
+    /// `re.Pattern` (D251): a compiled pattern.
+    Pattern,
+    /// `re.Match` (D251): one match of a pattern in a text.
+    Match,
     /// What `open(p, mode)` returns (D91, D99): whether it is written,
     /// and what it reads or writes, `str` or `bytes`, which together are
     /// its [`Kind`]. The methods it has depend on it (D92). The data is a
@@ -107,6 +111,8 @@ impl Type {
             | Type::View(..)
             | Type::Exception
             | Type::Bytes
+            | Type::Pattern
+            | Type::Match
             | Type::File(..)
             | Type::Executor
             | Type::Future(_)
@@ -203,6 +209,8 @@ impl fmt::Display for Type {
             Type::Range => f.write_str("range"),
             Type::Exception => f.write_str("Exception"),
             Type::Bytes => f.write_str("bytes"),
+            Type::Pattern => f.write_str("re.Pattern"),
+            Type::Match => f.write_str("re.Match"),
             Type::File(..) => f.write_str(match self.file_kind() {
                 Some(Kind::TextReader) => "TextIOWrapper (reading)",
                 Some(Kind::TextWriter) => "TextIOWrapper (writing)",

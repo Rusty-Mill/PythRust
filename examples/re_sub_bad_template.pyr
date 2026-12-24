@@ -1,0 +1,11 @@
+# expect-exit: 1
+# An uncaught re.error from a computed replacement (D252).
+import re
+
+
+def swap(repl: str) -> str:
+    return re.sub("(a)", repl, "a")
+
+
+print(swap("<\\1>"))
+print(swap("\\2"))

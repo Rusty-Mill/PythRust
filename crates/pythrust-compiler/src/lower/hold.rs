@@ -211,7 +211,19 @@ fn std_changes_lists(f: StdFn) -> bool {
         | StdFn::CsvWriter
         | StdFn::CsvRows
         | StdFn::Writerow
-        | StdFn::Writerows => false,
+        | StdFn::Writerows
+        | StdFn::ReFlag
+        | StdFn::ReCompile
+        | StdFn::ReSearch
+        | StdFn::ReMatch
+        | StdFn::ReFullmatch
+        | StdFn::ReSub
+        | StdFn::ReSplit
+        | StdFn::ReFindall
+        | StdFn::MatchGroup
+        | StdFn::MatchStart
+        | StdFn::MatchEnd
+        | StdFn::MatchSpan => false,
     }
 }
 

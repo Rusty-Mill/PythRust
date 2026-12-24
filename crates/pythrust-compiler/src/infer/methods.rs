@@ -258,6 +258,33 @@ impl Checker {
     ) -> Result<Type> {
         let name = attr.name.as_str();
         let receiver = self.expr(value)?;
+        let known = self.subst.resolve(&receiver);
+        if matches!(known, Type::Pattern | Type::Match) {
+            let found = self.re_method(name, &known, args, span)?;
+            return found.ok_or_else(|| {
+                error(
+                    attr.span,
+                    format!("`{name}` of `{known}` is not supported yet"),
+                )
+            });
+        }
+        if let (Type::Var(_), Some(owner), false) =
+            (&known, super::rx::only_re(name), self.any_method(name))
+        {
+            self.expect(
+                value.span,
+                &owner,
+                &receiver,
+                "a `re` method needs a pattern or match",
+            )?;
+            let found = self.re_method(name, &owner, args, span)?;
+            return found.ok_or_else(|| {
+                error(
+                    attr.span,
+                    format!("`{name}` of `{owner}` is not supported yet"),
+                )
+            });
+        }
         let record = matches!(self.subst.resolve(&receiver), Type::Record(_));
         if record || (!is_builtin_method(name) && self.any_method(name)) {
             return self.record_method(&receiver, value, attr, args, span);

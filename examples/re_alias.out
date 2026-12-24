@@ -1,0 +1,3 @@
+PatternError: unterminated character set at position 0
+error: missing ), unterminated subpattern at position 0
+caught nothing to repeat at position 0

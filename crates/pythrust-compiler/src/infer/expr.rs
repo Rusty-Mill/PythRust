@@ -792,6 +792,8 @@ impl Checker {
             "None" => Type::None,
             "Exception" => Type::Exception,
             "bytes" => Type::Bytes,
+            "re.Pattern" => Type::Pattern,
+            "re.Match" => Type::Match,
             "list" => return self.list_annotation(args, t.span),
             "dict" | "set" => return self.container_annotation(name, args, t.span),
             "tuple" if args.is_empty() => {

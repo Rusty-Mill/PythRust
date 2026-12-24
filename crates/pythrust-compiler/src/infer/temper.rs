@@ -95,6 +95,8 @@ fn spellable(t: &Type) -> bool {
         | Type::None
         | Type::Exception
         | Type::Bytes
+        | Type::Pattern
+        | Type::Match
         | Type::Record(_) => true,
     }
 }

@@ -20,6 +20,7 @@ mod methods;
 mod pause;
 mod raises;
 mod records;
+mod rx;
 pub(crate) mod scope;
 mod solve;
 mod stmt;

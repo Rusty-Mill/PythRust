@@ -1,0 +1,14 @@
+# expect-exit: 1
+# deviation: D259: `msg` of `re.PatternError` is not supported yet; CPython has it.
+# expect-error: `msg` of `re.PatternError` is not supported
+import re
+
+
+def build(p: str) -> None:
+    try:
+        re.compile(p)
+    except re.error as e:
+        print(e.msg)
+
+
+build("(")

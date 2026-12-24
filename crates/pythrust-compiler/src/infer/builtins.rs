@@ -175,6 +175,18 @@ impl Checker {
             StdFn::Open => return self.open(args, span),
             StdFn::Sha256 => return self.sha256(args, span),
             StdFn::CsvReader | StdFn::CsvWriter => return self.csv(f, args, span),
+            StdFn::ReFlag => (0, 0, Type::Int),
+            StdFn::ReCompile
+            | StdFn::ReSearch
+            | StdFn::ReMatch
+            | StdFn::ReFullmatch
+            | StdFn::ReSub
+            | StdFn::ReSplit
+            | StdFn::ReFindall => return self.re_call(f, args, span),
+            StdFn::MatchGroup | StdFn::MatchStart | StdFn::MatchEnd | StdFn::MatchSpan => {
+                let msg = format!("internal: `{name}` is not called by its name");
+                return Err(error(span, msg));
+            }
             StdFn::CsvRows
             | StdFn::Writerow
             | StdFn::Writerows

@@ -35,6 +35,9 @@ impl<'m> Interp<'m, '_> {
         if matches!(f, StdFn::CsvReader | StdFn::CsvWriter) {
             return csv(f, args, span);
         }
+        if let Some(done) = super::rx::module_call(f, args) {
+            return done;
+        }
         if let (StdFn::Sha256, [Value::Bytes(data)]) = (f, args.positional.as_slice()) {
             return Ok(Value::str(&sha256::hex(&sha256::digest(data))));
         }

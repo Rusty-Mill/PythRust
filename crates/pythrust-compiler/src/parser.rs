@@ -1176,6 +1176,7 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::RParen)?;
         check_args(&args)?;
         let args = exit_args(&func, args);
+        let args = rx::canonical(&func, args)?;
         if let Some(template) = format_template(&func) {
             let template = template.to_string();
             let span = self.span_from(func.span);
@@ -1873,6 +1874,7 @@ mod init;
 mod key;
 mod lambda;
 mod record;
+mod rx;
 mod stubs;
 mod with;
 

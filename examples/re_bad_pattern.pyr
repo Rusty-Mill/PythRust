@@ -1,0 +1,12 @@
+# expect-exit: 1
+# An uncaught re.error (D251): the pattern is computed, so it fails at run
+# time as in CPython.
+import re
+
+
+def find(p: str) -> bool:
+    return re.search(p, "a") is None
+
+
+print(find("a"))
+print(find("a("))

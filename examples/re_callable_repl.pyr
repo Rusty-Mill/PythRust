@@ -1,0 +1,11 @@
+# expect-exit: 1
+# deviation: D250: a callable `repl` is not supported yet; CPython has it.
+# expect-error: a callable `repl` of `re` is not supported
+import re
+
+
+def up(m: re.Match) -> str:
+    return "x"
+
+
+print(re.sub("a", up, "a"))

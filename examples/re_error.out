@@ -1,0 +1,17 @@
+error: missing ), unterminated subpattern at position 1
+error: unterminated character set at position 0
+error: unbalanced parenthesis at position 1
+error: nothing to repeat at position 0
+error: multiple repeat at position 2
+error: min repeat greater than max repeat at position 2
+error: bad character range z-a at position 1
+error: bad escape \q at position 0
+ok ab
+error: invalid group reference 2 at position 1
+error: invalid group reference 9 at position 3
+error: missing group name at position 3
+error: missing >, unterminated name at position 3
+error: bad escape \q at position 0
+ok
+IndexError: no such group
+IndexError: no such group

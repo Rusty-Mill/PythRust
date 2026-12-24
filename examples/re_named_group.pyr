@@ -1,0 +1,5 @@
+# expect-exit: 1
+# deviation: D250: named groups are not supported yet; CPython has them.
+# expect-error: `(?P<name>...)` of `re` is not supported
+import re
+print(re.search("(?P<x>a)", "a") is None)

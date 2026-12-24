@@ -1,0 +1,47 @@
+# re.error (D251, D252): a bad computed pattern, a bad replacement, a
+# missing group and a pattern that backtracks past the limit, all caught.
+import re
+
+
+def compile_it(p: str) -> None:
+    try:
+        re.compile(p)
+        print("ok", p)
+    except re.error as e:
+        print("error:", e)
+
+
+compile_it("a(b")
+compile_it("[a")
+compile_it("a)")
+compile_it("*a")
+compile_it("a**")
+compile_it("a{3,2}")
+compile_it("[z-a]")
+compile_it("\\q")
+compile_it("ab")
+
+def sub_it(repl: str) -> None:
+    try:
+        print(re.sub("a", repl, "a"))
+    except re.error as e:
+        print("error:", e)
+
+
+sub_it("\\2")
+sub_it("\\g<9>")
+sub_it("\\g<>")
+sub_it("\\g<1")
+sub_it("\\q")
+sub_it("ok")
+
+m = re.search("(a)", "a")
+if m is not None:
+    try:
+        print(m.group(2))
+    except IndexError as e:
+        print("IndexError:", e)
+    try:
+        print(m.start(-1))
+    except IndexError as e:
+        print("IndexError:", e)

@@ -44,10 +44,12 @@ pub enum ExcKind {
     Unicode,
     UnicodeDecode,
     SystemExit,
+    /// `re.error` (D251): CPython 3.13's `re.PatternError`.
+    Re,
 }
 
 impl ExcKind {
-    pub const ALL: [ExcKind; 18] = [
+    pub const ALL: [ExcKind; 19] = [
         ExcKind::Value,
         ExcKind::Index,
         ExcKind::ZeroDivision,
@@ -66,10 +68,16 @@ impl ExcKind {
         ExcKind::Unicode,
         ExcKind::UnicodeDecode,
         ExcKind::SystemExit,
+        ExcKind::Re,
     ];
 
     /// The builtin exception class named `name`.
     pub fn from_name(name: &str) -> Option<ExcKind> {
+        let name = if name == "re.PatternError" {
+            "re.error"
+        } else {
+            name
+        };
         ExcKind::ALL.into_iter().find(|k| k.name() == name)
     }
 
@@ -93,6 +101,16 @@ impl ExcKind {
             ExcKind::Unicode => "UnicodeError",
             ExcKind::UnicodeDecode => "UnicodeDecodeError",
             ExcKind::SystemExit => "SystemExit",
+            ExcKind::Re => "re.error",
+        }
+    }
+
+    /// The name a traceback shows: `name`, but for `re.error`, which
+    /// CPython 3.13 calls `re.PatternError` (D251).
+    pub fn shown(self) -> &'static str {
+        match self {
+            ExcKind::Re => "re.PatternError",
+            k => k.name(),
         }
     }
 
@@ -114,7 +132,8 @@ impl ExcKind {
             | ExcKind::Arithmetic
             | ExcKind::Lookup
             | ExcKind::Runtime
-            | ExcKind::Os => Some(ExcKind::Exception),
+            | ExcKind::Os
+            | ExcKind::Re => Some(ExcKind::Exception),
         }
     }
 
@@ -182,8 +201,17 @@ impl Class {
     /// traceback: `E` from the main file, `a.E` from module `a` (D141).
     pub fn shown(&self) -> &str {
         match self {
-            Class::Builtin(k) => k.name(),
+            Class::Builtin(k) => k.shown(),
             Class::User(u) => u.name.strip_prefix("__main__.").unwrap_or(&u.name),
+        }
+    }
+
+    /// The name `repr` shows: the class's own, `re.PatternError` for
+    /// `re.error` (CPython shows it bare, D259).
+    pub fn repr_name(&self) -> &str {
+        match self {
+            Class::Builtin(k) => k.shown(),
+            Class::User(_) => self.name(),
         }
     }
 
@@ -336,7 +364,7 @@ mod tests {
         let classes = Classes::of(&m);
         let (a, b) = (classes.get("A"), classes.get("B"));
         let codes = (a.as_ref().map(Class::code), b.as_ref().map(Class::code));
-        assert_eq!(codes, (Some(19), Some(18)));
+        assert_eq!(codes, (Some(20), Some(19)));
         assert_eq!(classes.get("KeyError"), Some(Class::Builtin(ExcKind::Key)));
         assert_eq!(classes.get("C"), None);
         assert_eq!(classes.users().count(), 2);
@@ -370,7 +398,7 @@ mod tests {
             "siblings and bases"
         );
         assert_eq!((c.builtin(), d.builtin()), (ExcKind::Key, ExcKind::Key));
-        assert_eq!(c.code(), 20);
+        assert_eq!(c.code(), 21);
     }
 
     #[test]

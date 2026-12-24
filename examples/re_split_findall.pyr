@@ -1,0 +1,20 @@
+# re.split and re.findall (D250): maxsplit, empty matches and groups.
+import re
+
+print(re.split(",", "a,b,,c"))
+print(re.split(",", "a,b,,c", 2))
+print(re.split(",", "a,b,,c", maxsplit=1))
+print(re.split("\\s+", " a  b "))
+print(re.split("x*", "axb"))
+print(re.split("", "abc"))
+print(re.split("[,;]", "a;b,c"))
+
+print(re.findall("\\d+", "a1b22c333"))
+print(re.findall("(\\d)", "1a2"))
+print(re.findall("(a)|b", "ab"))
+print(re.findall("x*", "axb"))
+print(re.findall("\\b", "ab cd"))
+print(re.findall("^", "ab"), re.findall("$", "ab\n"))
+print(len(re.findall("", "")))
+print(re.findall(string="a1b2", pattern="\\d"), re.search(string="xay", pattern="a") is not None)
+print(re.findall("(a*?){0,2}", "a"), re.findall("(a*){0,2}", "a"), re.findall("(a*?){1,2}", "a"))

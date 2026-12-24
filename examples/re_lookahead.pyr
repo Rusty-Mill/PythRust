@@ -1,0 +1,5 @@
+# expect-exit: 1
+# deviation: D250: lookahead is not supported yet; CPython has it.
+# expect-error: `lookahead` of `re` is not supported
+import re
+print(re.search("a(?=b)", "ab") is None)

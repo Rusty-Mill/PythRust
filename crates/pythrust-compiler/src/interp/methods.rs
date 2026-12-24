@@ -11,11 +11,12 @@ use std::rc::Rc;
 use super::builtins::{merge_sort, Args};
 use super::table::{Key, TableRef};
 use super::value::{eq, CsvWriter, File, ListRef, Value};
-use super::{raised, rt_err, stdlib, text, writable, Exec};
+use super::{raised, rt_err, rx, stdlib, text, writable, Exec};
 use crate::ast::Ident;
 use crate::diag::Result;
 use crate::exc::ExcKind;
 use crate::infer::View;
+use crate::re::{Match as ReMatch, Pattern};
 use crate::span::Span;
 
 /// A method's name.
@@ -64,6 +65,15 @@ pub(super) enum Name {
     Close,
     Writerow,
     Writerows,
+    Search,
+    Match,
+    Fullmatch,
+    Sub,
+    Findall,
+    Group,
+    Start,
+    End,
+    Span,
 }
 
 impl Name {
@@ -112,6 +122,15 @@ impl Name {
             Name::Close => "close",
             Name::Writerow => "writerow",
             Name::Writerows => "writerows",
+            Name::Search => "search",
+            Name::Match => "match",
+            Name::Fullmatch => "fullmatch",
+            Name::Sub => "sub",
+            Name::Findall => "findall",
+            Name::Group => "group",
+            Name::Start => "start",
+            Name::End => "end",
+            Name::Span => "span",
         }
     }
 }
@@ -136,6 +155,24 @@ impl Name {
                 | Name::Items
         ) && !self.on_file()
             && !self.on_csv()
+            && !self.on_re()
+    }
+
+    /// Whether a `re.Pattern` or `re.Match` has it (`split` is a `str`'s
+    /// too).
+    fn on_re(self) -> bool {
+        matches!(
+            self,
+            Name::Search
+                | Name::Match
+                | Name::Fullmatch
+                | Name::Sub
+                | Name::Findall
+                | Name::Group
+                | Name::Start
+                | Name::End
+                | Name::Span
+        )
     }
 
     /// Whether a csv writer has it (D248).
@@ -192,6 +229,8 @@ pub(super) enum Method<'m> {
     Table(Name, Value<'m>, TableRef<'m>),
     File(Name, Rc<File>),
     Csv(Name, Rc<CsvWriter>),
+    Pat(Name, Rc<Pattern>),
+    Mat(Name, Rc<ReMatch>),
 }
 
 impl<'m> Method<'m> {
@@ -201,7 +240,9 @@ impl<'m> Method<'m> {
             | Method::List(name, _)
             | Method::Table(name, _, _)
             | Method::File(name, _)
-            | Method::Csv(name, _) => *name,
+            | Method::Csv(name, _)
+            | Method::Pat(name, _)
+            | Method::Mat(name, _) => *name,
         }
     }
 
@@ -213,6 +254,8 @@ impl<'m> Method<'m> {
             Method::Table(_, on, _) => on.type_name(),
             Method::File(_, f) => f.file.borrow().kind().qualified(),
             Method::Csv(..) => crate::stdlib::Kind::CsvWriter.qualified(),
+            Method::Pat(..) => "re.Pattern",
+            Method::Mat(..) => "re.Match",
         }
     }
 
@@ -224,6 +267,8 @@ impl<'m> Method<'m> {
             (Method::Table(a, _, x), Method::Table(b, _, y)) => a == b && Rc::ptr_eq(x, y),
             (Method::File(a, x), Method::File(b, y)) => a == b && Rc::ptr_eq(x, y),
             (Method::Csv(a, x), Method::Csv(b, y)) => a == b && Rc::ptr_eq(x, y),
+            (Method::Pat(a, x), Method::Pat(b, y)) => a == b && Rc::ptr_eq(x, y),
+            (Method::Mat(a, x), Method::Mat(b, y)) => a == b && Rc::ptr_eq(x, y),
             _ => false,
         }
     }
@@ -275,6 +320,15 @@ pub(super) fn bind<'m>(v: Value<'m>, attr: &Ident) -> Result<Value<'m>> {
         "close" => Some(Name::Close),
         "writerow" => Some(Name::Writerow),
         "writerows" => Some(Name::Writerows),
+        "search" => Some(Name::Search),
+        "match" => Some(Name::Match),
+        "fullmatch" => Some(Name::Fullmatch),
+        "sub" => Some(Name::Sub),
+        "findall" => Some(Name::Findall),
+        "group" => Some(Name::Group),
+        "start" => Some(Name::Start),
+        "end" => Some(Name::End),
+        "span" => Some(Name::Span),
         _ => None,
     };
     let method = match (name, &v) {
@@ -284,6 +338,10 @@ pub(super) fn bind<'m>(v: Value<'m>, attr: &Ident) -> Result<Value<'m>> {
         (Some(n), Value::Dict(t)) if n.on_dict() => Some(Method::Table(n, v.clone(), Rc::clone(t))),
         (Some(n), Value::File(f)) if n.on_file() => Some(Method::File(n, Rc::clone(f))),
         (Some(n), Value::CsvWriter(w)) if n.on_csv() => Some(Method::Csv(n, Rc::clone(w))),
+        (Some(n), Value::Pattern(p)) if n.on_re() || n == Name::Split => {
+            Some(Method::Pat(n, Rc::clone(p)))
+        }
+        (Some(n), Value::Match(m)) if n.on_re() => Some(Method::Mat(n, Rc::clone(m))),
         _ => None,
     };
     match method {
@@ -323,6 +381,8 @@ pub(super) fn call<'m>(
         Method::Str(name, s) => str_call(*name, s, pos, span),
         Method::File(name, f) => stdlib::file_call(*name, f, pos, out, span),
         Method::Csv(name, w) => stdlib::csv_call(*name, w, pos, out, span),
+        Method::Pat(name, p) => rx::pattern_call(*name, p, pos, span),
+        Method::Mat(name, m) => rx::match_call(*name, m, pos, span),
         Method::List(name, list) => list_call(*name, list, pos, reverse, span),
         Method::Table(name, _, table) => table_call(*name, table, pos, span),
     }
@@ -331,6 +391,9 @@ pub(super) fn call<'m>(
 /// How many positional arguments `m` takes, as CPython counts them.
 fn arity(m: &Method) -> (usize, usize) {
     match (m.name(), m) {
+        (Name::Split, Method::Pat(..)) => (1, 2),
+        (Name::Sub, _) => (2, 3),
+        (Name::Group | Name::Start | Name::End | Name::Span, _) => (0, 1),
         (Name::Pop, Method::List(..)) => (0, 1),
         (Name::Pop | Name::Get | Name::Setdefault, _) => (1, 2),
         (Name::Split | Name::Strip | Name::Lstrip | Name::Rstrip, _) => (0, 1),

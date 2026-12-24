@@ -20,6 +20,9 @@ pub struct ModuleDef {
     pub vars: &'static [(&'static str, StdFn)],
     /// Functions, called by their [`StdFn::name`].
     pub funcs: &'static [StdFn],
+    /// Other names a program may write: types for annotations and
+    /// exception classes (`re.Match`, `re.error`).
+    pub extra: &'static [&'static str],
 }
 
 /// Why `run` refuses a program that imports a Rust binding (M6b): the
@@ -37,6 +40,7 @@ pub const MODULES: &[ModuleDef] = &[
             ("sys.stdin", StdFn::Stdin),
         ],
         funcs: &[StdFn::Exit],
+        extra: &[],
     },
     ModuleDef {
         name: "os",
@@ -49,22 +53,40 @@ pub const MODULES: &[ModuleDef] = &[
             StdFn::Islink,
             StdFn::Getsize,
         ],
+        extra: &[],
     },
     ModuleDef {
         name: "hashlib",
         vars: &[],
         funcs: &[StdFn::Sha256],
+        extra: &[],
     },
     ModuleDef {
         name: "csv",
         vars: &[],
         funcs: &[StdFn::CsvReader, StdFn::CsvWriter],
+        extra: &[],
+    },
+    ModuleDef {
+        name: "re",
+        vars: &[("re.I", StdFn::ReFlag), ("re.IGNORECASE", StdFn::ReFlag)],
+        funcs: &[
+            StdFn::ReCompile,
+            StdFn::ReSearch,
+            StdFn::ReMatch,
+            StdFn::ReFullmatch,
+            StdFn::ReSub,
+            StdFn::ReSplit,
+            StdFn::ReFindall,
+        ],
+        extra: &["re.Pattern", "re.Match", "re.error", "re.PatternError"],
     },
     // Imported as `import concurrent.futures` only (M6c).
     ModuleDef {
         name: "concurrent",
         vars: &[],
         funcs: &[StdFn::Executor],
+        extra: &[],
     },
 ];
 
@@ -204,6 +226,28 @@ pub enum StdFn {
     Writerow,
     /// `w.writerows(rows)` of a csv writer: a `list[list[str]]`.
     Writerows,
+    /// `re.I` and `re.IGNORECASE`'s value (D250): 2, as CPython's.
+    ReFlag,
+    /// `re.compile(pattern, flags)` (D250): a `re.Pattern`.
+    ReCompile,
+    /// `re.search`, `match`, `fullmatch`, `sub`, `split` and `findall`
+    /// and the methods of a `re.Pattern` by those names (D250). Called
+    /// by name, the first operand is the pattern's text and the last
+    /// the flags; lowering compiles it and calls them on the pattern.
+    ReSearch,
+    ReMatch,
+    ReFullmatch,
+    ReSub,
+    ReSplit,
+    ReFindall,
+    /// `m.group(n)` of a `re.Match`: the group's text, `None` when it
+    /// took no part.
+    MatchGroup,
+    /// `m.start(n)` and `m.end(n)`.
+    MatchStart,
+    MatchEnd,
+    /// `m.span(n)`: a `tuple[int, int]`.
+    MatchSpan,
     /// `xs.index(x)` (D70): the first position of an item `==` to `x`,
     /// raising a tracked `ValueError` naming `x` when there is none (D71).
     ListIndex,
@@ -215,7 +259,7 @@ pub enum StdFn {
 }
 
 impl StdFn {
-    pub const ALL: [StdFn; 58] = [
+    pub const ALL: [StdFn; 70] = [
         StdFn::Argv,
         StdFn::Stdout,
         StdFn::Stderr,
@@ -274,6 +318,18 @@ impl StdFn {
         StdFn::CsvRows,
         StdFn::Writerow,
         StdFn::Writerows,
+        StdFn::ReFlag,
+        StdFn::ReCompile,
+        StdFn::ReSearch,
+        StdFn::ReMatch,
+        StdFn::ReFullmatch,
+        StdFn::ReSub,
+        StdFn::ReSplit,
+        StdFn::ReFindall,
+        StdFn::MatchGroup,
+        StdFn::MatchStart,
+        StdFn::MatchEnd,
+        StdFn::MatchSpan,
     ];
 
     /// The builtin name stages call it by: the dotted name a program
@@ -339,6 +395,18 @@ impl StdFn {
             StdFn::CsvRows => "csv.__rows__",
             StdFn::Writerow => "csv.writer.writerow",
             StdFn::Writerows => "csv.writer.writerows",
+            StdFn::ReFlag => "re.__flag__",
+            StdFn::ReCompile => "re.compile",
+            StdFn::ReSearch => "re.search",
+            StdFn::ReMatch => "re.match",
+            StdFn::ReFullmatch => "re.fullmatch",
+            StdFn::ReSub => "re.sub",
+            StdFn::ReSplit => "re.split",
+            StdFn::ReFindall => "re.findall",
+            StdFn::MatchGroup => "re.Match.group",
+            StdFn::MatchStart => "re.Match.start",
+            StdFn::MatchEnd => "re.Match.end",
+            StdFn::MatchSpan => "re.Match.span",
         }
     }
 
@@ -363,6 +431,30 @@ impl StdFn {
             "writerows" => Some(StdFn::Writerows),
             _ => None,
         }
+    }
+
+    /// A `re.Pattern`'s method called `attr` (D250).
+    pub fn pattern_method(attr: &str) -> Option<StdFn> {
+        Some(match attr {
+            "search" => StdFn::ReSearch,
+            "match" => StdFn::ReMatch,
+            "fullmatch" => StdFn::ReFullmatch,
+            "sub" => StdFn::ReSub,
+            "split" => StdFn::ReSplit,
+            "findall" => StdFn::ReFindall,
+            _ => return None,
+        })
+    }
+
+    /// A `re.Match`'s method called `attr` (D250).
+    pub fn match_method(attr: &str) -> Option<StdFn> {
+        Some(match attr {
+            "group" => StdFn::MatchGroup,
+            "start" => StdFn::MatchStart,
+            "end" => StdFn::MatchEnd,
+            "span" => StdFn::MatchSpan,
+            _ => return None,
+        })
     }
 
     /// What file method `self` of a file of `kind` raises, tracked
@@ -425,6 +517,10 @@ impl StdFn {
                     | StdFn::CsvReader
                     | StdFn::Writerow
                     | StdFn::Writerows
+                    | StdFn::MatchGroup
+                    | StdFn::MatchStart
+                    | StdFn::MatchEnd
+                    | StdFn::MatchSpan
             )
     }
 
@@ -436,6 +532,13 @@ impl StdFn {
         match self {
             StdFn::Listdir | StdFn::Getsize | StdFn::Open | StdFn::Read => Some(ExcKind::Os),
             StdFn::Index | StdFn::Rindex | StdFn::Chr | StdFn::ListIndex => Some(ExcKind::Value),
+            StdFn::ReCompile
+            | StdFn::ReSearch
+            | StdFn::ReMatch
+            | StdFn::ReFullmatch
+            | StdFn::ReSub
+            | StdFn::ReSplit
+            | StdFn::ReFindall => Some(ExcKind::Re),
             StdFn::Argv
             | StdFn::Stdout
             | StdFn::Stderr
@@ -485,7 +588,12 @@ impl StdFn {
             | StdFn::CsvWriter
             | StdFn::CsvRows
             | StdFn::Writerow
-            | StdFn::Writerows => None,
+            | StdFn::Writerows
+            | StdFn::ReFlag
+            | StdFn::MatchGroup
+            | StdFn::MatchStart
+            | StdFn::MatchEnd
+            | StdFn::MatchSpan => None,
         }
     }
 
@@ -513,7 +621,11 @@ impl ModuleDef {
     /// Every dotted name a program may write, sorted, for messages.
     pub fn names(&self) -> Vec<&'static str> {
         let vars = self.vars.iter().map(|(n, _)| *n);
-        let mut names: Vec<&str> = vars.chain(self.funcs.iter().map(|f| f.name())).collect();
+        let funcs = self.funcs.iter().map(|f| f.name());
+        let mut names: Vec<&str> = vars
+            .chain(funcs)
+            .chain(self.extra.iter().copied())
+            .collect();
         names.sort_unstable();
         names
     }
@@ -622,6 +734,37 @@ mod tests {
         }
         assert!(not_found("json").contains("`json` is not supported yet"));
         assert!(not_found("mymod").contains("no pythrust.toml names it"));
+    }
+
+    #[test]
+    fn re_exposes_its_functions_flags_and_types() {
+        let Some(re) = MODULES.iter().find(|m| m.name == "re") else {
+            panic!("no `re` module");
+        };
+        let names: Vec<&str> = re.funcs.iter().map(|f| f.name()).collect();
+        assert_eq!(
+            names,
+            [
+                "re.compile",
+                "re.search",
+                "re.match",
+                "re.fullmatch",
+                "re.sub",
+                "re.split",
+                "re.findall"
+            ]
+        );
+        for n in [
+            "re.I",
+            "re.IGNORECASE",
+            "re.Pattern",
+            "re.Match",
+            "re.error",
+            "re.PatternError",
+        ] {
+            assert!(re.exposes(n), "{n}");
+        }
+        assert!(!re.exposes("re.finditer"));
     }
 
     #[test]

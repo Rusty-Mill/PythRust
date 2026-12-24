@@ -958,7 +958,15 @@ impl<'a> Body<'a> {
                 Some(_) => false,
                 None => matches!(
                     t,
-                    Ty::Int | Ty::Float | Ty::Bool | Ty::None | Ty::Str | Ty::Bytes | Ty::Range
+                    Ty::Int
+                        | Ty::Float
+                        | Ty::Bool
+                        | Ty::None
+                        | Ty::Str
+                        | Ty::Bytes
+                        | Ty::Pattern
+                        | Ty::Match
+                        | Ty::Range
                 ),
             })
     }

@@ -1,0 +1,31 @@
+# re.PatternError (D259) is CPython 3.13's name for re.error: one class.
+# Run on 3.13; `re.error` is the portable spelling.
+import re
+from re import error, PatternError
+
+
+def by_alias(p: str) -> None:
+    try:
+        re.compile(p)
+    except PatternError as e:
+        print("PatternError:", e)
+
+
+def by_error(p: str) -> None:
+    try:
+        re.compile(p)
+    except error as e:
+        print("error:", e)
+
+
+def by_module(p: str) -> None:
+    try:
+        re.compile(p)
+    except re.PatternError as e:
+        print("caught", e)
+
+
+by_alias("[")
+by_error("(")
+by_module("*")
+by_module("fine")

@@ -176,6 +176,14 @@ impl FnBuilder<'_, '_> {
             }
             return self.std(f, ops, span);
         }
+        if let (Ty::Pattern, Some(f)) = (ty, StdFn::pattern_method(attr)) {
+            let ops = self.args(args)?;
+            return self.re_method(f, list, ops, span);
+        }
+        if let (Ty::Match, Some(f)) = (ty, StdFn::match_method(attr)) {
+            let ops = self.args(args)?;
+            return self.match_method(f, list, ops, span);
+        }
         if let (Ty::Str, Some(f)) = (ty, StdFn::str_method(attr)) {
             return self.str_method(f, list, args, span);
         }
@@ -193,6 +201,11 @@ impl FnBuilder<'_, '_> {
         let value = self.expect(v, elem, arg.span)?;
         self.emit(Inst::Append { list, value, span });
         Ok(Operand::None)
+    }
+
+    /// The values of positional `args`.
+    fn args(&mut self, args: &[Arg]) -> Result<Vec<Operand>> {
+        args.iter().map(|a| self.expr(&a.value)).collect()
     }
 
     /// A `str` method (D53): the receiver, then its positional
