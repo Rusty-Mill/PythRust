@@ -31,6 +31,7 @@ use super::alias::{inst_operands, inst_span};
 use super::body::{self, Flow, Obj, Objs};
 use super::{holds_list, Mode, Summary};
 use crate::diag::{DiagKind, Diagnostic, Result};
+use crate::exc::{Class, ExcKind};
 use crate::ir::{BlockId, Func, GlobalId, Inst, LocalId, Operand, Program, Rvalue, Task, Term, Ty};
 use crate::span::Span;
 
@@ -67,8 +68,49 @@ struct World {
     files: Vec<BTreeSet<GlobalId>>,
     /// Whether it may change or keep a list the module's values hold.
     changes: Vec<bool>,
+    /// Whether it may raise a `SystemExit` (D231).
+    exits: Vec<bool>,
     /// Whether the program makes an exception that holds a file.
     exc_files: bool,
+}
+
+/// Whether `func` raises an exception value it did not build or catch
+/// itself (a parameter, a global, a call's result), which may be a
+/// `SystemExit` the submitter made (D231). A caught value came from a
+/// raise in this call graph, which is checked on its own.
+fn raises_unknown_exit(func: &Func) -> bool {
+    let insts = || func.blocks.iter().flat_map(|b| &b.insts);
+    let assigns = || {
+        insts().filter_map(|i| match i {
+            Inst::Assign { dest, value, .. } => Some((*dest, value)),
+            _ => None,
+        })
+    };
+    let known = |v: &Rvalue| match v {
+        Rvalue::NewExc(class, _) => *class != Class::Builtin(ExcKind::SystemExit),
+        Rvalue::Catch | Rvalue::Unstash | Rvalue::Use(Operand::Local(_)) => true,
+        _ => false,
+    };
+    // A local is unsafe when any assignment to it is not known; a copy
+    // of an unsafe local, or of a parameter, is unsafe too.
+    let assigned: BTreeSet<LocalId> = assigns().map(|(d, _)| d).collect();
+    // A parameter's incoming value is unknown, whatever is assigned to it later.
+    let mut bad: BTreeSet<LocalId> = func.params.iter().copied().collect();
+    bad.extend(assigns().filter(|(_, v)| !known(v)).map(|(d, _)| d));
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for (dest, value) in assigns() {
+            if let Rvalue::Use(Operand::Local(src)) = value {
+                let unsafe_src = bad.contains(src) || !assigned.contains(src);
+                grew |= unsafe_src && bad.insert(dest);
+            }
+        }
+    }
+    insts().any(|inst| {
+        matches!(inst, Inst::Raise { exc: Operand::Local(l), .. }
+            if bad.contains(l) || !assigned.contains(l))
+    })
 }
 
 impl World {
@@ -78,6 +120,7 @@ impl World {
             lists: vec![BTreeSet::new(); n],
             files: vec![BTreeSet::new(); n],
             changes: vec![false; n],
+            exits: vec![false; n],
             exc_files: exc_files(program),
         };
         let mut callees = vec![BTreeSet::new(); n];
@@ -85,6 +128,7 @@ impl World {
         for (i, func) in program.funcs.iter().enumerate() {
             let flow = body::settle(program, func, summaries);
             nested |= holds_world(&flow);
+            world.exits[i] = raises_unknown_exit(func);
             for inst in func.blocks.iter().flat_map(|b| &b.insts) {
                 world.direct(program, &flow, i, inst);
                 if let Inst::Assign {
@@ -120,6 +164,13 @@ impl World {
                 self.files[i].insert(*g);
             }
         }
+        if let Inst::Assign {
+            value: Rvalue::NewExc(Class::Builtin(ExcKind::SystemExit), _),
+            ..
+        } = inst
+        {
+            self.exits[i] = true;
+        }
         self.changes[i] |=
             matches!(inst, Inst::SetGlobal { .. }) || changes(flow, inst).contains(&Obj::World);
     }
@@ -141,6 +192,10 @@ impl World {
                     grew |= extend(&mut self.files, i, *c);
                     if self.changes[*c] && !self.changes[i] {
                         self.changes[i] = true;
+                        grew = true;
+                    }
+                    if self.exits[*c] && !self.exits[i] {
+                        self.exits[i] = true;
                         grew = true;
                     }
                 }
@@ -337,6 +392,11 @@ impl<'a> Cx<'a> {
                 );
                 return Err(error(c.span, msg));
             }
+        }
+        if self.world.exits[c.callee] {
+            let msg =
+                format!("`sys.exit` in a task function is not supported yet: `{name}` may exit");
+            return Err(error(c.span, msg));
         }
         if let Some(g) = self.world.files[c.callee].first() {
             let g = self.global_name(*g);

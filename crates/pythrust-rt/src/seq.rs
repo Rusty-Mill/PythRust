@@ -1266,6 +1266,23 @@ pub(crate) fn exc_message(mut e: u64) -> Result<String, TooDeep> {
     }
 }
 
+/// How a program ends by an uncaught `SystemExit` `e` (D231): its exit
+/// status, and what it writes to stderr first. No argument is 0, an
+/// `int` its own value (the OS keeps what it keeps), a `str` itself
+/// with status 1.
+pub(crate) fn exit_of(e: u64) -> (i32, Option<String>) {
+    // SAFETY: guaranteed by the caller: a live exception.
+    let s = unsafe { seq(e) };
+    let Some(v) = s.items.borrow().first().copied() else {
+        return (0, None);
+    };
+    match kind(slot(s.desc, 0)) {
+        // SAFETY: a string slot holds a live string.
+        Kind::Str => (1, Some(unsafe { text(v) }.to_string())),
+        _ => (v as i64 as i32, None),
+    }
+}
+
 /// Resolves a Python index (negative counts from the end) into `0..len`.
 pub(crate) fn position(i: i64, len: usize) -> Option<usize> {
     let len = i64::try_from(len).ok()?;

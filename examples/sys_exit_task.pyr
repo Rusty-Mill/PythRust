@@ -1,0 +1,19 @@
+# deviation: D231: `sys.exit` in a task function is not supported yet; CPython re-raises a worker's `SystemExit` from `result()`.
+# expect-exit: 1
+# expect-error: `sys.exit` in a task function is not supported yet
+import concurrent.futures
+import sys
+
+
+def work(n: int) -> int:
+    if n > 5:
+        sys.exit(2)
+    return n
+
+
+def main() -> None:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        print(ex.submit(work, 1).result())
+
+
+main()

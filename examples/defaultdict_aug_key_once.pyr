@@ -1,0 +1,18 @@
+from collections import defaultdict
+
+calls: list[int] = []
+
+
+def next_key() -> int:
+    calls.append(1)
+    return len(calls) % 2
+
+
+def main() -> None:
+    d: defaultdict[int, int] = defaultdict(int)
+    for _ in range(5):
+        d[next_key()] += 10
+    print(sorted(d.items()), len(calls))
+
+
+main()

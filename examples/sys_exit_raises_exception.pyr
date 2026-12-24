@@ -1,0 +1,13 @@
+# expect-exit: 1
+# deviation: D8, D230: a `raises Exception` clause does not admit `SystemExit` (a root class beside `Exception`); CPython has no `raises` clauses.
+# expect-error: can raise SystemExit here, which its `raises` clause does not list
+import sys
+
+
+temper def check(n: int) -> int raises Exception:
+    if n > 2:
+        sys.exit(9)
+    return n
+
+
+print(check(1))

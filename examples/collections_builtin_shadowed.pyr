@@ -1,0 +1,12 @@
+# deviation: D234: a defaultdict cannot be handed to a user function, even one named like a builtin reader; CPython allows it.
+# expect-error: it cannot be assigned, passed, returned or stored yet
+# expect-exit: 1
+from collections import defaultdict
+
+
+def list(d: dict[str, int]) -> int:
+    return d["missing"]
+
+
+d: defaultdict[str, int] = defaultdict(int)
+print(list(d))

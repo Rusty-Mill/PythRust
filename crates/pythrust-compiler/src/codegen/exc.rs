@@ -199,7 +199,7 @@ mod tests {
             .err()
             .map(|d| d.message);
         let msg = msg.unwrap_or_default();
-        assert!(msg.contains("more than 47 exception classes"), "{msg}");
+        assert!(msg.contains("more than 46 exception classes"), "{msg}");
         let caught = Inst::Assign {
             dest: LocalId(0),
             value: Rvalue::PendingIs(vec![Class::from(ExcKind::Value), user(MAX_CODES)]),

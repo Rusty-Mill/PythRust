@@ -252,6 +252,10 @@ impl Checker {
         match self.subst.resolve(receiver) {
             Type::Record(name) => return Ok(name),
             Type::Var(_) => {}
+            Type::Exception if attr.name == "code" => {
+                let msg = "`.code` of `SystemExit` is not supported yet";
+                return Err(error(attr.span, msg.to_string()));
+            }
             other => {
                 let other = self.subst.zonk(&other);
                 let msg = format!("`{other}` has no field `{}`", attr.name);

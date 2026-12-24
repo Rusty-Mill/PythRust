@@ -1,0 +1,8 @@
+# deviation: D236: Counter of a dict is not supported yet; CPython copies its counts.
+# expect-error: `Counter` of a dict is not supported yet
+# expect-exit: 1
+from collections import Counter
+
+d = {"a": 3, "b": 1}
+c = Counter(d)
+print(c["a"])

@@ -486,6 +486,7 @@ const NATIVE: &[&str] = &[
     "closure_key_generic",
     "comp_generic_raise",
     "lambda_task",
+    "closure_task_capture",
     "sort_key_mutates_list",
     "unicode_error",
     "raises_finally",
@@ -2310,6 +2311,44 @@ fn print_to_files_matches_cpython() -> Res<()> {
     assert!(want.stdout.contains("a|1|2.5!"), "{}", want.stdout);
     assert_eq!(run_pythrust(&source)?, want);
     assert_eq!(run(&mut Command::new(&exe), TIMEOUT)?, want);
+    dir.pass();
+    Ok(())
+}
+
+/// `sys.exit` hands the OS what CPython does on each platform (modulo 256
+/// on Unix, the whole status on Windows), after running `finally` and
+/// closing a `with` file (D231).
+#[test]
+fn sys_exit_statuses_and_unwinding_match_cpython() -> Res<()> {
+    build_runtime()?;
+    let dir = scratch("sys_exit")?;
+    let path = dir.join("log.txt").to_string_lossy().into_owned();
+    let cases = [
+        ("wrap", "import sys\nsys.exit(256)\n".to_string()),
+        ("neg", "import sys\nsys.exit(-1)\n".to_string()),
+        ("big", "import sys\nsys.exit(300)\n".to_string()),
+        (
+            "unwind",
+            format!(
+                "import sys\n\
+                 try:\n\
+                 \x20   with open({path:?}, 'w') as f:\n\
+                 \x20       f.write('inside\\n')\n\
+                 \x20       sys.exit(7)\n\
+                 finally:\n\
+                 \x20   print('finally')\n"
+            ),
+        ),
+    ];
+    for (name, src) in cases {
+        let exe = native_case(&dir, name, &src)?;
+        let source = exe.with_extension("pyr");
+        let want = run_cpython(&source)?;
+        assert_eq!(run_pythrust(&source)?, want, "{name}");
+        assert_eq!(run(&mut Command::new(&exe), TIMEOUT)?, want, "{name}");
+    }
+    let written = fs::read_to_string(&path).ok();
+    assert_eq!(written.as_deref().map(str::trim_end), Some("inside"));
     dir.pass();
     Ok(())
 }

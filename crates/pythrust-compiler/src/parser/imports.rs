@@ -16,6 +16,10 @@ use crate::token::TokenKind;
 /// The standard module whose `dataclass` makes records (D132).
 const DATACLASSES: &str = "dataclasses";
 
+/// The standard module whose `defaultdict` and `Counter` are supported
+/// (D234).
+const COLLECTIONS: &str = "collections";
+
 /// The modules `Callable` comes from (D189).
 const CALLABLE_MODULES: &[&str] = &["collections.abc", "typing"];
 
@@ -176,6 +180,11 @@ impl<'a> Parser<'a> {
                            write `from dataclasses import dataclass`";
                 return Err(error(path.span(), msg));
             }
+            if path.text() == COLLECTIONS {
+                let msg = "`import collections` is not supported yet; \
+                           use `from collections import defaultdict, Counter`";
+                return Err(error(path.span(), msg));
+            }
             let module = self.import_module(&path, &mut stmts)?;
             if self.eat(&TokenKind::As) {
                 let alias = self.binding_name("a name for the module")?;
@@ -204,6 +213,9 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::Import)?;
         if path.text() == DATACLASSES {
             return self.import_dataclass();
+        }
+        if path.text() == COLLECTIONS {
+            return self.import_collections();
         }
         if CALLABLE_MODULES.contains(&path.text().as_str()) {
             return self.import_callable(path.text().as_str());
@@ -249,6 +261,35 @@ impl<'a> Parser<'a> {
             return Err(error(self.tok(0).span, msg));
         }
         self.dataclass = true;
+        Ok(Vec::new())
+    }
+
+    /// `from collections import defaultdict, Counter`, `as` allowed
+    /// (D234): they bind types the parser desugars, no value.
+    fn import_collections(&mut self) -> Result<Vec<Stmt>> {
+        let paren = self.eat(&TokenKind::LParen);
+        loop {
+            let name = self.expect_name("`defaultdict` or `Counter`")?;
+            let alias = match self.eat(&TokenKind::As) {
+                true => self.binding_name("a name for it")?.name,
+                false => name.name.clone(),
+            };
+            match name.name.as_str() {
+                "defaultdict" => self.collections.default = Some(alias),
+                "Counter" => self.collections.counter = Some(alias),
+                other => {
+                    let msg = format!("`collections.{other}` is not supported yet");
+                    return Err(error(name.span, msg));
+                }
+            }
+            let more = self.eat(&TokenKind::Comma);
+            if !more || (paren && self.at(&TokenKind::RParen)) {
+                break;
+            }
+        }
+        if paren {
+            self.expect(&TokenKind::RParen)?;
+        }
         Ok(Vec::new())
     }
 

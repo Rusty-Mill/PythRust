@@ -52,6 +52,10 @@ impl Parser<'_> {
             let msg = "`BaseException` is not supported yet; derive from `Exception`";
             return Err(error(base.span, msg));
         }
+        if base.name == "SystemExit" {
+            let msg = "deriving from `SystemExit` is not supported yet";
+            return Err(error(base.span, msg));
+        }
         let comma = self.eat(&TokenKind::Comma);
         if comma && self.tok(1).kind == TokenKind::Assign {
             let msg = "keyword arguments in a class's bases are not supported yet";

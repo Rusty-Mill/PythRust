@@ -758,10 +758,19 @@ fn add_captures(
             if let (ExprKind::Attr { attr, .. }, Some(first)) = (&func.kind, args.first()) {
                 let task = matches!(attr.name.as_str(), "submit" | "map");
                 let taken = match &first.value.kind {
-                    ExprKind::Name(h) => captures.get(h.as_str()).and_then(|c| c.first()),
+                    ExprKind::Name(h) => captures.get(h.as_str()).filter(|c| !c.is_empty()),
                     _ => None,
                 };
-                if let (true, Some(name), None) = (task, taken, &failed) {
+                // `submit` of a closure passes its captures as the task's
+                // leading arguments, so rule 4 sees them as any argument
+                // (D203, step 6-3d). A cell, and `map`, stay refused.
+                let by_value = attr.name == "submit"
+                    && taken.is_some_and(|c| !c.iter().any(|n| celled.contains(n)));
+                if by_value {
+                    widen_closure(args, captures, celled, &mut callees);
+                    return;
+                }
+                if let (true, Some(name), None) = (task, taken.and_then(|c| c.first()), &failed) {
                     let msg = format!(
                         "a task function cannot use `{name}` from the enclosing function; \
                          pass it as an argument"
@@ -1015,7 +1024,7 @@ pub(super) fn walk_mut(block: &mut [Stmt], f: &mut impl FnMut(&mut Expr)) {
     }
 }
 
-fn expr_mut(e: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
+pub(super) fn expr_mut(e: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
     f(e);
     for part in parts_mut(e) {
         expr_mut(part, f);

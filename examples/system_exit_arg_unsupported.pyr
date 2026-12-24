@@ -1,0 +1,5 @@
+# expect-exit: 1
+# expect-error: `SystemExit` takes an int, a str or None
+import sys
+
+sys.exit(2.5)

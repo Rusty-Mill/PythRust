@@ -1,0 +1,18 @@
+import concurrent.futures
+
+
+def work(n: int) -> int:
+    try:
+        raise ValueError("v")
+    except ValueError as e:
+        if n > 5:
+            raise e
+    return n
+
+
+def main() -> None:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        print(ex.submit(work, 1).result())
+
+
+main()

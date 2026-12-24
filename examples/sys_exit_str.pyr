@@ -1,0 +1,5 @@
+# expect-exit: 1
+import sys
+
+print("out")
+sys.exit("usage: tool FILE")

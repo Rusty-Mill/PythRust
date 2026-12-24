@@ -1,0 +1,9 @@
+# expect-exit: 1
+# deviation: B4: a bare `except:` is a compile error, so an exit cannot be caught by accident (D230); CPython's bare `except:` catches it.
+# expect-error: bare `except:`
+import sys
+
+try:
+    sys.exit(1)
+except:
+    print("caught")

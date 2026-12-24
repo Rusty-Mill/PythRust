@@ -1,0 +1,25 @@
+from collections import Counter
+
+
+def main() -> None:
+    words = Counter("a b a c a b".split())
+    print(words["a"], words["b"], words["c"], words["zz"], len(words), "zz" in words)
+    letters = Counter("mississippi")
+    print(sorted(letters.items()))
+    c: Counter[str] = Counter()
+    c["x"] += 1
+    c["x"] += 1
+    c["y"] -= 3
+    print(c["x"], c["y"], c["nope"], len(c))
+    nums = Counter([1, 2, 2, 3, 3, 3])
+    print(len(nums), sum(nums.values()))
+    for k in letters:
+        print(k, letters[k])
+    if c:
+        print("non-empty")
+    e: Counter[str] = Counter()
+    if not e:
+        print("empty")
+
+
+main()
