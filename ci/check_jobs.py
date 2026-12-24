@@ -37,11 +37,17 @@ EXPECTED_JOBS = {
 EXPECTED_TARGETS = {
     "ubuntu-latest": ("x86_64-unknown-linux-gnu", "x64"),
     "ubuntu-24.04-arm": ("aarch64-unknown-linux-gnu", "arm64"),
-    "macos-latest": ("aarch64-apple-darwin", "arm64"),
     "windows-latest": ("x86_64-pc-windows-msvc", "x64"),
-    "macos-15-intel": ("x86_64-apple-darwin", "x64"),
     "windows-11-arm": ("aarch64-pc-windows-msvc", "arm64"),
 }
+# What each job's `runs-on` must be: the matrix jobs take their runner from
+# their lanes, every other job is fixed on Linux. A matrix that is right but
+# paired with another `runs-on` would run somewhere else, so this is checked.
+MATRIX_RUNNER = "${{ matrix.os }}"
+FIXED_RUNNER = "ubuntu-latest"
+MATRIX_JOBS = {"check", "driver"}
+# The runners of the `driver` job: exactly these, no macOS.
+EXPECTED_DRIVER_OS = ["ubuntu-latest", "windows-latest"]
 GATE = "all"
 
 
@@ -52,6 +58,10 @@ def problems(workflow: object) -> list[str]:
     jobs: dict = workflow["jobs"]
     found = triggers(workflow)
     found += [f"job `{j}` has no `runs-on`" for j, body in jobs.items() if "runs-on" not in body]
+    for j, body in jobs.items():
+        want = MATRIX_RUNNER if j in MATRIX_JOBS else FIXED_RUNNER
+        if "runs-on" in body and body["runs-on"] != want:
+            found.append(f"job `{j}` runs on {body['runs-on']!r}, expected {want!r}")
     if set(jobs) != EXPECTED_JOBS:
         found.append(f"jobs are {sorted(jobs)}, expected {sorted(EXPECTED_JOBS)}")
     matrix = jobs.get("check", {}).get("strategy", {}).get("matrix", {})
@@ -63,6 +73,11 @@ def problems(workflow: object) -> list[str]:
     if (set(matrix) != {"include"} or not isinstance(lanes, list)
             or len(lanes) != len(expected) or any(lane not in lanes for lane in expected)):
         found.append(f"`check` matrix must contain exactly these native lanes: {expected}")
+    driver = jobs.get("driver", {}).get("strategy", {}).get("matrix", {})
+    runners = driver.get("os") if isinstance(driver, dict) else None
+    if (not isinstance(driver, dict) or set(driver) != {"os"} or not isinstance(runners, list)
+            or sorted(map(str, runners)) != sorted(EXPECTED_DRIVER_OS)):
+        found.append(f"`driver` matrix must be exactly `os: {EXPECTED_DRIVER_OS}`")
     needs = set(jobs.get(GATE, {}).get("needs", []))
     if needs != EXPECTED_JOBS - {GATE}:
         found.append(f"`{GATE}` needs {sorted(needs)}, expected every other job")
