@@ -35,7 +35,7 @@ pub const MODULES: &[ModuleDef] = &[
             ("sys.stdout", StdFn::Stdout),
             ("sys.stderr", StdFn::Stderr),
         ],
-        funcs: &[],
+        funcs: &[StdFn::Exit],
     },
     ModuleDef {
         name: "os",
@@ -75,6 +75,9 @@ pub enum StdFn {
     Stdout,
     /// `sys.stderr`'s value (D232): the text writer over standard error.
     Stderr,
+    /// `sys.exit(code)` (D231): only as a statement, which the parser
+    /// rewrites to `raise SystemExit(code)`.
+    Exit,
     /// `os.listdir(path='.')`: a new `list[str]` of the entry names.
     Listdir,
     /// `os.path.join(a, *p)`: POSIX rules (a listed deviation on Windows).
@@ -189,10 +192,11 @@ pub enum StdFn {
 }
 
 impl StdFn {
-    pub const ALL: [StdFn; 51] = [
+    pub const ALL: [StdFn; 52] = [
         StdFn::Argv,
         StdFn::Stdout,
         StdFn::Stderr,
+        StdFn::Exit,
         StdFn::Listdir,
         StdFn::Join,
         StdFn::Isdir,
@@ -251,6 +255,7 @@ impl StdFn {
             StdFn::Argv => "sys.__argv__",
             StdFn::Stdout => "sys.__stdout__",
             StdFn::Stderr => "sys.__stderr__",
+            StdFn::Exit => "sys.exit",
             StdFn::Listdir => "os.listdir",
             StdFn::Join => "os.path.join",
             StdFn::Isdir => "os.path.isdir",
@@ -394,6 +399,7 @@ impl StdFn {
             StdFn::Argv
             | StdFn::Stdout
             | StdFn::Stderr
+            | StdFn::Exit
             | StdFn::Join
             | StdFn::Isdir
             | StdFn::Isfile
@@ -651,7 +657,10 @@ mod tests {
     #[test]
     fn sys_exposes_argv_and_streams() {
         let sys = module("sys").map(ModuleDef::names);
-        assert_eq!(sys, Some(vec!["sys.argv", "sys.stderr", "sys.stdout"]));
+        assert_eq!(
+            sys,
+            Some(vec!["sys.argv", "sys.exit", "sys.stderr", "sys.stdout"])
+        );
         assert!(module("os.path").is_none());
         let Some(sys) = module("sys") else {
             panic!("sys is importable")

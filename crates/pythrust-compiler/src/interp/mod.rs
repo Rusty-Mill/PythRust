@@ -71,6 +71,18 @@ pub fn run(
     argv: &[String],
     out: &mut (dyn Write + Send),
 ) -> Result<()> {
+    run_status(module, types, argv, out).map(|_| ())
+}
+
+/// As [`run`], giving the exit status the program ends with: 0, or what
+/// an uncaught `SystemExit` says (D231), whose `str` argument goes to
+/// stderr here, with no diagnostic.
+pub fn run_status(
+    module: &Module,
+    types: &Types,
+    argv: &[String],
+    out: &mut (dyn Write + Send),
+) -> Result<i32> {
     // Refused before anything runs: no output, then a failure midway.
     if !module.stubs.is_empty() {
         return Err(rt_err(module.span, crate::stdlib::RUST_RUN_GAP.to_string()));
@@ -98,7 +110,7 @@ fn run_here<'m>(
     types: &'m Types,
     argv: &[String],
     out: &mut dyn Write,
-) -> Result<()> {
+) -> Result<i32> {
     let mut interp = Interp {
         globals: HashMap::new(),
         frames: Vec::new(),
@@ -110,14 +122,19 @@ fn run_here<'m>(
     let flow = match interp.exec_block(&module.body) {
         Ok(flow) => flow,
         Err(Unwind::Fault(d)) => return Err(d),
-        Err(Unwind::Raise(exc, span)) => return Err(rt_err(span, exc.uncaught(span)?)),
+        Err(Unwind::Raise(exc, span)) => {
+            return match exc.kind.builtin() == ExcKind::SystemExit {
+                true => Ok(exc.exit_status(span)?),
+                false => Err(rt_err(span, exc.uncaught(span)?)),
+            }
+        }
     };
     match unlooped(flow)? {
         Some((_, span)) => Err(rt_err(
             span,
             "SyntaxError: 'return' outside function".to_string(),
         )),
-        None => Ok(()),
+        None => Ok(0),
     }
 }
 

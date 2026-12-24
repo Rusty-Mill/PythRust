@@ -1,0 +1,16 @@
+# expect-exit: 9
+import sys
+
+
+temper def check(n: int) -> int raises SystemExit:
+    if n > 2:
+        sys.exit(9)
+    return n
+
+
+temper def total(n: int) -> int raises SystemExit:
+    return check(n) + check(n + 1)
+
+
+print(total(0))
+print(total(2))

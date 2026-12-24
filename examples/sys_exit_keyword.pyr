@@ -1,0 +1,5 @@
+# expect-exit: 1
+# expect-error: `sys.exit` takes its argument by position
+import sys
+
+sys.exit(code=1)

@@ -1,0 +1,14 @@
+# expect-exit: 4
+try:
+    raise SystemExit
+except SystemExit as e:
+    print("caught [" + str(e) + "]")
+try:
+    raise SystemExit(7)
+except SystemExit as e:
+    print("caught", e)
+try:
+    raise SystemExit("bye")
+except SystemExit as e:
+    print("caught", e)
+raise SystemExit(4)

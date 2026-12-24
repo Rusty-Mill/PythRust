@@ -164,6 +164,23 @@ impl Exc<'_> {
         }
     }
 
+    /// The exit status of an uncaught `SystemExit` (D231): no argument is
+    /// 0, an `int` its own value, a `str` goes to stderr with status 1.
+    pub fn exit_status(&self, span: Span) -> Result<i32> {
+        match &self.arg {
+            ExcArg::One(Value::Int(n)) => Ok(*n as i32),
+            ExcArg::One(Value::Str(s)) => {
+                eprintln!("{s}");
+                Ok(1)
+            }
+            ExcArg::None => Ok(0),
+            _ => Err(rt_err(
+                span,
+                "internal: a `SystemExit` of this argument".to_string(),
+            )),
+        }
+    }
+
     /// The last line CPython prints for an uncaught exception:
     /// `ValueError: bad`, or only the name when the message is empty.
     pub fn uncaught(&self, span: Span) -> Result<String> {

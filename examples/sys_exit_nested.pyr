@@ -1,0 +1,22 @@
+# expect-exit: 4
+import sys
+
+
+def third(n: int) -> int:
+    print("third", n)
+    if n > 1:
+        sys.exit(4)
+    return n
+
+
+def second(n: int) -> int:
+    return third(n + 1) + 1
+
+
+def first(n: int) -> int:
+    return second(n + 1) + 1
+
+
+print(first(-5))
+print(first(1))
+print("never")

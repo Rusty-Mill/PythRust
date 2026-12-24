@@ -80,6 +80,8 @@ pub(super) enum Need {
     /// A dict key or set element type: `int`, `str`, `bool`, `None`, or
     /// a tuple or optional of them.
     Hashable(Type),
+    /// The argument of `SystemExit` (D230): an `int` or a `str`.
+    ExitArg(Type),
     /// A value `print` or `str` shows; `nested` inside a container's or a
     /// record's printed form, which shows its `__repr__` (D147).
     Printable {
@@ -288,6 +290,7 @@ pub(super) fn rename(s: &Subst, need: &Need, map: &HashMap<TypeVar, Type>) -> Ne
         },
         Need::SliceBound(t) => Need::SliceBound(r(t)),
         Need::Hashable(t) => Need::Hashable(r(t)),
+        Need::ExitArg(t) => Need::ExitArg(r(t)),
         Need::Printable { value, nested } => Need::Printable {
             value: r(value),
             nested: *nested,
@@ -352,6 +355,7 @@ fn need_types(need: &Need) -> Vec<&Type> {
         | Need::NotDict(t)
         | Need::SliceBound(t)
         | Need::Hashable(t)
+        | Need::ExitArg(t)
         | Need::Printable { value: t, .. }
         | Need::Format { value: t, .. }
         | Need::Comparable(t)
@@ -405,6 +409,7 @@ fn step(s: &mut Subst, records: &HashMap<String, Record>, c: &Constraint) -> Res
         Need::Slice { value, bounds, out } => slice_of(s, c, value, bounds, out),
         Need::Unpack { value, elems } => unpack(s, c, value, elems),
         Need::Hashable(t) => hashable(s, records, c, t),
+        Need::ExitArg(t) => exit_arg(s, c, t),
         Need::Printable { value, nested } => printable(s, records, c, value, *nested),
         Need::Format { value, conv, spec } => format_field(s, c, value, *conv, spec),
         Need::Comparable(t) => comparable(s, c, t),
@@ -1124,6 +1129,18 @@ fn unpack(s: &mut Subst, c: &Constraint, value: &Type, elems: &[Type]) -> Result
         .iter()
         .try_for_each(|target| expect(s, c, target, &item))?;
     Ok(Step::Done(vec![]))
+}
+
+/// `SystemExit`'s argument is an `int` or a `str` (D230).
+fn exit_arg(s: &mut Subst, c: &Constraint, t: &Type) -> Result<Step> {
+    match known(s, t) {
+        None => Ok(Step::Waiting),
+        Some(Type::Int | Type::Str) => Ok(Step::Done(vec![])),
+        Some(_) => Err(error(
+            c,
+            "`SystemExit` takes an int, a str or None".to_string(),
+        )),
+    }
 }
 
 /// The dict key and set element types, for messages.

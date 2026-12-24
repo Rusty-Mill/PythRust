@@ -1679,7 +1679,7 @@ fn import_comes_first_at_module_level() {
     );
     assert_eq!(
         src_err("import sys.argv\n"),
-        "`sys.argv` is not a module; the `sys` names are: sys.argv, sys.stderr, sys.stdout"
+        "`sys.argv` is not a module; the `sys` names are: sys.argv, sys.exit, sys.stderr, sys.stdout"
     );
 }
 
@@ -1752,7 +1752,7 @@ fn from_and_as_refuse_what_cpython_would_not_bind_here() {
         ),
         (
             "from sys import platform\n",
-            "`sys.platform` is not supported; the `sys` names are: sys.argv, sys.stderr, sys.stdout",
+            "`sys.platform` is not supported; the `sys` names are: sys.argv, sys.exit, sys.stderr, sys.stdout",
         ),
         (
             "from os import path\npath = 1\n",
@@ -1835,11 +1835,11 @@ fn future_annotations_start_a_module_and_make_its_annotations_lazy() {
 fn a_module_is_not_a_value_and_exposes_only_its_names() {
     assert_eq!(
         src_err("import sys\nx = sys\n"),
-        "`sys` is a module, not a value; use one of its names: sys.argv, sys.stderr, sys.stdout"
+        "`sys` is a module, not a value; use one of its names: sys.argv, sys.exit, sys.stderr, sys.stdout"
     );
     assert_eq!(
         src_err("import sys\nprint(sys.path)\n"),
-        "`sys.path` is not supported; the `sys` names are: sys.argv, sys.stderr, sys.stdout"
+        "`sys.path` is not supported; the `sys` names are: sys.argv, sys.exit, sys.stderr, sys.stdout"
     );
     // Without the import, `sys` is an ordinary name.
     assert_eq!(ok("sys = 1 NL"), "(= sys 1)");
