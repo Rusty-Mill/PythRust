@@ -534,10 +534,27 @@ impl Compiler {
         let Some(max) = max else {
             return self.star(node, greedy);
         };
-        let mut splits = Vec::new();
+        // A copy that matched nothing ends the repeat, as CPython's
+        // `(a*?){0,2}` does; one mark serves every copy, which run in turn.
+        let mark = nullable(node).then(|| {
+            self.slots += 1;
+            self.slots - 1
+        });
+        let (mut splits, mut loops) = (Vec::new(), Vec::new());
         for _ in min..max {
             splits.push(self.push(Inst::Split(0, 0))?);
+            if let Some(mark) = mark {
+                self.push(Inst::Save(mark))?;
+            }
             self.node(node)?;
+            if let Some(mark) = mark {
+                let head = self.here() + 1;
+                loops.push(self.push(Inst::Loop {
+                    mark,
+                    head,
+                    exit: 0,
+                })?);
+            }
         }
         let exit = self.here();
         for s in splits {
@@ -546,6 +563,11 @@ impl Compiler {
             } else {
                 Inst::Split(exit, s + 1)
             };
+        }
+        for l in loops {
+            if let Inst::Loop { mark, head, .. } = self.insts[l] {
+                self.insts[l] = Inst::Loop { mark, head, exit };
+            }
         }
         Ok(())
     }
@@ -564,6 +586,18 @@ impl Compiler {
             Inst::Split(exit, head + 1)
         };
         Ok(())
+    }
+}
+
+/// Whether `node` can match the empty string.
+fn nullable(node: &Node) -> bool {
+    match node {
+        Node::Empty | Node::Assert(_) => true,
+        Node::Char(_) | Node::Any | Node::Set(_) => false,
+        Node::Group(inner, _) => nullable(inner),
+        Node::Cat(parts) => parts.iter().all(nullable),
+        Node::Alt(arms) => arms.iter().any(nullable),
+        Node::Repeat { node, min, .. } => *min == 0 || nullable(node),
     }
 }
 
@@ -981,6 +1015,23 @@ mod tests {
             ("[\u{3c3}]", "\u{3c2}", true),
         ] {
             assert_eq!(hit(pat, t), want, "{pat:?} on {t:?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_optional_iteration_ends_a_bounded_repeat() {
+        // Captured text of group 1, from CPython 3.13.
+        for (pat, text, want) in [
+            ("(a*?){0,2}", "a", ""),
+            ("(a*){0,2}", "a", ""),
+            ("(a*?){0,3}", "aa", ""),
+            ("(a?){2,4}", "a", ""),
+            ("(a*?){1,2}", "a", "a"),
+        ] {
+            let p = Pattern::new(pat, false).unwrap();
+            let t = chars(text);
+            let caps = p.find(&t, 0, Mode::Full, false).unwrap().unwrap();
+            assert_eq!(span_text(&t, caps[1]), want, "{pat:?} on {text:?}");
         }
     }
 
