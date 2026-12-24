@@ -1,6 +1,6 @@
 # M6e: Python typed bridge
 
-**Status: design note, card #1287. Not implemented.** Settled rows are D243-D246 (`[default]`, revisable); three questions are open with Nano (Q30-Q32, [OPEN_QUESTIONS](../handoff/OPEN_QUESTIONS.md)) and their parts are marked **open** below. Nothing here adds code, a dependency or `unsafe`.
+**Status: design note, card #1287. Not implemented.** Settled rows are D243-D246 (`[default]`, revisable) and D253-D254 (`[stated]`, Nano 2026-12-24). Q32 is still open (non-blocking, [OPEN_QUESTIONS](../handoff/OPEN_QUESTIONS.md)). Nothing here adds code, a dependency or `unsafe`.
 
 ## Objective
 
@@ -14,15 +14,14 @@
 4. **Manifest and lock (D246).** M6e-4 un-reserves `[python]` (D31): package name to exact version, in the same strict TOML subset (no inline tables, D42/D43). `pythrust.lock` gains one section per package with version and artifact hash; `lock`, `lock --check` and the missing, stale and extra errors apply as for Rust bindings. `[pythrust]` stays reserved. The exact spelling is #1290's. How packages are fetched needs approval before any new dependency.
 5. **CI.** `ci.yml` already pins CPython 3.13 (the oracle). M6e-3 extends bridge fixtures to the Linux, macOS and Windows jobs.
 
-## Open (Nano)
+## Decided by Nano (2026-12-24)
 
-| Question | Options | Expert recommendation | Until answered |
-| --- | --- | --- | --- |
-| **Q30:** the Python package logsum imports | `python-dateutil`; `tabulate`; `humanize` (all pure Python) | `python-dateutil`: parses the messy timestamps logs carry, returns `datetime`, so it exercises `dyn` and a real crossing | No package name appears in stubs, fixtures or manifests; #1289 and #1150 stay blocked |
-| **Q31:** how `run` and `build` reach CPython | embed libpython (dlopen, hand-declared externs in `pythrust-rt`'s audited C ABI; widens D27/D176); subprocess with a fixed helper script and line protocol; subprocess first, embed later | Subprocess first: no new `unsafe`, `run` and `build` identical; D244's contract is the same either way. Revisit embedding with a measurement | No bridge code, no new `unsafe`; #1289's mechanism text is provisional |
-| **Q32:** what a Python exception becomes | one `PythonError(Exception)` with class name and message; map common classes to same-named builtins; both | One `PythonError`, listed in `raises`: the caller can tell a library failure from its own | The note writes `PythonError` as the working name |
+- **How `run` and `build` reach CPython (Q31, D253): subprocess now, embed later.** Both spawn `python3` with a small fixed helper script and a line protocol; `python3` must be installed. No bridge code and no new `unsafe` in M6e until call cost is measured; D27/D176 are unchanged and `run` and `build` behave alike. D244's crossing contract holds either way. Embedding libpython is a later, separate decision that needs Nano.
+- **logsum's package (Q30, D254): `python-dateutil`.** Pure Python; parses the messy timestamps logs carry and returns `datetime`, so it exercises `dyn` and a real crossing. #1290's fetch method (pip download with hashes, or a vendored wheel) still needs approval before any new dependency.
 
-design.md's "Rejected: embed-CPython-only" concerned the language runtime, not this choice, but points away from embedding as the default.
+## Open
+
+**Q32 (non-blocking):** what a Python exception becomes at the crossing: one `PythonError(Exception)` carrying class name and message, listed in `raises`; same-named builtins; or both. Expert recommendation: one `PythonError`, so a caller can tell a library failure from its own. This note uses `PythonError` as the working name.
 
 ## Children
 
@@ -31,9 +30,9 @@ All four stay, in this order. Each cites this note and changes only where marked
 | Card | Scope | Depends on |
 | --- | --- | --- |
 | #1288 M6e-2 | `dyn` in the front end and interpreter; tempered code still rejects it (D1) | none |
-| #1289 M6e-3 | `import` of a Python module, stubs, crossing check, exceptions, CI fixtures on three OSes | Q30, Q31, Q32 |
-| #1290 M6e-4 | `[python]` table and lock sections; the fetch method | Q30, approval for any dependency |
-| #1150 M6e-5 | M6 exit driver: logsum with the Q30 package, matched against CPython | all above |
+| #1289 M6e-3 | `import` of a Python module, stubs, crossing check, exceptions, the subprocess helper (D253), CI fixtures on three OSes | none (Q32 working name) |
+| #1290 M6e-4 | `[python]` table and lock sections; the fetch method | approval for the fetch method |
+| #1150 M6e-5 | M6 exit driver: logsum with `python-dateutil`, matched against CPython | all above |
 
 #1294 is parked.
 
