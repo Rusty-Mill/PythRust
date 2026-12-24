@@ -1470,14 +1470,13 @@ const MEMCHECK_TIMEOUT: Duration = Duration::from_secs(120);
 /// which leaves blocks reachable, not lost, so they pass.
 fn memcheck(case: &Case, exe: &Path) -> Res<Option<String>> {
     let log = exe.with_extension("memcheck");
-    let got = run(
-        Command::new("valgrind")
-            .args(["--leak-check=full", "--errors-for-leak-kinds=definite"])
-            .arg(format!("--error-exitcode={MEMCHECK_EXIT}"))
-            .arg(format!("--log-file={}", log.display()))
-            .arg(exe),
-        MEMCHECK_TIMEOUT,
-    );
+    let mut cmd = Command::new("valgrind");
+    cmd.args(["--leak-check=full", "--errors-for-leak-kinds=definite"])
+        .arg(format!("--error-exitcode={MEMCHECK_EXIT}"))
+        .arg(format!("--log-file={}", log.display()))
+        .arg(exe);
+    feed(&mut cmd, case.expect.stdin.as_deref())?;
+    let got = run(&mut cmd, MEMCHECK_TIMEOUT);
     let report = fs::read_to_string(&log).unwrap_or_else(|e| format!("no memcheck log: {e}"));
     Ok(memcheck_failure(case, got, &report))
 }
