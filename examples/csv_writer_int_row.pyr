@@ -1,0 +1,11 @@
+# expect-exit: 1
+# deviation: D248: a row is a `list[str]`; CPython's writer writes `str(x)` of each field.
+# expect-error: argument of `writerow`
+import csv
+
+try:
+    f = open("no/such/dir/never.csv", "w")
+    w = csv.writer(f)
+    w.writerow([1, 2])
+except OSError:
+    print("missing")

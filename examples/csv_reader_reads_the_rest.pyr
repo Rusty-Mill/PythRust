@@ -1,0 +1,10 @@
+# The reader reads its file to the end (D255): what `readline` took
+# first is not in the rows, and the file is at its end afterwards.
+import csv
+
+f = open("../../examples/data/csv_quoted.csv")
+header = f.readline()
+print(header.strip())
+rows = list(csv.reader(f))
+print(len(rows), rows[0])
+print(len(f.read()))

@@ -23,6 +23,7 @@
 #![deny(unsafe_code)]
 
 pub mod abi;
+pub mod csv;
 pub mod exc;
 pub mod fmt;
 pub mod fsum;

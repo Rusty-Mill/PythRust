@@ -539,6 +539,11 @@ const NATIVE: &[&str] = &[
     "genexp_sum_generic",
     "genexp_sum_overflow",
     "open_text_mode",
+    "csv_reader",
+    "csv_reader_options",
+    "csv_reader_reads_the_rest",
+    "csv_reader_utf8_error",
+    "csv_reader_list_value",
     "with_open_read",
     "with_object",
     "sort_key",
@@ -2721,6 +2726,96 @@ fn logsum_matches_cpython() -> Res<()> {
             assert!(want.stdout.ends_with("skipped 2\n"), "{}", want.stdout);
         }
     }
+    dir.pass();
+    Ok(())
+}
+
+/// `csv.writer` (D248, card #1916) writes what CPython's does: quoted
+/// where needed, `"\r\n"` row ends, a lone empty field as `""`, another
+/// delimiter and quote character, and a writer passed to a function.
+/// Not a corpus program: a row's `"\r"` cannot sit in a golden (git
+/// normalizes it) and the output file must differ per backend.
+#[test]
+fn csv_writer_matches_cpython() -> Res<()> {
+    build_runtime()?;
+    let dir = scratch("csv-writer")?;
+    let src = r#"import csv
+import sys
+
+
+def emit(w, rows):
+    w.writerows(rows)
+
+
+def main() -> None:
+    path = sys.argv[1]
+    f = open(path, "w")
+    w = csv.writer(f)
+    w.writerow(["a", "b c", "d,e", 'say "hi"', ""])
+    w.writerow([""])
+    w.writerow(["", ""])
+    w.writerow([])
+    w.writerow(["line\nbreak", "é 東", "x\ry"])
+    emit(w, [["1", "2"], ["3", ""]])
+    print(w.writerow(["a", "b,c"]), w.writerow([]), w.writerow(["é", "東"]))
+    t = csv.writer(f, delimiter="\t", quotechar="'")
+    t.writerow(["a\tb", "it's", 'q"q', "d,e"])
+    f.close()
+    print(open(path, "rb").read())
+    g = open(path)
+    print(list(csv.reader(g)))
+    g = open(path)
+    print(list(csv.reader(g, delimiter="\t", quotechar="'")))
+
+
+main()
+"#;
+    let source = dir.join("csv_writer.py");
+    write(&source, src)?;
+    let exe = native_case(&dir, "csv_writer", src)?;
+    let out = |name: &str| dir.join(name).to_string_lossy().into_owned();
+    let mut cpython = Command::new(python());
+    cpython
+        .args(["-I", "-X", "utf8"])
+        .arg(&source)
+        .arg(out("cpython.csv"));
+    let mut want = run(&mut cpython, TIMEOUT)?;
+    // CPython's `print` ends lines with `"\r\n"` on Windows; Pythrust's
+    // does not, and the output holds no raw `"\r"` (bytes show it escaped).
+    want.stdout = want.stdout.replace("\r\n", "\n");
+    let mut interp = Command::new(pythrust_bin()?);
+    interp.arg("run").arg(&source).arg(out("run.csv"));
+    assert_eq!(run(&mut interp, TIMEOUT)?, want, "run");
+    let native = run(Command::new(&exe).arg(out("build.csv")), TIMEOUT)?;
+    assert_eq!(native, want, "build");
+    assert_eq!(want.status, 0, "{}", want.stdout);
+    assert!(
+        want.stdout.starts_with("9 2 5\nb'a,b c,\"d,e\""),
+        "{}",
+        want.stdout
+    );
+    dir.pass();
+    Ok(())
+}
+
+/// A csv writer on `sys.stdout` shares its buffer with `print`, so rows
+/// and prints keep their order. Unix only: CPython's stdout on Windows
+/// would turn the row's `"\r\n"` into `"\r\r\n"`.
+#[cfg(unix)]
+#[test]
+fn csv_writer_on_stdout_keeps_print_order() -> Res<()> {
+    build_runtime()?;
+    let dir = scratch("csv-stdout")?;
+    let src = "import csv\nimport sys\n\nw = csv.writer(sys.stdout)\nprint(\"before\")\nw.writerow([\"a,b\", \"c\"])\nprint(\"after\")\nw.writerows([[\"1\"], [\"2\", \"3\"]])\n";
+    let source = dir.join("csv_stdout.py");
+    write(&source, src)?;
+    let exe = native_case(&dir, "csv_stdout", src)?;
+    let want = run(Command::new(python()).args(["-I"]).arg(&source), TIMEOUT)?;
+    let mut interp = Command::new(pythrust_bin()?);
+    interp.arg("run").arg(&source);
+    assert_eq!(run(&mut interp, TIMEOUT)?, want, "run");
+    assert_eq!(run(&mut Command::new(&exe), TIMEOUT)?, want, "build");
+    assert_eq!(want.stdout, "before\n\"a,b\",c\r\nafter\n1\r\n2,3\r\n");
     dir.pass();
     Ok(())
 }

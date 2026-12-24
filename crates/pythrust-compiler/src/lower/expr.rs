@@ -956,6 +956,9 @@ impl<'a> FnBuilder<'_, 'a> {
         if name == "open" {
             return self.open(args, &ops, span);
         }
+        if let Some(f @ (StdFn::CsvReader | StdFn::CsvWriter)) = StdFn::from_name(name) {
+            return self.csv(f, args, &ops, span);
+        }
         if name == crate::ast::FORMAT {
             return self.format_field(args, &ops, span);
         }
@@ -1076,6 +1079,33 @@ impl<'a> FnBuilder<'_, 'a> {
         let mode = self.temp(Ty::Str, Rvalue::StrLit(mode), span);
         let encoding = self.temp(Ty::Str, Rvalue::StrLit(encoding), span);
         self.std(StdFn::Open, vec![path, mode, encoding], span)
+    }
+
+    /// `csv.reader(f, ...)` or `csv.writer(f, ...)` (D248): the file, then
+    /// the delimiter and the quote character as written or by default;
+    /// inference proved both are one-character literals. A reader reads
+    /// its file to the end and parses the text (D255).
+    fn csv(&mut self, f: StdFn, args: &[Arg], ops: &[Operand], span: Span) -> Result<Operand> {
+        let literal = |kw: &str, default: &str| {
+            args.iter()
+                .find_map(|a| match (&a.name, &a.value.kind) {
+                    (Some(n), ExprKind::Str(s)) if n.name == kw => Some(s.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| default.to_string())
+        };
+        let Some(file) = ops.first().copied() else {
+            return Err(super::internal(span, "`csv` of no file"));
+        };
+        let delim = self.temp(Ty::Str, Rvalue::StrLit(literal("delimiter", ",")), span);
+        let quote = self.temp(Ty::Str, Rvalue::StrLit(literal("quotechar", "\"")), span);
+        if f == StdFn::CsvWriter {
+            let ty = Ty::File(crate::stdlib::Kind::CsvWriter);
+            return self.std_typed(f, vec![file, delim, quote], ty, span);
+        }
+        let text = self.std_typed(StdFn::Read, vec![file], Ty::Str, span)?;
+        let ty = self.ty_at(span)?;
+        self.std_typed(StdFn::CsvRows, vec![text, delim, quote], ty, span)
     }
 
     /// A module function's call: `os.listdir()` lists `"."` and

@@ -1,0 +1,11 @@
+# expect-exit: 1
+# deviation: D248: a csv writer has `writerow` and `writerows` only here; CPython's has no `write` either.
+# expect-error: `write` of a csv writer is not supported yet
+import csv
+
+try:
+    f = open("no/such/dir/never.csv", "w")
+    w = csv.writer(f)
+    w.write("a,b")
+except OSError:
+    print("missing")

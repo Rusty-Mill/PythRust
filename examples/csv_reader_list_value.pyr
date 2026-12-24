@@ -1,0 +1,10 @@
+# expect-exit: 0
+# deviation: D255: `csv.reader` reads its file when made and is an ordinary `list[list[str]]`, so `len` and indexing work; CPython's reader is an iterator and `len` raises TypeError.
+import csv
+
+f = open("../../examples/data/csv_semi.csv")
+rows = csv.reader(f, delimiter=";", quotechar="'")
+try:
+    print(len(rows), rows[0])
+except Exception:
+    print("not a list")

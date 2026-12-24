@@ -1672,7 +1672,7 @@ fn import_comes_first_at_module_level() {
     assert_eq!(
         src_err("import json\n"),
         "the standard module `json` is not supported yet; \
-         the standard modules are: concurrent.futures, hashlib, os, sys"
+         the standard modules are: concurrent.futures, csv, hashlib, os, sys"
     );
     assert_eq!(
         src_err("from sys import argv\nx = 1\nfrom os import path\n"),
@@ -2101,7 +2101,7 @@ fn a_binding_name_is_not_a_value() {
         "`fastfs` names an imported Rust binding; choose another name"
     );
     let msg = "`fastfs` is not a standard module, and no pythrust.toml names it; \
-               the standard modules are: concurrent.futures, hashlib, os, sys";
+               the standard modules are: concurrent.futures, csv, hashlib, os, sys";
     assert_eq!(src_err("import fastfs\n"), msg);
 }
 
