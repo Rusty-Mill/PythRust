@@ -1,0 +1,26 @@
+# deviation: a task that calls a function value changing a module list the submitter reads is a compile error (rule 4); CPython runs it.
+# expect-exit: 1
+# expect-error: `LOG` is changed by a task until the `with` block ends
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+
+LOG: list[int] = []
+
+
+def note(x: int) -> int:
+    LOG.append(x)
+    return x
+
+
+def run(g: Callable[[int], int], x: int) -> int:
+    return g(x)
+
+
+def main() -> None:
+    with ThreadPoolExecutor() as ex:
+        a = ex.submit(run, note, 3)
+        print(len(LOG))
+        print(a.result())
+
+
+main()
