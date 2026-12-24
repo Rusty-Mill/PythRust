@@ -1,5 +1,5 @@
 """Generate crates/pythrust-rt/src/unicode.rs: the code points CPython's
-`str.isalpha` and `str.isdigit` accept (D238).
+`str.isalpha`, `isdigit`, `isdecimal` and `isalnum` accept (D238, D252).
 
     python ci/gen_unicode_tables.py          # rewrite the file
     python ci/gen_unicode_tables.py --check  # fail if it differs
@@ -18,7 +18,9 @@ VERSION = "15.1.0"
 OUT = pathlib.Path(__file__).resolve().parent.parent / "crates/pythrust-rt/src/unicode.rs"
 LIMIT = 0x110000
 PREDICATES = [("ALPHA", str.isalpha, "`str.isalpha`: categories Lm, Lt, Lu, Ll, Lo"),
-              ("DIGIT", str.isdigit, "`str.isdigit`: Numeric_Type Digit or Decimal")]
+              ("DIGIT", str.isdigit, "`str.isdigit`: Numeric_Type Digit or Decimal"),
+              ("DECIMAL", str.isdecimal, "`str.isdecimal`, `re`'s `\\d`: category Nd"),
+              ("ALNUM", str.isalnum, "`str.isalnum`, `re`'s `\\w` but for `_`")]
 
 
 def ranges(predicate) -> list[tuple[int, int]]:

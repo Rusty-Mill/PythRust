@@ -127,6 +127,16 @@ pub fn is_digit(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| in_table(&unicode::DIGIT, c))
 }
 
+/// `re`'s `\d` (D252): one code point of category Nd.
+pub fn is_decimal_char(c: char) -> bool {
+    in_table(&unicode::DECIMAL, c)
+}
+
+/// One code point `str.isalnum` accepts: `re`'s `\w` but for `_` (D252).
+pub fn is_alnum_char(c: char) -> bool {
+    in_table(&unicode::ALNUM, c)
+}
+
 /// Where `ljust`, `rjust` and `center` put the text in the field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {

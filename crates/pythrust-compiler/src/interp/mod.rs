@@ -8,6 +8,8 @@
 //! only what `raise` and `int(s)`/`float(s)` raise (`docs/grammar.md`,
 //! Runtime errors).
 
+use crate::text;
+
 mod builtins;
 #[path = "../../../pythrust-rt/src/fsum.rs"]
 mod fsum;
@@ -17,8 +19,6 @@ mod slice;
 mod stdlib;
 mod table;
 mod tasks;
-#[path = "../../../pythrust-rt/src/text.rs"]
-mod text;
 mod value;
 mod zip;
 
