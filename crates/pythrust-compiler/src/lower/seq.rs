@@ -202,7 +202,31 @@ impl FnBuilder<'_, '_> {
         for arg in args {
             ops.push(self.expr(&arg.value)?);
         }
-        self.std(f, ops, span)
+        if matches!(
+            f,
+            StdFn::Ljust | StdFn::Rjust | StdFn::Center | StdFn::Zfill
+        ) {
+            ops[1] = self.as_int(ops[1], span);
+        }
+        match (f, ops.as_slice()) {
+            (StdFn::Partition | StdFn::Rpartition, [s, sep]) => {
+                self.partition(f == StdFn::Rpartition, *s, *sep, span)
+            }
+            _ => self.std(f, ops, span),
+        }
+    }
+
+    /// `s.partition(sep)` or `s.rpartition(sep)`: a tuple of its three
+    /// pieces, each taken by a call of its own (D239).
+    fn partition(&mut self, right: bool, s: Operand, sep: Operand, span: Span) -> Result<Operand> {
+        let mut pieces = Vec::new();
+        for piece in 0..3 {
+            let ops = vec![s, sep, Operand::Int(piece), Operand::Int(i64::from(right))];
+            pieces.push(self.std_typed(StdFn::PartPiece, ops, Ty::Str, span)?);
+        }
+        self.bind_display(&pieces, span)?;
+        let ty = self.ty_at(span)?;
+        Ok(self.temp(ty, Rvalue::NewSeq(pieces), span))
     }
 
     /// `list[index] = v`, the list and index evaluated now.

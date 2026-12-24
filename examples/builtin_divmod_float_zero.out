@@ -1,0 +1,4 @@
+float: float floor division by zero
+int: integer division or modulo by zero
+mixed: float floor division by zero
+(0, 0)

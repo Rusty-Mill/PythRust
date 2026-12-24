@@ -514,6 +514,28 @@ const NATIVE: &[&str] = &[
     "builtin_ord_length",
     "builtin_chr_surrogate",
     "builtin_abs_overflow",
+    "str_partition",
+    "str_partition_empty_sep",
+    "str_justify",
+    "str_justify_fill_computed",
+    "str_zfill",
+    "str_isalpha_isdigit",
+    "builtin_round",
+    "builtin_round_half_even",
+    "builtin_round_int_digits",
+    "builtin_round_nan",
+    "builtin_round_overflow",
+    "builtin_divmod",
+    "builtin_divmod_float",
+    "builtin_divmod_mixed",
+    "builtin_divmod_unpack",
+    "builtin_divmod_float_zero",
+    "builtin_divmod_overflow",
+    "builtin_divmod_helper",
+    "str_adjacent_literals",
+    "str_adjacent_continued",
+    "fstring_adjacent",
+    "fstring_adjacent_braces",
     "builtin_sum_empty_float",
     "enumerate_zip",
     "tasks_try_finally",
@@ -2251,6 +2273,39 @@ fn with_open_matches_cpython() -> Res<()> {
     assert_eq!(text_run(&mut pythrust, &dir.join("run"), &outputs)?, want);
     let native = text_run(&mut Command::new(&exe), &dir.join("native"), &outputs)?;
     assert_eq!(native, want);
+    dir.pass();
+    Ok(())
+}
+
+/// `print(..., file=f)` to a file and to `sys.stdout` writes what
+/// `print` shows, in CPython's order, in both backends (D232). Not a
+/// corpus program: the file is made here.
+#[test]
+fn print_to_files_matches_cpython() -> Res<()> {
+    build_runtime()?;
+    let dir = scratch("print_file")?;
+    let path = dir.join("log.txt").to_string_lossy().into_owned();
+    let src = format!(
+        "import sys\n\
+         f = open({path:?}, 'w')\n\
+         print('a', 1, 2.5, sep='|', end='!\\n', file=f)\n\
+         print([1, 2], None, True, file=f)\n\
+         n = f.write('tail\\n')\n\
+         print(n, file=f)\n\
+         f.close()\n\
+         print('out', file=sys.stdout)\n\
+         sys.stdout.write('direct\\n')\n\
+         print('é', file=sys.stderr)\n\
+         for line in open({path:?}):\n\
+         \x20   print(line, end='')\n"
+    );
+    let exe = native_case(&dir, "print_file", &src)?;
+    let source = exe.with_extension("pyr");
+    let want = run_cpython(&source)?;
+    assert_eq!(want.status, 0, "{}", want.stdout);
+    assert!(want.stdout.contains("a|1|2.5!"), "{}", want.stdout);
+    assert_eq!(run_pythrust(&source)?, want);
+    assert_eq!(run(&mut Command::new(&exe), TIMEOUT)?, want);
     dir.pass();
     Ok(())
 }

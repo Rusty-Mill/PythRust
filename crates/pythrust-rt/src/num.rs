@@ -215,6 +215,50 @@ pub extern "C" fn pt_float_mod(a: f64, b: f64) -> f64 {
     divmod(a, b).1
 }
 
+/// `round(x, n)` of a float; an unrepresentable result ends the program
+/// as CPython's `OverflowError` does, at the site.
+///
+/// # Safety
+///
+/// The site's words as [`crate::os::site`] takes them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_round_float(
+    x: f64,
+    n: i64,
+    head: *const u8,
+    head_len: usize,
+    tail: *const u8,
+    tail_len: usize,
+) -> f64 {
+    crate::text::round_float(x, n).unwrap_or_else(|| {
+        // SAFETY: guaranteed by the caller.
+        let site = unsafe { crate::os::site(head, head_len, tail, tail_len) };
+        site.fail("OverflowError: rounded value too large to represent")
+    })
+}
+
+/// `round(x, n)` of an int; a result past an int ends the program as an
+/// integer overflow does, at the site.
+///
+/// # Safety
+///
+/// The site's words as [`crate::os::site`] takes them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_round_int(
+    x: i64,
+    n: i64,
+    head: *const u8,
+    head_len: usize,
+    tail: *const u8,
+    tail_len: usize,
+) -> i64 {
+    crate::text::round_int(x, n).unwrap_or_else(|| {
+        // SAFETY: guaranteed by the caller.
+        let site = unsafe { crate::os::site(head, head_len, tail, tail_len) };
+        site.fail("OverflowError: integer overflow")
+    })
+}
+
 /// `a ** b` on floats; a [`PowError`] code in `*status` on failure.
 ///
 /// # Safety

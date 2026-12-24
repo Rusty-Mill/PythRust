@@ -179,6 +179,11 @@ pub struct File {
 enum Io {
     Read(fs::File, Decoder),
     Write(BufWriter<fs::File>),
+    /// `sys.stdout` (D232): written to the caller's stdout buffer, so
+    /// `print` and `sys.stdout.write` share one order.
+    Stdout,
+    /// `sys.stderr` (D232): written through, never buffered.
+    Stderr,
 }
 
 /// CPython's message for an operation on a closed file of `mode`.
@@ -206,6 +211,20 @@ impl File {
             encoding: encoding.into(),
             io: Some(io),
         })
+    }
+
+    /// `sys.stdout` (`err` false) or `sys.stderr`, a text writer.
+    pub fn std_stream(err: bool) -> File {
+        let (name, io) = match err {
+            true => ("<stderr>", Io::Stderr),
+            false => ("<stdout>", Io::Stdout),
+        };
+        File {
+            name: name.into(),
+            mode: Mode::W,
+            encoding: "utf-8".into(),
+            io: Some(io),
+        }
     }
 
     /// The kind of file it is.
@@ -264,8 +283,20 @@ impl File {
     }
 
     /// `f.write(s)` of a text file: how many code points it wrote.
+    /// `sys.stdout` writes to the process's stdout.
     pub fn write_text(&mut self, s: &str) -> Result<usize, FileError> {
-        self.writer("write")?.write_all(encode(s).as_bytes())?;
+        self.write_text_with(s, &mut io::stdout())
+    }
+
+    /// As [`File::write_text`], but `sys.stdout` writes to `out`, the
+    /// caller's stdout buffer.
+    pub fn write_text_with(&mut self, s: &str, out: &mut dyn Write) -> Result<usize, FileError> {
+        // The standard streams keep "\n", as `print` writes it to stdout.
+        match &mut self.io {
+            Some(Io::Stdout) => out.write_all(s.as_bytes())?,
+            Some(Io::Stderr) => io::stderr().write_all(s.as_bytes())?,
+            _ => self.writer("write")?.write_all(encode(s).as_bytes())?,
+        }
         Ok(s.chars().count())
     }
 
@@ -277,11 +308,17 @@ impl File {
 
     /// `f.flush()`: a reader has nothing to flush.
     pub fn flush(&mut self) -> Result<(), FileError> {
+        self.flush_with(&mut io::stdout())
+    }
+
+    /// As [`File::flush`], but `sys.stdout` flushes `out`.
+    pub fn flush_with(&mut self, out: &mut dyn Write) -> Result<(), FileError> {
         if self.io.is_none() {
             return Err(closed(self.kind(), "flush"));
         }
         match &mut self.io {
             Some(Io::Write(w)) => Ok(w.flush()?),
+            Some(Io::Stdout) => Ok(out.flush()?),
             _ => Ok(()),
         }
     }
@@ -626,6 +663,26 @@ mod tests {
                 .map_err(|e| e.kind());
             assert_eq!(kind, Err(io::ErrorKind::IsADirectory), "{m:?}");
         }
+    }
+
+    #[test]
+    fn std_streams_write_to_the_caller_and_stderr() {
+        let mut out = Vec::new();
+        let mut stdout = File::std_stream(false);
+        assert_eq!(stdout.write_text_with("hé\n", &mut out).ok(), Some(3));
+        assert_eq!(out, "hé\n".as_bytes(), "the bytes `print` writes");
+        assert!(stdout.flush_with(&mut out).is_ok());
+        assert_eq!(stdout.kind(), Kind::TextWriter);
+        let shown = stdout.repr(|n| format!("'{n}'"));
+        assert_eq!(
+            shown,
+            "<_io.TextIOWrapper name='<stdout>' mode='w' encoding='utf-8'>"
+        );
+        let mut err = File::std_stream(true);
+        assert_eq!(err.write_text_with("", &mut out).ok(), Some(0));
+        let kept = out.len();
+        assert_eq!(err.write_text_with("e", &mut out).ok(), Some(1));
+        assert_eq!(out.len(), kept, "stderr never reaches the caller's buffer");
     }
 
     #[test]

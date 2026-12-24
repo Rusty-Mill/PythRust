@@ -1,16 +1,17 @@
 //! The closed builtin functions: `print len list set sorted range str int
-//! float bool open abs ord chr sum min max any all` (D56, D57),
+//! float bool open abs ord chr sum min max any all round divmod` (D56,
+//! D57, D240, D241),
 //! and the builtin exception classes (D6, B4), which build an `Exception`
 //! when called.
 
-use crate::ast::{Arg, Expr, ExprKind, Gather, UnaryOp, FORMAT};
+use crate::ast::{Arg, BinOp, Expr, ExprKind, Gather, UnaryOp, FORMAT};
 use crate::diag::Result;
 use crate::exc::ExcKind;
 use crate::span::Span;
-use crate::stdlib::{Mode, StdFn};
+use crate::stdlib::{Kind, Mode, StdFn};
 
 use super::expr::int_literal;
-use super::solve::Need;
+use super::solve::{Binary, Need};
 use super::ty::Type;
 use super::{error, Checker};
 
@@ -49,6 +50,8 @@ pub fn is_builtin(name: &str) -> bool {
             | "max"
             | "any"
             | "all"
+            | "round"
+            | "divmod"
             | "enumerate"
             | "zip"
             | FORMAT
@@ -108,6 +111,8 @@ impl Checker {
                 self.need(need, span);
                 Ok(out)
             }
+            "round" => self.round(args, span),
+            "divmod" => self.divmod(args, span),
             "ord" => self.ord(args, span),
             FORMAT => self.format(args, span),
             "chr" => self.chr(args, span),
@@ -152,6 +157,7 @@ impl Checker {
         let strs = || Type::List(Box::new(Type::Str));
         let (min, max, result) = match f {
             StdFn::Argv => (0, 0, strs()),
+            StdFn::Stdout | StdFn::Stderr => (0, 0, Type::file(Kind::TextWriter)),
             StdFn::Listdir => (0, 1, strs()),
             StdFn::Join => (1, usize::MAX, Type::Str),
             StdFn::Isdir | StdFn::Isfile | StdFn::Islink => (1, 1, Type::Bool),
@@ -179,6 +185,17 @@ impl Checker {
             | StdFn::Count
             | StdFn::Upper
             | StdFn::Lower
+            | StdFn::Partition
+            | StdFn::Rpartition
+            | StdFn::PartPiece
+            | StdFn::Isalpha
+            | StdFn::Isdigit
+            | StdFn::Ljust
+            | StdFn::Rjust
+            | StdFn::Center
+            | StdFn::Zfill
+            | StdFn::RoundFloat
+            | StdFn::RoundInt
             | StdFn::Format
             | StdFn::Repr
             | StdFn::Ord
@@ -292,6 +309,10 @@ impl Checker {
                 self.printed(t, arg.value.span);
                 continue;
             };
+            if kw.name == "file" {
+                self.print_file(&t, arg.value.span)?;
+                continue;
+            }
             if kw.name != "sep" && kw.name != "end" {
                 let msg = format!("`print` got an unexpected keyword argument `{}`", kw.name);
                 return Err(error(kw.span, msg));
@@ -300,6 +321,22 @@ impl Checker {
             self.expect(arg.value.span, &Type::Str, &t, &what)?;
         }
         Ok(Type::None)
+    }
+
+    /// `print`'s `file=`: a text writer (D232).
+    fn print_file(&mut self, t: &Type, span: Span) -> Result<()> {
+        let writer = Type::file(Kind::TextWriter);
+        match self.subst.resolve(t) {
+            Type::File(false, _) => Err(error(
+                span,
+                "file opened for reading is not writable".to_string(),
+            )),
+            Type::File(..) | Type::Var(_) => self.expect(span, &writer, t, "`file` of `print`"),
+            _ => Err(error(
+                span,
+                "`file` of `print` takes a text writer".to_string(),
+            )),
+        }
     }
 
     /// An f-string's field `<format>(value, conv, spec)` (D219): a `str`.
@@ -402,6 +439,58 @@ impl Checker {
             self.need(Need::ToNumber { func, arg }, span);
         }
         Ok(out)
+    }
+
+    /// `round(x)` is an `int`, and `round(x, n)` has `x`'s type, for an
+    /// `int` or `bool` `n` (D240). `ndigits=` and a `None` `n` are not
+    /// supported yet.
+    fn round(&mut self, args: &[Arg], span: Span) -> Result<Type> {
+        let named = args
+            .iter()
+            .find(|a| a.name.as_ref().is_some_and(|k| k.name == "ndigits"));
+        let none = args
+            .get(1)
+            .filter(|a| matches!(a.value.kind, ExprKind::None));
+        if let Some(arg) = named.or(none) {
+            let msg = "`ndigits` of `round` is not supported yet";
+            return Err(error(arg.span, msg.to_string()));
+        }
+        let found = self.positional("round", args, 1, 2, span)?;
+        let arg = found[0].0.clone();
+        if let Some((n, at)) = found.get(1) {
+            if !self.subst.resolve(n).is_intlike() {
+                self.expect(*at, &Type::Int, n, "`ndigits` of `round`")?;
+            }
+        }
+        let func = if found.len() == 2 { "round2" } else { "round" };
+        let out = self.subst.fresh();
+        let need = Need::Numeric {
+            func,
+            arg,
+            out: out.clone(),
+        };
+        self.need(need, span);
+        Ok(out)
+    }
+
+    /// `divmod(a, b)` is `(a // b, a % b)`, typed as those two (D241).
+    fn divmod(&mut self, args: &[Arg], span: Span) -> Result<Type> {
+        let found = self.positional("divmod", args, 2, 2, span)?;
+        let mut result = Vec::new();
+        for op in [BinOp::FloorDiv, BinOp::Mod] {
+            let out = self.subst.fresh();
+            let need = Binary {
+                op,
+                left: found[0].0.clone(),
+                right: found[1].0.clone(),
+                out: out.clone(),
+                right_literal: None,
+                assigns: None,
+            };
+            self.need(Need::Binary(need), span);
+            result.push(out);
+        }
+        Ok(Type::Tuple(result))
     }
 
     /// `ord(c)`: the code point of a one-character `str` (D56). A literal

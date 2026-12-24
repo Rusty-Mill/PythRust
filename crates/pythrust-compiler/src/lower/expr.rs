@@ -987,6 +987,8 @@ impl<'a> FnBuilder<'_, 'a> {
                 [x] => self.abs(*x, span),
                 _ => Err(unsupported(span, "`abs` of other than one argument")),
             },
+            "round" => self.round(&ops, span),
+            "divmod" => self.divmod(&ops, span),
             "ord" => self.std(StdFn::Ord, ops, span),
             "chr" => {
                 let ops = ops.iter().map(|op| self.as_int(*op, span)).collect();
@@ -1087,12 +1089,69 @@ impl<'a> FnBuilder<'_, 'a> {
             }
             _ => {}
         }
-        let ty = self.ty_at(span)?;
+        let ty = match f {
+            // An import's variables share the import's span, so the type
+            // recorded there is the last one's.
+            StdFn::Argv => self.concrete(&Type::List(Box::new(Type::Str)), span)?,
+            StdFn::Stdout | StdFn::Stderr => Ty::File(crate::stdlib::Kind::TextWriter),
+            _ => self.ty_at(span)?,
+        };
+        self.std_typed(f, ops, ty, span)
+    }
+
+    /// A module function's call whose result has type `ty`.
+    pub(super) fn std_typed(
+        &mut self,
+        f: StdFn,
+        ops: Vec<Operand>,
+        ty: Ty,
+        span: Span,
+    ) -> Result<Operand> {
         let v = self.temp(ty, Rvalue::Std(f, ops), span);
         if f.may_raise() {
             self.check_raised(span)?;
         }
         Ok(v)
+    }
+
+    /// `round(x)` (an `int`) or `round(x, n)` (`x`'s type), D240.
+    fn round(&mut self, ops: &[Operand], span: Span) -> Result<Operand> {
+        let (Some(&x), n) = (ops.first(), ops.get(1)) else {
+            return Err(unsupported(span, "`round` of no argument"));
+        };
+        let n = n.map(|n| self.as_int(*n, span));
+        match (self.ty(x), n) {
+            (Ty::Float, None) => {
+                let r =
+                    self.std_typed(StdFn::RoundFloat, vec![x, Operand::Int(0)], Ty::Float, span)?;
+                Ok(self.temp(Ty::Int, Rvalue::FloatToInt(r), span))
+            }
+            (Ty::Float, Some(n)) => self.std_typed(StdFn::RoundFloat, vec![x, n], Ty::Float, span),
+            (_, None) => Ok(self.as_int(x, span)),
+            (_, Some(n)) => {
+                let x = self.as_int(x, span);
+                self.std_typed(StdFn::RoundInt, vec![x, n], Ty::Int, span)
+            }
+        }
+    }
+
+    /// `divmod(a, b)`: `(a // b, a % b)` (D241).
+    fn divmod(&mut self, ops: &[Operand], span: Span) -> Result<Operand> {
+        let &[a, b] = ops else {
+            return Err(unsupported(span, "`divmod` of other than two arguments"));
+        };
+        let pair = [
+            self.arith(BinOp::FloorDiv, a, b, span)?,
+            self.arith(BinOp::Mod, a, b, span)?,
+        ];
+        self.bind_display(&pair, span)?;
+        let ty = self.ty_at(span)?;
+        let mut slots = Vec::new();
+        for (k, op) in pair.into_iter().enumerate() {
+            let want = self.slot_ty(ty, k, span)?;
+            slots.push(self.expect(op, want, span)?);
+        }
+        Ok(self.temp(ty, Rvalue::NewSeq(slots), span))
     }
 
     /// A Rust binding function's call (M6b), its arguments put in
@@ -1137,13 +1196,17 @@ impl<'a> FnBuilder<'_, 'a> {
     /// `str`, which fails at `span` before anything is printed if it
     /// nests too deep, as in `run`.
     fn print(&mut self, args: &[Arg], ops: Vec<Operand>, span: Span) -> Result<Operand> {
-        let (mut values, mut sep, mut end) = (Vec::new(), None, None);
+        let (mut values, mut sep, mut end, mut file) = (Vec::new(), None, None, None);
         for (a, op) in args.iter().zip(ops) {
             let Some(kw) = &a.name else {
                 values.push(op);
                 continue;
             };
             let slot = match kw.name.as_str() {
+                "file" => {
+                    file = Some(op);
+                    continue;
+                }
                 "sep" => &mut sep,
                 "end" => &mut end,
                 other => {
@@ -1177,12 +1240,51 @@ impl<'a> FnBuilder<'_, 'a> {
                 false => v,
             });
         }
+        if let Some(file) = file {
+            self.print_to(file, &rendered, sep, end, span)?;
+            return Ok(Operand::None);
+        }
         self.emit(Inst::Print {
             args: rendered,
             sep,
             end,
         });
         Ok(Operand::None)
+    }
+
+    /// `print(..., file=file)` (D232): each piece written to the text
+    /// writer, as `print` writes its pieces, so a failing write stops
+    /// the rest.
+    fn print_to(
+        &mut self,
+        file: Operand,
+        values: &[Operand],
+        sep: Option<Operand>,
+        end: Option<Operand>,
+        span: Span,
+    ) -> Result<()> {
+        let lit =
+            |this: &mut Self, text: &str| this.temp(Ty::Str, Rvalue::StrLit(text.into()), span);
+        let sep = sep.unwrap_or_else(|| lit(self, " "));
+        let end = end.unwrap_or_else(|| lit(self, "\n"));
+        for (i, v) in values.iter().enumerate() {
+            let text = match self.ty(*v) {
+                Ty::Str => *v,
+                _ => self.unary_builtin("str", &[*v], span)?,
+            };
+            let pieces = [(i > 0).then_some(sep), Some(text)];
+            for piece in pieces.into_iter().flatten() {
+                self.write_piece(file, piece, span)?;
+            }
+        }
+        self.write_piece(file, end, span)
+    }
+
+    /// `file.write(text)`, its count dropped, followed by the test for
+    /// the exception it may raise.
+    fn write_piece(&mut self, file: Operand, text: Operand, span: Span) -> Result<()> {
+        self.temp(Ty::Int, Rvalue::Std(StdFn::Write, vec![file, text]), span);
+        self.check_raised(span)
     }
 
     /// `len`, `list`, `str`, `int`, `float` and `bool` of one argument.

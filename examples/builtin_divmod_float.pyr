@@ -1,0 +1,11 @@
+# `divmod` of floats is `(a // b, a % b)` as floats (D241), by CPython's
+# `float_divmod`: the remainder takes the divisor's sign, and zeros keep
+# their signs.
+def main() -> None:
+    print(divmod(7.5, 2.0), divmod(-7.5, 2.0), divmod(7.5, -2.0), divmod(-7.5, -2.0))
+    print(divmod(0.0, 5.0), divmod(-0.0, 5.0), divmod(0.0, -5.0), divmod(6.0, 3.0), divmod(6.0, -3.0))
+    print(divmod(1e300, 7.0), divmod(0.1, 0.01), divmod(1.0, 0.1), divmod(5.5, float("inf")))
+    print(divmod(-5.5, float("inf")), divmod(float("inf"), 2.0)[1] != divmod(float("inf"), 2.0)[1])
+
+
+main()

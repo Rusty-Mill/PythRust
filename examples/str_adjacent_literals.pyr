@@ -1,0 +1,20 @@
+# Adjacent string literals concatenate (D242): any quote style, in any
+# expression position, one literal to everything that looks at literals.
+GREETING = "héllo, " 'wörld' "!"
+
+
+def pair() -> tuple[str, str]:
+    return "α" "β", 'γ' "δ"
+
+
+def main() -> None:
+    print("a" "b", 'it' "'s" ' "quoted"', "" "" "x", "tab\t" "line\n" "end")
+    print(GREETING, len(GREETING), pair())
+    words = ["alpha" "beta", "日本" "語", "é" "è" "ê"]
+    print(words, len(words))
+    d = {"k" "ey": "val" "ue"}
+    print(d, ("a" "b").upper(), "x" "y" == "xy", "ab" in "c" "ab" "d")
+    print(ord("a" "b"[1:]), "-".join(["p" "q", "r"]), "n" "o" * 2)
+
+
+main()

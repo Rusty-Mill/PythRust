@@ -50,6 +50,12 @@ impl<'m> Interp<'m, '_> {
             .map(|v| v.and_then(|v| path(v, span)))
             .collect::<Exec<'m, Vec<&str>>>()?;
         Ok(match (f, paths.as_slice()) {
+            (StdFn::Stdout | StdFn::Stderr, []) => {
+                let file = textio::File::std_stream(f == StdFn::Stderr);
+                Value::File(Rc::new(File {
+                    file: RefCell::new(file),
+                }))
+            }
             (StdFn::Argv, []) => Value::list(self.argv.iter().map(|a| Value::str(a)).collect()),
             (StdFn::Listdir, []) => listdir(".", span)?,
             (StdFn::Listdir, [p]) => listdir(p, span)?,
@@ -116,6 +122,7 @@ pub(super) fn file_call<'m>(
     name: Name,
     f: &File,
     args: Vec<Value<'m>>,
+    out: &mut dyn std::io::Write,
     span: Span,
 ) -> Exec<'m, Value<'m>> {
     let mut file = f.file.borrow_mut();
@@ -125,9 +132,9 @@ pub(super) fn file_call<'m>(
             Data::Bytes(b) => Value::Bytes(Rc::from(b)),
         }),
         (Name::Readline, []) => file.readline().map(|s| Value::str(&s)),
-        (Name::Write, [Value::Str(s)]) => file.write_text(s).map(count),
+        (Name::Write, [Value::Str(s)]) => file.write_text_with(s, out).map(count),
         (Name::Write, [Value::Bytes(b)]) => file.write_bytes(b).map(count),
-        (Name::Flush, []) => file.flush().map(|()| Value::None),
+        (Name::Flush, []) => file.flush_with(out).map(|()| Value::None),
         (Name::Close, []) => file.close().map(|()| Value::None).map_err(FileError::Os),
         _ => {
             let msg = format!("internal: file method `{}` here", name.as_str());
@@ -135,6 +142,17 @@ pub(super) fn file_call<'m>(
         }
     };
     done.map_err(|e| file_error(e, span))
+}
+
+/// `print(..., file=f)`: `line` written to text writer `f`.
+pub(super) fn print_to<'m>(
+    f: &File,
+    line: &str,
+    out: &mut dyn std::io::Write,
+    span: Span,
+) -> Exec<'m, Value<'m>> {
+    let done = f.file.borrow_mut().write_text_with(line, out);
+    done.map(|_| Value::None).map_err(|e| file_error(e, span))
 }
 
 /// The lines of text file `f` left to read, for `for` and the builtins

@@ -1,0 +1,16 @@
+# `str.zfill` (D239): zeros after a leading sign, counted in code
+# points, the text as is when it is already as wide as the width.
+def code(n: int, width: int) -> str:
+    return str(n).zfill(width)
+
+
+def main() -> None:
+    print("-12".zfill(6), "+12".zfill(6), "12".zfill(6), "-".zfill(3), "+".zfill(1), "".zfill(3))
+    print("+é".zfill(5), "é".zfill(3), "日本".zfill(4), "-日".zfill(4), "12345".zfill(3))
+    print("0".zfill(0), "abc".zfill(-1), "--1".zfill(5), "+-1".zfill(5), "x".zfill(True))
+    print(code(7, 3), code(-7, 4), code(1234, 2))
+    w = 5
+    print("3.14".zfill(w), "-3.14".zfill(w + 1))
+
+
+main()
