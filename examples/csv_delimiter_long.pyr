@@ -1,0 +1,12 @@
+# expect-exit: 1
+# deviation: D256: `delimiter=` of `csv` must be one character; CPython raises TypeError when it runs.
+# expect-error: `delimiter` of `csv` must be a string of one character
+import csv
+
+try:
+    f = open("no-such-file.csv")
+    print(list(csv.reader(f, delimiter=";;")))
+except OSError:
+    print("missing")
+except Exception:
+    print("bad delimiter")

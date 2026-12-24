@@ -1,0 +1,10 @@
+# expect-exit: 1
+# deviation: D256: a dialect argument of `csv` is not supported yet; CPython has it.
+# expect-error: `dialect` of `csv` is not supported yet
+import csv
+
+try:
+    f = open("no-such-file.csv")
+    print(list(csv.reader(f, "excel")))
+except OSError:
+    print("missing")

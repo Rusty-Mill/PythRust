@@ -1,0 +1,12 @@
+# expect-exit: 1
+# deviation: D256: a delimiter equal to the quote character is a compile error; CPython raises ValueError when it runs.
+# expect-error: bad delimiter or quotechar value
+import csv
+
+try:
+    f = open("no-such-file.csv")
+    print(list(csv.reader(f, delimiter='"')))
+except OSError:
+    print("missing")
+except ValueError:
+    print("bad dialect")

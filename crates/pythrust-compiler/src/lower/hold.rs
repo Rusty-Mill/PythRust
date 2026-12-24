@@ -205,7 +205,12 @@ fn std_changes_lists(f: StdFn) -> bool {
         | StdFn::FloatSum
         | StdFn::ListIndex
         | StdFn::ListFind
-        | StdFn::ListCount => false,
+        | StdFn::ListCount
+        | StdFn::CsvReader
+        | StdFn::CsvWriter
+        | StdFn::CsvRows
+        | StdFn::Writerow
+        | StdFn::Writerows => false,
     }
 }
 

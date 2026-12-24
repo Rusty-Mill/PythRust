@@ -1,0 +1,11 @@
+# expect-exit: 1
+# deviation: D256: `from csv import Error` is not supported yet; CPython has it.
+# expect-error: `csv.Error` is not supported
+from csv import Error
+
+try:
+    open("no-such-file.csv")
+except Error:
+    print("csv error")
+except OSError:
+    print("missing")

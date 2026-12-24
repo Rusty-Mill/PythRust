@@ -91,17 +91,21 @@ pub enum Kind {
     TextWriter,
     BytesReader,
     BytesWriter,
+    /// `csv.writer(f)` (D248): not a file, but what writes rows to one,
+    /// so it takes a file's place in every stage and holds its own
+    /// reference to the file.
+    CsvWriter,
 }
 
 impl Kind {
     /// Whether the file holds text, not bytes.
     pub fn is_text(self) -> bool {
-        matches!(self, Kind::TextReader | Kind::TextWriter)
+        matches!(self, Kind::TextReader | Kind::TextWriter | Kind::CsvWriter)
     }
 
     /// Whether the file is written, not read.
     pub fn writes(self) -> bool {
-        matches!(self, Kind::TextWriter | Kind::BytesWriter)
+        matches!(self, Kind::TextWriter | Kind::BytesWriter | Kind::CsvWriter)
     }
 
     /// CPython's class of the file, in its module `_io`.
@@ -110,6 +114,7 @@ impl Kind {
             Kind::TextReader | Kind::TextWriter => "_io.TextIOWrapper",
             Kind::BytesReader => "_io.BufferedReader",
             Kind::BytesWriter => "_io.BufferedWriter",
+            Kind::CsvWriter => "_csv.writer",
         }
     }
 

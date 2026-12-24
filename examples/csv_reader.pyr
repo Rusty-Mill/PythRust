@@ -1,0 +1,16 @@
+# csv.reader (D248, D255): CPython's excel dialect. Quoted fields hold
+# delimiters and doubled quotes, may span lines, and the empty line is
+# the empty row.
+import csv
+
+with open("../../examples/data/csv_quoted.csv") as f:
+    for row in csv.reader(f):
+        print(len(row), row)
+
+f = open("../../examples/data/csv_no_eol.csv")
+rows = list(csv.reader(f))
+print(rows)
+print(rows[1][0] + rows[1][1])
+
+f = open("../../examples/data/csv_open_quote.csv")
+print(list(csv.reader(f)))

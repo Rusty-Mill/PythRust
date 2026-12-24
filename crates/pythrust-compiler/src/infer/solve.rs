@@ -596,6 +596,9 @@ fn method(
             if sig.text {
                 expect(s, c, &Type::Str, &data)?;
             }
+            if sig.csv {
+                expect(s, c, &Type::List(Box::new(Type::Str)), &data)?;
+            }
             if let (Some(param), Some(arg)) = (sig.param, args.first()) {
                 expect(s, c, &param, arg)?;
             }

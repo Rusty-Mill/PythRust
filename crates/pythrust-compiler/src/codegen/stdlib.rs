@@ -103,6 +103,22 @@ impl FnGen<'_, '_, '_> {
                 self.call_rt(rt, &[[*file].as_slice(), &site].concat());
                 Ok(self.b.ins().iconst(types::I8, 0))
             }
+            (StdFn::CsvRows, [text, delim, quote]) => {
+                let (desc, len) = self.descriptor(ty)?;
+                self.call_rt_value(Rt::CsvRows, &[*text, *delim, *quote, desc, len])
+            }
+            (StdFn::CsvWriter, [file, delim, quote]) => {
+                self.call_rt_value(Rt::CsvWriter, &[*file, *delim, *quote])
+            }
+            (StdFn::Writerow, [w, row]) => {
+                let site = self.site(span)?;
+                self.call_rt_value(Rt::CsvWriterow, &[[*w, *row].as_slice(), &site].concat())
+            }
+            (StdFn::Writerows, [w, rows]) => {
+                let site = self.site(span)?;
+                self.call_rt(Rt::CsvWriterows, &[[*w, *rows].as_slice(), &site].concat());
+                Ok(self.b.ins().iconst(types::I8, 0))
+            }
             (StdFn::Sha256, [b]) => self.call_rt_value(Rt::Sha256Hex, &[*b]),
             (StdFn::Executor, []) => self.call_rt_value(Rt::ExecNew, &[]),
             (StdFn::Split, [s, rest @ ..]) => {

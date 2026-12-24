@@ -228,6 +228,10 @@ enum Rt {
     FileWriteBytes,
     FileFlush,
     FileClose,
+    CsvRows,
+    CsvWriter,
+    CsvWriterow,
+    CsvWriterows,
     Sha256Hex,
     Mark,
     ExecNew,
@@ -266,7 +270,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 135] = [
+    const ALL: [Rt; 139] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -366,6 +370,10 @@ impl Rt {
         Rt::FileWriteStr,
         Rt::FileWriteBytes,
         Rt::FileFlush,
+        Rt::CsvRows,
+        Rt::CsvWriter,
+        Rt::CsvWriterow,
+        Rt::CsvWriterows,
         Rt::FileClose,
         Rt::Sha256Hex,
         Rt::Mark,
@@ -505,6 +513,10 @@ impl Rt {
             Rt::FileWriteStr => "pt_file_write_str",
             Rt::FileWriteBytes => "pt_file_write_bytes",
             Rt::FileFlush => "pt_file_flush",
+            Rt::CsvRows => "pt_csv_rows",
+            Rt::CsvWriter => "pt_csv_writer",
+            Rt::CsvWriterow => "pt_csv_writerow",
+            Rt::CsvWriterows => "pt_csv_writerows",
             Rt::FileClose => "pt_file_close",
             Rt::Sha256Hex => "pt_sha256_hex",
             Rt::StrSplit => "pt_str_split",
@@ -627,6 +639,10 @@ impl Rt {
             Rt::FileRead | Rt::FileReadText | Rt::FileReadline => (vec![ptr; 5], Some(ptr)),
             Rt::FileWriteStr | Rt::FileWriteBytes => (vec![ptr; 6], Some(I64)),
             Rt::FileFlush | Rt::FileClose => (vec![ptr; 5], None),
+            Rt::CsvRows => (vec![ptr; 5], Some(ptr)),
+            Rt::CsvWriter => (vec![ptr; 3], Some(ptr)),
+            Rt::CsvWriterow => (vec![ptr; 6], Some(I64)),
+            Rt::CsvWriterows => (vec![ptr; 6], None),
             Rt::Mark => (vec![ptr, ptr, I64], None),
             Rt::ExecNew => (vec![], Some(ptr)),
             Rt::ExecEnd | Rt::FutInc | Rt::FutDec | Rt::ListReverse => (vec![ptr], None),
