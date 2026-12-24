@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use crate::csv::{self, Dialect};
 use crate::exc::{UNICODE_DECODE, VALUE_ERROR};
 use crate::os::{site, Site};
+use crate::re::{Match as ReMatch, Pattern};
 use crate::sha256;
 use crate::str::{self as pstr, PtStr};
 use crate::textio::{self, Data, FileError, Mode};
@@ -25,11 +26,11 @@ use crate::textio::{self, Data, FileError, Mode};
 #[derive(Debug)]
 pub struct PtObj {
     pub(crate) rc: Count,
-    obj: Obj,
+    pub(crate) obj: Obj,
 }
 
 #[derive(Debug)]
-enum Obj {
+pub(crate) enum Obj {
     Bytes(Box<[u8]>),
     /// A file; [`WRITERS`] holds a weak reference to a writer. No file
     /// reaches a task (D97), so its lock is never contended.
@@ -37,6 +38,10 @@ enum Obj {
     /// `csv.writer(f)` (D248): a reference to the file it writes rows to
     /// and the dialect it formats them in. The file lives as long as it.
     Csv(Arc<Mutex<textio::File>>, Dialect),
+    /// A compiled `re` pattern (D251): immutable.
+    Pattern(Pattern),
+    /// A `re` match (D251): immutable.
+    Match(ReMatch),
 }
 
 /// The files opened for writing, flushed by every exit (D98). Entries
@@ -58,7 +63,7 @@ pub(crate) fn flush_files() {
     }
 }
 
-fn into_ptr(obj: Obj) -> *mut PtObj {
+pub(crate) fn into_ptr(obj: Obj) -> *mut PtObj {
     crate::live_inc();
     Box::into_raw(Box::new(PtObj {
         rc: Count::new(),
@@ -124,6 +129,8 @@ impl PtObj {
             Obj::Bytes(data) => bytes_repr(data),
             Obj::File(f) => lock(f).repr(pstr::repr),
             Obj::Csv(..) => "<_csv.writer object>".to_string(),
+            Obj::Pattern(p) => p.repr(pstr::repr),
+            Obj::Match(m) => m.repr(pstr::repr),
         }
     }
 
@@ -139,14 +146,14 @@ impl PtObj {
     pub(crate) fn bytes(&self) -> Option<&[u8]> {
         match &self.obj {
             Obj::Bytes(data) => Some(data),
-            Obj::File(_) | Obj::Csv(..) => None,
+            Obj::File(_) | Obj::Csv(..) | Obj::Pattern(_) | Obj::Match(_) => None,
         }
     }
 
     fn len(&self) -> usize {
         match &self.obj {
             Obj::Bytes(data) => data.len(),
-            Obj::File(_) | Obj::Csv(..) => 0,
+            Obj::File(_) | Obj::Csv(..) | Obj::Pattern(_) | Obj::Match(_) => 0,
         }
     }
 
@@ -154,7 +161,7 @@ impl PtObj {
     fn file(&self) -> Option<&Arc<Mutex<textio::File>>> {
         match &self.obj {
             Obj::File(f) | Obj::Csv(f, _) => Some(f),
-            Obj::Bytes(_) => None,
+            Obj::Bytes(_) | Obj::Pattern(_) | Obj::Match(_) => None,
         }
     }
 }
@@ -687,7 +694,7 @@ pub unsafe extern "C" fn pt_sha256_hex(b: *const PtObj) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
     let data: &[u8] = match &unsafe { borrow(b) }.obj {
         Obj::Bytes(data) => data,
-        Obj::File(_) | Obj::Csv(..) => &[],
+        Obj::File(_) | Obj::Csv(..) | Obj::Pattern(_) | Obj::Match(_) => &[],
     };
     let hex = sha256::hex(&sha256::digest(data));
     pstr::into_ptr(PtStr::new(hex.into_boxed_str()))

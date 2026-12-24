@@ -54,6 +54,7 @@ pub struct Pattern {
     icase: bool,
     /// The code point every match starts with, when it is known.
     first: Option<char>,
+    source: String,
 }
 
 impl Pattern {
@@ -79,12 +80,69 @@ impl Pattern {
             slots: c.slots,
             icase,
             first,
+            source: pattern.to_string(),
         })
+    }
+
+    /// CPython's `repr`: `re.compile('a+', re.IGNORECASE)`; `quote` is
+    /// the host's `repr` of a `str`.
+    pub fn repr(&self, quote: impl Fn(&str) -> String) -> String {
+        let flag = if self.icase { ", re.IGNORECASE" } else { "" };
+        format!("re.compile({}{flag})", quote(&self.source))
+    }
+
+    /// [`Pattern::find`] on a `str`: the match with its text kept.
+    pub fn find_str(&self, text: &str, mode: Mode) -> Result<Option<Match>, ReError> {
+        let text: Vec<char> = text.chars().collect();
+        let found = self.find(&text, 0, mode, false)?;
+        Ok(found.map(|caps| Match { text, caps }))
+    }
+
+    /// [`Pattern::findall`] on a `str`.
+    pub fn findall_str(&self, text: &str) -> Result<Vec<String>, ReError> {
+        self.findall(&text.chars().collect::<Vec<_>>())
+    }
+
+    /// [`Pattern::split`] on a `str`; a negative `maxsplit` splits
+    /// nowhere, as CPython's.
+    pub fn split_str(&self, text: &str, maxsplit: i64) -> Result<Vec<String>, ReError> {
+        self.check_split()?;
+        match usize::try_from(maxsplit) {
+            Ok(n) => self.split(&text.chars().collect::<Vec<_>>(), n),
+            Err(_) => Ok(vec![text.to_string()]),
+        }
+    }
+
+    /// [`Pattern::sub`] on a `str`, the replacement parsed first; a
+    /// negative `count` replaces nothing.
+    pub fn sub_str(&self, repl: &str, text: &str, count: i64) -> Result<String, ReError> {
+        let template = Template::new(repl, self.groups)?;
+        match usize::try_from(count) {
+            Ok(n) => self.sub(&template, &text.chars().collect::<Vec<_>>(), n),
+            Err(_) => Ok(text.to_string()),
+        }
     }
 
     /// How many groups capture.
     pub fn groups(&self) -> usize {
         self.groups
+    }
+
+    /// `findall` of this pattern: more than one group would give tuples,
+    /// which are not supported (D251).
+    pub fn check_findall(&self) -> Result<(), ReError> {
+        match self.groups {
+            0 | 1 => Ok(()),
+            _ => Err(ReError::unsupported("findall with two or more groups")),
+        }
+    }
+
+    /// `split` of this pattern: a group would put `None` in the list.
+    pub fn check_split(&self) -> Result<(), ReError> {
+        match self.groups {
+            0 => Ok(()),
+            _ => Err(ReError::unsupported("split with capture groups")),
+        }
     }
 
     /// The first match at or after `from` (`Search`) or at `from`.
@@ -134,6 +192,7 @@ impl Pattern {
     /// `re.findall` for a pattern of at most one group: the group's text,
     /// `""` when it did not take part, or the whole match.
     pub fn findall(&self, text: &[char]) -> Result<Vec<String>, ReError> {
+        self.check_findall()?;
         let take = usize::from(self.groups == 1);
         Ok(self
             .all(text, 0)?
@@ -144,6 +203,7 @@ impl Pattern {
 
     /// `re.split` for a pattern with no group.
     pub fn split(&self, text: &[char], maxsplit: usize) -> Result<Vec<String>, ReError> {
+        self.check_split()?;
         let (mut out, mut last) = (Vec::new(), 0);
         for caps in self.all(text, maxsplit)? {
             let (s, e) = caps[0].unwrap_or((0, 0));
@@ -249,6 +309,39 @@ impl Pattern {
         let hit = |c| set.items.iter().any(|i| item_has(i, c));
         let found = hit(t) || (self.icase && (hit(lower(t)) || hit(upper(t))));
         found != set.negate
+    }
+}
+
+/// One match: its text and where each group matched.
+#[derive(Debug, Clone)]
+pub struct Match {
+    text: Vec<char>,
+    caps: Caps,
+}
+
+impl Match {
+    /// Group `n`'s span, or why there is no such group (`IndexError`).
+    pub fn span(&self, n: i64) -> Result<Option<(usize, usize)>, &'static str> {
+        usize::try_from(n)
+            .ok()
+            .and_then(|n| self.caps.get(n))
+            .copied()
+            .ok_or("no such group")
+    }
+
+    /// Group `n`'s text; `None` when it took no part.
+    pub fn group(&self, n: i64) -> Result<Option<String>, &'static str> {
+        Ok(self.span(n)?.map(|(s, e)| self.text[s..e].iter().collect()))
+    }
+
+    /// CPython's `repr`: `<re.Match object; span=(0, 1), match='a'>`.
+    pub fn repr(&self, quote: impl Fn(&str) -> String) -> String {
+        let (s, e) = self.caps[0].unwrap_or((0, 0));
+        let whole: String = self.text[s..e].iter().collect();
+        format!(
+            "<re.Match object; span=({s}, {e}), match={}>",
+            quote(&whole)
+        )
     }
 }
 
@@ -480,7 +573,7 @@ impl Template {
                 lit.push(c);
                 continue;
             }
-            let (piece, used) = escape(&s[i..], groups)?;
+            let (piece, used) = escape(&s[i..], groups, i - 1)?;
             i += used;
             match piece {
                 Piece::Lit(t) => lit.push_str(&t),
@@ -506,15 +599,15 @@ impl Template {
 
 /// One escape of a replacement, after its `\`: what it stands for and
 /// how many characters it used.
-fn escape(s: &[char], groups: usize) -> Result<(Piece, usize), ReError> {
+fn escape(s: &[char], groups: usize, at: usize) -> Result<(Piece, usize), ReError> {
     let Some(&c) = s.first() else {
-        return Err(ReError::plain("bad escape (end of pattern)"));
+        return Err(ReError::at("bad escape (end of pattern)", at));
     };
     let lit = |t: &str, n| Ok((Piece::Lit(t.to_string()), n));
     match c {
-        'g' => group_ref(s, groups),
+        'g' => group_ref(s, groups, at + 1),
         '0' => octal(s),
-        '1'..='9' => digits(s, groups),
+        '1'..='9' => digits(s, groups, at + 1),
         'n' => lit("\n", 1),
         't' => lit("\t", 1),
         'r' => lit("\r", 1),
@@ -523,35 +616,38 @@ fn escape(s: &[char], groups: usize) -> Result<(Piece, usize), ReError> {
         'a' => lit("\x07", 1),
         'b' => lit("\x08", 1),
         '\\' => lit("\\", 1),
-        c if c.is_ascii_alphabetic() => Err(ReError::plain(format!("bad escape \\{c}"))),
+        c if c.is_ascii_alphabetic() => Err(ReError::at(&format!("bad escape \\{c}"), at)),
         c => lit(&format!("\\{c}"), 1),
     }
 }
 
-/// `\g<n>` (a name is an unknown group: patterns here have none).
-fn group_ref(s: &[char], groups: usize) -> Result<(Piece, usize), ReError> {
+/// `\g<n>`; `at` is the position after the backslash. A name is a
+/// named group, which `re` does not ship (D250).
+fn group_ref(s: &[char], groups: usize, at: usize) -> Result<(Piece, usize), ReError> {
     if s.get(1) != Some(&'<') {
-        return Err(ReError::plain("missing <"));
+        return Err(ReError::at("missing <", at + 1));
     }
-    let Some(close) = s.iter().position(|&c| c == '>') else {
-        return Err(ReError::plain("missing >, unterminated name"));
+    let close = s.iter().position(|&c| c == '>');
+    if close.is_none_or(|c| c == 2) && s.len() <= 2 + usize::from(close.is_some()) {
+        return Err(ReError::at("missing group name", at + 2));
+    }
+    let Some(close) = close else {
+        return Err(ReError::at("missing >, unterminated name", at + 2));
     };
     let name: String = s[2..close].iter().collect();
-    if name.is_empty() {
-        return Err(ReError::plain("missing group name"));
-    }
     let used = close + 1;
     match name.parse::<usize>() {
         Ok(g) if g <= groups => Ok((Piece::Group(g), used)),
-        Ok(g) => Err(ReError::plain(format!("invalid group reference {g}"))),
+        Ok(g) => Err(ReError::at(&format!("invalid group reference {g}"), at + 2)),
         Err(_)
             if name.chars().all(|c| c.is_alphanumeric() || c == '_')
                 && !name.starts_with(|c: char| c.is_ascii_digit()) =>
         {
-            Err(ReError::plain(format!("unknown group name '{name}'")))
+            Err(ReError::unsupported("\\g<name>"))
         }
-        Err(_) => Err(ReError::plain(
-            "bad character in group name '".to_string() + &name + "'",
+        Err(_) => Err(ReError::at(
+            &format!("bad character in group name '{name}'"),
+            at + 2,
         )),
     }
 }
@@ -569,7 +665,7 @@ fn octal(s: &[char]) -> Result<(Piece, usize), ReError> {
 }
 
 /// `\1`..`\99`, or a three-digit octal escape.
-fn digits(s: &[char], groups: usize) -> Result<(Piece, usize), ReError> {
+fn digits(s: &[char], groups: usize, at: usize) -> Result<(Piece, usize), ReError> {
     if s.len() >= 3 && s[..3].iter().all(|c| c.is_digit(8)) && s[0] <= '3' {
         return octal3(s);
     }
@@ -580,7 +676,7 @@ fn digits(s: &[char], groups: usize) -> Result<(Piece, usize), ReError> {
         .parse()
         .unwrap_or(usize::MAX);
     if g > groups {
-        return Err(ReError::plain(format!("invalid group reference {g}")));
+        return Err(ReError::at(&format!("invalid group reference {g}"), at));
     }
     Ok((Piece::Group(g), n))
 }
@@ -853,12 +949,16 @@ mod tests {
     #[test]
     fn replacement_errors_read_as_cpythons() {
         for (r, msg) in [
-            ("\\2", "invalid group reference 2"),
-            ("\\g<x>", "unknown group name 'x'"),
-            ("\\g<1", "missing >, unterminated name"),
-            ("\\g<>", "missing group name"),
-            ("\\q", "bad escape \\q"),
-            ("a\\", "bad escape (end of pattern)"),
+            ("\\2", "invalid group reference 2 at position 1"),
+            ("\\g<x>", "`\\g<name>` of `re` is not supported yet"),
+            ("\\g<1", "missing >, unterminated name at position 3"),
+            ("\\g<", "missing group name at position 3"),
+            ("\\g", "missing < at position 2"),
+            ("\\g<>", "missing group name at position 3"),
+            ("\\g<9>", "invalid group reference 9 at position 3"),
+            ("\\g<-1>", "bad character in group name '-1' at position 3"),
+            ("\\q", "bad escape \\q at position 0"),
+            ("a\\", "bad escape (end of pattern) at position 1"),
         ] {
             assert_eq!(Template::new(r, 1).unwrap_err().to_string(), msg, "{r:?}");
         }

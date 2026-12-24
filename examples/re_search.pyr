@@ -1,0 +1,39 @@
+# re.search, match and fullmatch (D250, D251): a match is `re.Match | None`,
+# narrowed by `is None`; group(n) of n >= 1 is `str | None`.
+import re
+
+
+def show(m: re.Match | None) -> None:
+    if m is None:
+        print("no match")
+        return
+    print(m.group(), m.start(), m.end(), m.span())
+
+
+show(re.search("b+", "aabbbcc"))
+show(re.search("x", "aabbbcc"))
+show(re.match("a+", "aabbbcc"))
+show(re.match("b+", "aabbbcc"))
+show(re.fullmatch("a+b+c+", "aabbbcc"))
+show(re.fullmatch("a+b+", "aabbbcc"))
+show(re.search("", "abc"))
+
+m = re.search("(\\w+)@(\\w+)\\.com", "mail joe@site.com now")
+if m is not None:
+    print(m.group(0), m.group(1), m.group(2), m.span(1), m.start(2), m.end(2))
+
+alt = re.search("(a)|(b)", "b")
+if alt is not None:
+    print(alt.group(1), alt.group(2), alt.start(1), alt.span(1), alt.span(2))
+    first = alt.group(1)
+    if first is None:
+        print("group 1 took no part")
+
+dates = re.match("(\\d{4})-(\\d{2})-(\\d{2})", "2026-12-24T07:00")
+if dates is not None:
+    y, mo, d = dates.group(1), dates.group(2), dates.group(3)
+    if y is not None and mo is not None and d is not None:
+        print(int(y) + 1, int(mo), int(d))
+
+print(re.search("^b", "a\nb") is None, re.search("a$", "a\n") is not None)
+print(re.search("\\bcat\\b", "a cat sat") is not None, re.search("\\bcat\\b", "concat") is None)

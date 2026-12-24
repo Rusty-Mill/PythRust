@@ -1,0 +1,32 @@
+# re.compile and a pattern's methods (D250); re.I as `flags` and by
+# keyword; classes are Unicode (D252).
+import re
+
+words = re.compile("[a-z]+", re.I)
+print(words.findall("Hello, WORLD 42"))
+print(words.sub("_", "ab CD 1"))
+print(words.split("1ab2CD3"))
+hit = words.search("12Ab34")
+if hit is not None:
+    print(hit.group(), hit.span())
+print(words.match("12Ab") is None, words.fullmatch("AbC") is not None)
+
+shout = re.compile("hello", flags=re.IGNORECASE)
+print(shout.search("Say HeLLo") is not None)
+print(re.search("straSSe", "STRASSE", re.I) is not None)
+print(re.search("k", "\u212a", re.I) is not None, re.search("\u0131", "I", re.I) is not None)
+print(re.search("\u03c3", "\u03c2", re.I) is not None)
+
+print(re.findall("\\w+", "h\u00e9llo_w\u00f6rld 9"))
+print(re.findall("\\d+", "ab\u0661\u0662\u0663 4"))
+print(re.findall("\\s+", "a \u2003\nb"))
+print(re.findall("\\W+", "ab-+cd"), re.findall("\\D+", "12ab34"))
+print(re.search("\u00e9+", "\u00e9\u00e9\u00e9x"))
+print(re.compile("a+"), re.compile("a+", re.I))
+
+
+def count_matches(p: re.Pattern, text: str) -> int:
+    return len(p.findall(text))
+
+
+print(count_matches(re.compile("o"), "foo boo"))

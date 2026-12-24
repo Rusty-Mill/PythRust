@@ -25,7 +25,7 @@ use crate::str::{self as pstr, PtStr};
 
 /// The builtin exception classes, by kind code (the compiler's
 /// `ExcKind::ALL`).
-const NAMES: [&str; 18] = [
+const NAMES: [&str; 19] = [
     "ValueError",
     "IndexError",
     "ZeroDivisionError",
@@ -44,6 +44,7 @@ const NAMES: [&str; 18] = [
     "UnicodeError",
     "UnicodeDecodeError",
     "SystemExit",
+    "re.PatternError",
 ];
 
 /// How many builtin classes there are: a program's own classes' codes
@@ -69,10 +70,16 @@ pub(crate) const UNICODE_DECODE: u8 = 16;
 /// The kind code of `SystemExit` (D230).
 pub(crate) const SYSTEM_EXIT: u8 = 17;
 
+/// The kind code of `re.error` (D251).
+pub(crate) const RE_ERROR: u8 = 18;
+
+/// The kind code of `IndexError`.
+pub(crate) const INDEX_ERROR: u8 = 1;
+
 /// The descriptors of an exception holding a string, by kind code.
-const WITH_MESSAGE: [&[u8]; 18] = [
+const WITH_MESSAGE: [&[u8]; 19] = [
     b"x0s", b"x1s", b"x2s", b"x3s", b"x4s", b"x5s", b"x6s", b"x7s", b"x8s", b"x9s", b"x:s", b"x;s",
-    b"x<s", b"x=s", b"x>s", b"x?s", b"x@s", b"xAs",
+    b"x<s", b"x=s", b"x>s", b"x?s", b"x@s", b"xAs", b"xBs",
 ];
 
 /// The descriptors of an `OSError` the runtime raised, by kind code
@@ -663,8 +670,8 @@ mod tests {
 
     #[test]
     fn a_programs_own_class_has_its_names_and_its_bases_message() {
-        // `Missing(KeyError)` from module `a`, code 18 (`B`), holding `'k'`.
-        let desc: &[u8] = b"xB9\x09a.Missing\x07Missings";
+        // `Missing(KeyError)` from module `a`, code 19 (`C`), holding `'k'`.
+        let desc: &[u8] = b"xC9\x09a.Missing\x07Missings";
         // SAFETY: as above; each object is live until its last dec.
         unsafe {
             let s = pstr::into_ptr(PtStr::new("k · é".into()));
@@ -676,10 +683,10 @@ mod tests {
             assert_eq!(pstr::borrow(text).text(), "'k · é'");
             pstr::pt_str_dec(text);
             set_pending(e, b"", b"");
-            assert_eq!(pt_pending_is(1 << 18), 1);
+            assert_eq!(pt_pending_is(1 << 19), 1);
             assert_eq!(pt_pending_is(1 << KEY_ERROR), 0);
             seq::pt_seq_dec(pt_catch());
-            let bare = seq::pt_seq_new(b"xC0\x01E\x01E".as_ptr(), 7, 0);
+            let bare = seq::pt_seq_new(b"xD0\x01E\x01E".as_ptr(), 7, 0);
             assert_eq!(uncaught_line(bare as u64), "E");
             seq::pt_seq_dec(bare);
         }

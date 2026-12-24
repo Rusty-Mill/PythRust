@@ -797,6 +797,13 @@ impl<'a> Cx<'_, 'a> {
                 let f = StdFn::file_method(attr);
                 return f.map_or(Vec::new(), |f| file_raises(f, t));
             }
+            // A bad pattern, text, or one that backtracks past the limit
+            // (D252); a group the pattern lacks (D251).
+            (Some(Type::Pattern), _) => Some(ExcKind::Re),
+            (Some(Type::Match), _) if args.first().is_some_and(|a| !is_zero(&a.value)) => {
+                Some(ExcKind::Index)
+            }
+            (Some(Type::Match), _) => None,
             _ => StdFn::str_method(attr).and_then(StdFn::raises),
         };
         one.into_iter().collect()
@@ -950,6 +957,11 @@ fn file_raises(f: StdFn, t: &Type) -> Vec<ExcKind> {
         (None, true) => f.file_raises(Kind::TextWriter),
     };
     kinds.to_vec()
+}
+
+/// Whether `e` is the literal `0`.
+fn is_zero(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Int(0))
 }
 
 #[cfg(test)]
@@ -1525,7 +1537,7 @@ temper def f(s: str) -> int:
              Exception, FileNotFoundError, IndexError, IsADirectoryError, KeyError, \
              LookupError, NotADirectoryError, OSError, OverflowError, PermissionError, \
              RecursionError, RuntimeError, SystemExit, UnicodeDecodeError, UnicodeError, ValueError, \
-             ZeroDivisionError"
+             ZeroDivisionError, re.error"
         );
         let twice = "temper def f() -> None raises ValueError, ValueError:\n    pass\n";
         assert_eq!(err(twice), "`ValueError` is listed twice in `raises`");

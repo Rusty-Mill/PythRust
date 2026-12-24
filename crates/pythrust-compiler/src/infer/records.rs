@@ -256,6 +256,12 @@ impl Checker {
                 let msg = "`.code` of `SystemExit` is not supported yet";
                 return Err(error(attr.span, msg.to_string()));
             }
+            Type::Exception
+                if ["msg", "pos", "pattern", "lineno", "colno"].contains(&attr.name.as_str()) =>
+            {
+                let msg = format!("`{}` of `re.PatternError` is not supported yet", attr.name);
+                return Err(error(attr.span, msg));
+            }
             other => {
                 let other = self.subst.zonk(&other);
                 let msg = format!("`{other}` has no field `{}`", attr.name);

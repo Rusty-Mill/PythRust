@@ -259,7 +259,7 @@ fn descriptor_in(
         Ty::Str => 's',
         Ty::Range => 'r',
         Ty::Exc => 'x',
-        Ty::Bytes | Ty::File(_) => 'y',
+        Ty::Bytes | Ty::File(_) | Ty::Pattern | Ty::Match => 'y',
         Ty::Future => 'u',
         Ty::Exec => return Err(backend("an executor in a value".to_string())),
         // A function value describes itself (D207).

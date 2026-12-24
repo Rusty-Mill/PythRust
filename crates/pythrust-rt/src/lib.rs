@@ -34,6 +34,7 @@ pub mod os;
 pub mod range;
 pub mod re;
 pub mod re_parse;
+pub mod rx;
 pub mod seq;
 mod sha256;
 pub mod slice;

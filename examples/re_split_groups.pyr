@@ -1,0 +1,5 @@
+# expect-exit: 1
+# deviation: D252: `split` with capture groups is not supported yet; CPython includes them.
+# expect-error: `split with capture groups` of `re` is not supported
+import re
+print(re.split("(,)", "a,b"))

@@ -1,0 +1,5 @@
+# expect-exit: 1
+# deviation: D250: flags other than `re.I` are not supported yet; CPython has them.
+# expect-error: `re.M` is not supported
+import re
+print(re.search("a", "A", re.M) is None)

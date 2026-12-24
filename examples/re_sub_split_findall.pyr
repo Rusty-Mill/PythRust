@@ -1,0 +1,32 @@
+# re.sub, split and findall (D250): replacement escapes, counts, and
+# CPython 3.7's rule for empty matches.
+import re
+
+print(re.sub("\\s+", " ", "a   b \t c"))
+print(re.sub("(\\w+) (\\w+)", "\\2 \\1", "hello world"))
+print(re.sub("\\d", "<\\g<0>>", "a1b22"))
+print(re.sub("a", "x", "aaa", 2))
+print(re.sub("a", "x", "aaa", count=1))
+print(re.sub("a", "x", "aaa", -1))
+print(re.sub("(a)(b)?", "[\\1|\\2]", "ab a"))
+print(re.sub("x*", "-", "abxd"))
+print(re.sub("b*", "-", "abc"))
+print(re.sub("", "-", "abc"))
+print(re.sub("a", "\\n\\t\\\\", "a") == "\n\t\\")
+print(re.sub("a", "\\.", "a"))
+
+print(re.split(",", "a,b,,c"))
+print(re.split(",", "a,b,,c", 2))
+print(re.split(",", "a,b,,c", maxsplit=1))
+print(re.split("\\s+", " a  b "))
+print(re.split("x*", "axb"))
+print(re.split("", "abc"))
+print(re.split("[,;]", "a;b,c"))
+
+print(re.findall("\\d+", "a1b22c333"))
+print(re.findall("(\\d)", "1a2"))
+print(re.findall("(a)|b", "ab"))
+print(re.findall("x*", "axb"))
+print(re.findall("\\b", "ab cd"))
+print(re.findall("^", "ab"), re.findall("$", "ab\n"))
+print(len(re.findall("", "")))

@@ -49,6 +49,10 @@ pub(super) enum Value<'m> {
     File(Rc<File>),
     /// `csv.writer(f)` (D248): rows written to `f` in a dialect.
     CsvWriter(Rc<CsvWriter>),
+    /// A compiled `re` pattern (D251).
+    Pattern(Rc<crate::re::Pattern>),
+    /// A `re` match (D251).
+    Match(Rc<crate::re::Match>),
     /// `concurrent.futures.ThreadPoolExecutor()` (M6c). Its tasks run at
     /// `submit`, so it holds nothing.
     Executor,
@@ -288,6 +292,8 @@ impl<'m> Value<'m> {
             | Value::Exc(_)
             | Value::File(_)
             | Value::CsvWriter(_)
+            | Value::Pattern(_)
+            | Value::Match(_)
             | Value::Executor
             | Value::Future(_)
             | Value::Results(_)
@@ -322,6 +328,8 @@ impl<'m> Value<'m> {
             Value::Bytes(_) => "bytes",
             Value::File(f) => f.file.borrow().kind().qualified(),
             Value::CsvWriter(_) => crate::stdlib::Kind::CsvWriter.qualified(),
+            Value::Pattern(_) => "re.Pattern",
+            Value::Match(_) => "re.Match",
             Value::Executor => "ThreadPoolExecutor",
             Value::Future(_) => "Future",
             Value::Results(_) => "generator",
@@ -564,6 +572,8 @@ fn eq_at<'m>(a: &Value<'m>, b: &Value<'m>, depth: usize, span: Span) -> Result<b
         (Value::Bytes(x), Value::Bytes(y)) => x == y,
         (Value::File(x), Value::File(y)) => Rc::ptr_eq(x, y),
         (Value::CsvWriter(x), Value::CsvWriter(y)) => Rc::ptr_eq(x, y),
+        (Value::Pattern(x), Value::Pattern(y)) => Rc::ptr_eq(x, y),
+        (Value::Match(x), Value::Match(y)) => Rc::ptr_eq(x, y),
         (Value::Future(x), Value::Future(y)) => Rc::ptr_eq(x, y),
         (Value::Results(x), Value::Results(y)) => Rc::ptr_eq(x, y),
         (Value::Record(x), Value::Record(y)) if Rc::ptr_eq(x, y) => true,
@@ -826,7 +836,7 @@ fn write_repr<'m>(
         }
         Value::Exc(e) => {
             enter_repr(&mut cx.active, Rc::as_ptr(e).cast::<()>(), span)?;
-            out.push_str(e.kind.name());
+            out.push_str(e.kind.repr_name());
             out.push('(');
             match &e.arg {
                 ExcArg::None => {}
@@ -848,6 +858,8 @@ fn write_repr<'m>(
         Value::Bytes(b) => bytes_repr(b),
         Value::File(f) => f.file.borrow().repr(str_repr),
         Value::CsvWriter(_) => "<_csv.writer object>".to_string(),
+        Value::Pattern(p) => p.repr(str_repr),
+        Value::Match(m) => m.repr(str_repr),
         // Never shown: inference refuses passing one to `print` or `str`.
         Value::Executor | Value::Future(_) | Value::Results(_) => {
             format!("<{}>", v.type_name())

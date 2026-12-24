@@ -15,6 +15,7 @@ mod builtins;
 mod fsum;
 mod methods;
 mod ops;
+mod rx;
 mod slice;
 mod stdlib;
 mod table;
