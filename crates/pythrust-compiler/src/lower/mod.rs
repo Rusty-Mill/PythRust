@@ -153,6 +153,7 @@ fn lower_reaching(module: &Module, types: &Types, reach: Reach) -> Result<Progra
         globals: globals::Globals::new(module, &defs),
         faulting: faults::faulting(&defs, types),
         defs,
+        statics: module.statics(),
         instances: HashMap::new(),
         cells: crate::parser::cell_use(module),
         funcs: Vec::new(),
@@ -213,6 +214,8 @@ fn lower_reaching(module: &Module, types: &Types, reach: Reach) -> Result<Progra
 struct Cx<'a> {
     types: &'a Types,
     defs: HashMap<&'a str, &'a FuncDef>,
+    /// The static methods' names, `P.m` (D267): their calls pass no `self`.
+    statics: BTreeSet<String>,
     /// The Rust binding functions, by dotted name (M6b).
     stubs: HashMap<&'a str, &'a StubDef>,
     /// Functions that may return with a catchable fault pending.

@@ -33,6 +33,17 @@ impl Module {
             .flat_map(|r| r.methods.iter().map(|m| method_name(&r.name.name, &m.name)))
             .collect()
     }
+
+    /// The top-level names of the methods under `@staticmethod` (D267).
+    pub fn statics(&self) -> std::collections::BTreeSet<String> {
+        let records = self.body.iter().filter_map(|s| match &s.kind {
+            StmtKind::Record(r) => Some(r),
+            _ => None,
+        });
+        records
+            .flat_map(|r| r.statics.iter().map(|m| method_name(&r.name.name, &m.name)))
+            .collect()
+    }
 }
 
 /// A `pause` marker (M6c): the keyword, and the expression it covers.
@@ -235,6 +246,9 @@ pub struct RecordDef {
     pub fields: Vec<Field>,
     /// The methods' own names, `m` of `P.m`, in source order.
     pub methods: Vec<Ident>,
+    /// The methods under `@staticmethod` (D267), a subset of `methods`:
+    /// their `P.m` takes no `self`.
+    pub statics: Vec<Ident>,
     pub kind: RecordKind,
     pub span: Span,
 }

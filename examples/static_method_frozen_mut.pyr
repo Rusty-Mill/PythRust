@@ -1,0 +1,21 @@
+# A static method of a frozen record has no `self`, so its parameters take
+# any mode (step 6-4a, D267): it may change a list it is passed.
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Tally:
+    name: str
+
+    @staticmethod
+    def add(xs: list[int], n: int) -> None:
+        xs.append(n)
+
+    def label(self) -> str:
+        return self.name + "é"
+
+
+seen = [1]
+Tally.add(seen, 2)
+Tally("t").add(seen, 3)
+print(seen, Tally("ü").label())
