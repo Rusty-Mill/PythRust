@@ -1,0 +1,8 @@
+# deviation: D235: a defaultdict needs its annotation; CPython infers it.
+# expect-error: `defaultdict(int)` needs an annotation
+# expect-exit: 1
+from collections import defaultdict
+
+d = defaultdict(int)
+d["a"] += 1
+print(d["a"])

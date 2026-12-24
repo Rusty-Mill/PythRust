@@ -1,0 +1,7 @@
+# deviation: D236: printing a Counter is not supported yet; CPython shows Counter({...}).
+# expect-error: `print` of a `Counter` is not supported yet
+# expect-exit: 1
+from collections import Counter
+
+c = Counter("aab")
+print(c)

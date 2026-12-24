@@ -1,0 +1,7 @@
+# deviation: D235: the factory is int, float, str, list or set; CPython takes any callable.
+# expect-error: `defaultdict` of `dict` is not supported yet
+# expect-exit: 1
+from collections import defaultdict
+
+d: defaultdict[str, dict[str, int]] = defaultdict(dict)
+print(len(d["a"]))

@@ -496,6 +496,10 @@ pub const CLOSURE: &str = "<closure>";
 /// step 6-3b-2a): `<cell>(x)` passes the variable's slot, not its value.
 pub const CELL: &str = "<cell>";
 
+/// The loop variable of the loop a `Counter(it)` becomes (D236): a `for`
+/// whose target is this name must not iterate a dict.
+pub const COUNT: &str = "<count>";
+
 /// The call the parser writes for an f-string's field (D219):
 /// `<format>(value, conv, spec)`, where `conv` is `""`, `"s"` or `"r"`
 /// and `spec` the field's format spec, both literals.

@@ -1,0 +1,7 @@
+# deviation: D235: the factory must match the value type; CPython does not check it.
+# expect-error: `defaultdict(list)` needs a `list` value type, not `int`
+# expect-exit: 1
+from collections import defaultdict
+
+d: defaultdict[str, int] = defaultdict(list)
+print(len(d))

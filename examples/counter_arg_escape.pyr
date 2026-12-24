@@ -1,0 +1,13 @@
+# deviation: D234: a defaultdict cannot be handed to a function, not even inside Counter(...); CPython allows it.
+# expect-error: it cannot be assigned, passed, returned or stored yet
+# expect-exit: 1
+from collections import Counter, defaultdict
+
+
+def consume(d: dict[str, int]) -> list[str]:
+    return list(d)
+
+
+d: defaultdict[str, int] = defaultdict(int)
+c = Counter(consume(d))
+print(len(c))

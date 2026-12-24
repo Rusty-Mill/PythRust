@@ -1,0 +1,8 @@
+# deviation: D234: a Counter name cannot be rebound; CPython allows it.
+# expect-error: is a `Counter` and cannot be rebound to another value
+# expect-exit: 1
+from collections import Counter
+
+c = Counter("aab")
+c = 3
+print(c)

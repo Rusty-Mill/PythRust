@@ -1,0 +1,14 @@
+from collections import Counter
+
+
+def main() -> None:
+    c = Counter("cabbage")
+    print(list(c))
+    del c["a"]
+    c["a"] += 1
+    c["d"] += 1
+    print(list(c), list(c.values()))
+    print(list(c.items()))
+
+
+main()
