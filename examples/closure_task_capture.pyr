@@ -1,0 +1,29 @@
+from concurrent.futures import ThreadPoolExecutor
+
+
+def scaled(k: int, words: list[str]) -> list[int]:
+    def size(w: str) -> int:
+        return len(w) * k
+
+    with ThreadPoolExecutor() as ex:
+        a = ex.submit(size, words[0])
+        b = ex.submit(lambda n: n + k, 5)
+        c = ex.submit(size, "né")
+        return [a.result(), b.result(), c.result()]
+
+
+def total(xs: list[int], bump: int) -> int:
+    def run_sum(extra: int) -> int:
+        s = extra
+        for x in xs:
+            s += x + bump
+        return s
+
+    with ThreadPoolExecutor() as ex:
+        a = ex.submit(run_sum, 1)
+        b = ex.submit(run_sum, 2)
+        return a.result() * 100 + b.result()
+
+
+print(scaled(3, ["héé", "x"]))
+print(total([1, 2, 3], 10))
