@@ -1,0 +1,10 @@
+# Invalid UTF-8 is the file's UnicodeDecodeError (D93): CPython raises it
+# while iterating, Pythrust at the call, so both sit in one `try`.
+import csv
+
+try:
+    f = open("../../examples/data/csv_bad_utf8.csv")
+    for row in csv.reader(f):
+        print(row)
+except UnicodeDecodeError as e:
+    print("decode:", e)

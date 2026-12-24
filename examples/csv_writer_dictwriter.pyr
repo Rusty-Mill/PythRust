@@ -1,0 +1,10 @@
+# expect-exit: 1
+# deviation: D248: `csv.DictWriter` is not supported yet; CPython has it.
+# expect-error: `csv.DictWriter` is not supported
+import csv
+
+try:
+    f = open("no/such/dir/never.csv", "w")
+    w = csv.DictWriter(f, ["a"])
+except OSError:
+    print("missing")

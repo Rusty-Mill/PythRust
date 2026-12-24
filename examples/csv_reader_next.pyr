@@ -1,0 +1,11 @@
+# expect-exit: 1
+# deviation: D255: `next(reader)` is not supported yet; CPython has it.
+# expect-error: name `next` is not defined
+import csv
+
+try:
+    f = open("no-such-file.csv")
+    r = csv.reader(f)
+    print(next(r))
+except OSError:
+    print("missing")

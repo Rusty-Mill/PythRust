@@ -58,7 +58,7 @@ const fn m(owner: Owner, name: &'static str, min: usize, max: usize) -> Method {
 /// Every method but an executor's. A name with several owners (`index`
 /// and `count` on `str` and list, `pop` on list and dict) waits for the
 /// receiver's type (D52).
-const METHODS: [Method; 45] = [
+const METHODS: [Method; 47] = [
     m(Owner::Str, "split", 0, 2),
     m(Owner::Str, "join", 1, 1),
     m(Owner::Str, "strip", 0, 1),
@@ -103,6 +103,8 @@ const METHODS: [Method; 45] = [
     m(Owner::File, "write", 1, 1),
     m(Owner::File, "flush", 0, 0),
     m(Owner::File, "close", 0, 0),
+    m(Owner::File, "writerow", 1, 1),
+    m(Owner::File, "writerows", 1, 1),
     m(Owner::Future, "result", 0, 0),
 ];
 
@@ -152,6 +154,8 @@ pub(super) struct FileSig {
     pub result: Type,
     /// Whether only a text file has it: the file's data is `str`.
     pub text: bool,
+    /// Whether only a csv writer has it: the file's data is `list[str]`.
+    pub csv: bool,
 }
 
 /// What method `name` of a file, written or not, of `data` (resolved
@@ -167,8 +171,28 @@ pub(super) fn file_signature(
         param,
         result,
         text,
+        csv: false,
     };
+    let rows = Type::List(Box::new(Type::Str));
+    let csv_method = matches!(name, "writerow" | "writerows");
+    if *data == rows && !csv_method {
+        return Err(format!("`{name}` of a csv writer is not supported yet"));
+    }
     match name {
+        "writerow" | "writerows" if !writes => {
+            Err("file opened for reading is not writable".to_string())
+        }
+        "writerow" | "writerows" if *data == Type::Str || *data == Type::Bytes => {
+            Err(format!("`{name}` needs a csv writer: `csv.writer(f)`"))
+        }
+        "writerow" => Ok(FileSig {
+            csv: true,
+            ..sig(Some(rows), Type::None, false)
+        }),
+        "writerows" => Ok(FileSig {
+            csv: true,
+            ..sig(Some(Type::List(Box::new(rows))), Type::None, false)
+        }),
         "read" | "readline" if writes => Err("file opened for writing is not readable".to_string()),
         "write" if !writes => Err("file opened for reading is not writable".to_string()),
         "read" if got > 0 => Err("`read` of a size is not supported yet".to_string()),
@@ -188,7 +212,7 @@ pub(super) fn file_signature(
 fn file_direction(name: &str) -> Option<bool> {
     match name {
         "read" | "readline" => Some(false),
-        "write" => Some(true),
+        "write" | "writerow" | "writerows" => Some(true),
         _ => None,
     }
 }
@@ -274,7 +298,7 @@ impl Checker {
                  `.insert`, `.remove`, `.index`, `.count` and `.sort`, `set.add`, \
                  `dict.get`, `.pop`, `.setdefault`, `.update`, `.keys`, \
                  `.values` and `.items`, a file's `.read`, `.readline`, \
-                 `.write`, `.flush` and `.close`, an executor's `.submit` and `.map`, and a future's \
+                 `.write`, `.flush` and `.close`, a csv writer's `.writerow` and `.writerows`, an executor's `.submit` and `.map`, and a future's \
                  `.result`"
             );
             return Err(error(attr.span, msg));
@@ -483,6 +507,11 @@ impl Checker {
         if sig.text {
             self.expect(span, &Type::Str, &data, "`readline` needs a text file")?;
         }
+        if sig.csv {
+            let rows = Type::List(Box::new(Type::Str));
+            let what = format!("`{name}` needs a csv writer: `csv.writer(f)`");
+            self.expect(span, &rows, &data, &what)?;
+        }
         if let (Some(param), Some((t, at))) = (sig.param, types.first()) {
             let what = format!("argument of `{name}`");
             self.expect(*at, &param, t, &what)?;
@@ -641,6 +670,36 @@ mod tests {
             Ok(()) => panic!("accepted: {src}"),
             Err(msg) => msg,
         }
+    }
+
+    #[test]
+    fn csv_reader_and_writer_have_their_types() {
+        let src = "import csv\n\
+                   def emit(w, rows):\n    w.writerows(rows)\n\
+                   f = open(\"a.csv\")\n\
+                   rows = csv.reader(f, delimiter=\";\", quotechar=\"'\")\n\
+                   n: int = len(rows[0][0])\n\
+                   w = csv.writer(open(\"b.csv\", \"w\"))\n\
+                   w.writerow(rows[0])\n\
+                   emit(w, rows)\n";
+        assert_eq!(checked(src), Ok(()));
+        let head = "import csv\nr = open(\"a.csv\")\nw = csv.writer(open(\"b.csv\", \"w\"))\n";
+        let msg = refused(&format!("{head}w.writerow([1])\n"));
+        assert!(msg.contains("argument of `writerow`"), "{msg}");
+        let msg = refused(&format!("{head}w.writerows([\"a\"])\n"));
+        assert!(msg.contains("argument of `writerows`"), "{msg}");
+        let msg = refused(&format!("{head}w.read()\n"));
+        assert!(msg.contains("`read` of a csv writer"), "{msg}");
+        let msg = refused(&format!("{head}r.writerow([\"a\"])\n"));
+        assert!(msg.contains("not writable"), "{msg}");
+        let msg = refused(&format!("{head}for x in w:\n    pass\n"));
+        assert!(msg.contains("csv writer"), "{msg}");
+        let msg = refused(&format!("{head}print(w == w)\n"));
+        assert!(msg.contains("identity"), "{msg}");
+        let msg = refused("import csv\ncsv.reader(open(\"a.csv\"), quotechar=\"ab\")\n");
+        assert!(msg.contains("one character"), "{msg}");
+        let msg = refused("import csv\ncsv.writer(open(\"a.csv\", \"w\"), \"excel\")\n");
+        assert!(msg.contains("`dialect` of `csv`"), "{msg}");
     }
 
     #[test]

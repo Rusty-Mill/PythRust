@@ -521,11 +521,13 @@ impl<'a> Cx<'a> {
 /// The kind of a file, written or not, that holds `held`, `str` or
 /// `bytes` (D99).
 fn file_kind(writes: bool, held: Ty) -> Kind {
-    match (held == Ty::Str, writes) {
-        (true, false) => Kind::TextReader,
-        (true, true) => Kind::TextWriter,
-        (false, false) => Kind::BytesReader,
-        (false, true) => Kind::BytesWriter,
+    match (held, writes) {
+        (Ty::Str, false) => Kind::TextReader,
+        (Ty::Str, true) => Kind::TextWriter,
+        // A csv writer holds `list[str]` rows (D248).
+        (Ty::List(_), true) => Kind::CsvWriter,
+        (_, false) => Kind::BytesReader,
+        (_, true) => Kind::BytesWriter,
     }
 }
 
@@ -691,6 +693,9 @@ fn bind(t: &Type, ty: Ty, seqs: &types::SeqTypes, subst: &mut Subst) -> bool {
         | (Type::Executor, Ty::None) => true,
         (Type::Record(name), Ty::Record(_) | Ty::Obj(_)) => {
             seqs.record_name(ty).is_some_and(|n| n == name.as_str())
+        }
+        (Type::File(writes, data), Ty::File(Kind::CsvWriter)) => {
+            *writes && matches!(**data, Type::Var(_) | Type::List(_))
         }
         (Type::File(writes, data), Ty::File(kind)) => {
             let held = match kind.is_text() {

@@ -1,0 +1,7 @@
+# expect-exit: 1
+# deviation: D256: a `list[str]` source of `csv.reader` is not supported yet; CPython takes any iterable of lines.
+# expect-error: `list[str]` source of `csv.reader` is not supported yet
+import csv
+
+for row in csv.reader(["a,b", "1,2"]):
+    print(row)

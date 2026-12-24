@@ -826,6 +826,11 @@ impl<'a> Cx<'_, 'a> {
         if let Some(kind) = StdFn::from_name(name).and_then(StdFn::raises) {
             out.add(kind, at);
         }
+        // `csv.reader` reads its file to the end (D255).
+        if StdFn::from_name(name) == Some(StdFn::CsvReader) {
+            let read = StdFn::Read.file_raises(Kind::TextReader);
+            read.iter().for_each(|k| out.add(*k, at));
+        }
     }
 
     /// Which exceptions `raise value` may raise. `seen` cuts cycles

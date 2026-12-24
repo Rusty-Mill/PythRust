@@ -1,0 +1,11 @@
+# expect-exit: 1
+# deviation: D92: writing a file opened for reading is a compile error; CPython raises when it runs.
+# expect-error: file opened for reading is not writable
+import csv
+
+try:
+    f = open("no-such-file.csv")
+    w = csv.writer(f)
+    w.writerow(["a"])
+except OSError:
+    print("missing")

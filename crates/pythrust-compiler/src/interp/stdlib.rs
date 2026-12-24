@@ -8,8 +8,9 @@ use std::rc::Rc;
 use std::{fs, io};
 
 use super::builtins::Args;
-use super::value::{str_repr, Exc, ExcArg, File, Value};
+use super::value::{str_repr, CsvWriter, Exc, ExcArg, File, Value};
 use super::{raised, rt_err, Exec, Interp};
+use crate::csv::{self, Dialect};
 use crate::exc::ExcKind;
 use crate::span::Span;
 use crate::stdlib::{Mode, StdFn};
@@ -30,6 +31,9 @@ impl<'m> Interp<'m, '_> {
         }
         if f == StdFn::Open {
             return open(args, span);
+        }
+        if matches!(f, StdFn::CsvReader | StdFn::CsvWriter) {
+            return csv(f, args, span);
         }
         if let (StdFn::Sha256, [Value::Bytes(data)]) = (f, args.positional.as_slice()) {
             return Ok(Value::str(&sha256::hex(&sha256::digest(data))));
@@ -142,6 +146,81 @@ pub(super) fn file_call<'m>(
         }
     };
     done.map_err(|e| file_error(e, span))
+}
+
+/// `csv.reader(f, ...)`: the rows of what is left of text file `f`,
+/// which it reads to the end; or `csv.writer(f, ...)` (D248, D255).
+/// Inference proved `f` a file and each keyword a one-character literal.
+fn csv<'m>(f: StdFn, args: &Args<'m>, span: Span) -> Exec<'m, Value<'m>> {
+    let Some(Value::File(file)) = args.positional.first() else {
+        return Err(rt_err(span, format!("internal: `{}` of no file", f.name())).into());
+    };
+    let mut dialect = Dialect::default();
+    for (kw, v) in &args.keywords {
+        let c = match v {
+            Value::Str(text) => text.chars().next(),
+            _ => None,
+        };
+        let Some(c) = c else {
+            return Err(rt_err(span, format!("internal: `{}` of no character", kw.name)).into());
+        };
+        match kw.name.as_str() {
+            "delimiter" => dialect.delimiter = c,
+            _ => dialect.quote = c,
+        }
+    }
+    if f == StdFn::CsvWriter {
+        let file = Rc::clone(file);
+        return Ok(Value::CsvWriter(Rc::new(CsvWriter { file, dialect })));
+    }
+    let data = file
+        .file
+        .borrow_mut()
+        .read()
+        .map_err(|e| file_error(e, span))?;
+    let Data::Text(text) = data else {
+        return Err(rt_err(span, "internal: `csv.reader` of a binary file".to_string()).into());
+    };
+    let rows = csv::parse(&text, dialect);
+    let row = |r: Vec<String>| Value::list(r.iter().map(|f| Value::str(f)).collect());
+    Ok(Value::list(rows.into_iter().map(row).collect()))
+}
+
+/// `w.writerow(row)` or `w.writerows(rows)` of a csv writer: each row
+/// formatted and written through its file.
+pub(super) fn csv_call<'m>(
+    name: Name,
+    w: &CsvWriter,
+    args: Vec<Value<'m>>,
+    out: &mut dyn std::io::Write,
+    span: Span,
+) -> Exec<'m, Value<'m>> {
+    let rows: Vec<Value<'m>> = match (name, args.as_slice()) {
+        (Name::Writerow, [row]) => vec![row.clone()],
+        (Name::Writerows, [Value::List(rows)]) => rows.borrow().clone(),
+        _ => {
+            let msg = format!("internal: csv method `{}` here", name.as_str());
+            return Err(rt_err(span, msg).into());
+        }
+    };
+    for row in rows {
+        let Value::List(fields) = row else {
+            return Err(rt_err(span, "internal: a csv row is a list".to_string()).into());
+        };
+        let strs = |v: &Value<'m>| match v {
+            Value::Str(s) => Ok(s.to_string()),
+            _ => Err(rt_err(span, "internal: a csv field is a str".to_string())),
+        };
+        let fields = fields
+            .borrow()
+            .iter()
+            .map(strs)
+            .collect::<Result<Vec<_>, _>>()?;
+        let line = csv::format_row(&fields, w.dialect);
+        let wrote = w.file.file.borrow_mut().write_text_with(&line, out);
+        wrote.map_err(|e| file_error(e, span))?;
+    }
+    Ok(Value::None)
 }
 
 /// `print(..., file=f)`: `line` written to text writer `f`.

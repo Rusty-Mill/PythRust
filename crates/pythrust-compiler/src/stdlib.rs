@@ -54,6 +54,11 @@ pub const MODULES: &[ModuleDef] = &[
         vars: &[],
         funcs: &[StdFn::Sha256],
     },
+    ModuleDef {
+        name: "csv",
+        vars: &[],
+        funcs: &[StdFn::CsvReader, StdFn::CsvWriter],
+    },
     // Imported as `import concurrent.futures` only (M6c).
     ModuleDef {
         name: "concurrent",
@@ -178,6 +183,21 @@ pub enum StdFn {
     /// The builtin `sum` of floats in a list, tuple or view, from
     /// `start`: CPython's compensated sum (D57).
     FloatSum,
+    /// `csv.reader(f, delimiter=..., quotechar=...)` (D248, D255): the
+    /// rows of text file `f` read to its end, a `list[list[str]]`.
+    /// Lowering takes it as [`StdFn::Read`] then [`StdFn::CsvRows`].
+    CsvReader,
+    /// `csv.writer(f, delimiter=..., quotechar=...)` (D248): a writer
+    /// of rows to text file `f`, a `Type::File` of kind
+    /// [`Kind::CsvWriter`].
+    CsvWriter,
+    /// The rows a text holds, the delimiter and the quote character, as
+    /// strings. Only lowering writes it.
+    CsvRows,
+    /// `w.writerow(row)` of a csv writer: a `list[str]`.
+    Writerow,
+    /// `w.writerows(rows)` of a csv writer: a `list[list[str]]`.
+    Writerows,
     /// `xs.index(x)` (D70): the first position of an item `==` to `x`,
     /// raising a tracked `ValueError` naming `x` when there is none (D71).
     ListIndex,
@@ -189,7 +209,7 @@ pub enum StdFn {
 }
 
 impl StdFn {
-    pub const ALL: [StdFn; 51] = [
+    pub const ALL: [StdFn; 56] = [
         StdFn::Argv,
         StdFn::Stdout,
         StdFn::Stderr,
@@ -241,6 +261,11 @@ impl StdFn {
         StdFn::ListIndex,
         StdFn::ListFind,
         StdFn::ListCount,
+        StdFn::CsvReader,
+        StdFn::CsvWriter,
+        StdFn::CsvRows,
+        StdFn::Writerow,
+        StdFn::Writerows,
     ];
 
     /// The builtin name stages call it by: the dotted name a program
@@ -299,6 +324,11 @@ impl StdFn {
             StdFn::ListIndex => "list.index",
             StdFn::ListFind => "list.__find__",
             StdFn::ListCount => "list.count",
+            StdFn::CsvReader => "csv.reader",
+            StdFn::CsvWriter => "csv.writer",
+            StdFn::CsvRows => "csv.__rows__",
+            StdFn::Writerow => "csv.writer.writerow",
+            StdFn::Writerows => "csv.writer.writerows",
         }
     }
 
@@ -319,6 +349,8 @@ impl StdFn {
             "write" => Some(StdFn::Write),
             "flush" => Some(StdFn::Flush),
             "close" => Some(StdFn::Close),
+            "writerow" => Some(StdFn::Writerow),
+            "writerows" => Some(StdFn::Writerows),
             _ => None,
         }
     }
@@ -380,6 +412,9 @@ impl StdFn {
                     | StdFn::Write
                     | StdFn::Flush
                     | StdFn::Close
+                    | StdFn::CsvReader
+                    | StdFn::Writerow
+                    | StdFn::Writerows
             )
     }
 
@@ -433,7 +468,12 @@ impl StdFn {
             | StdFn::Ord
             | StdFn::FloatSum
             | StdFn::ListFind
-            | StdFn::ListCount => None,
+            | StdFn::ListCount
+            | StdFn::CsvReader
+            | StdFn::CsvWriter
+            | StdFn::CsvRows
+            | StdFn::Writerow
+            | StdFn::Writerows => None,
         }
     }
 
@@ -600,6 +640,17 @@ mod tests {
         assert!(os.continues("os.path"));
         assert!(!os.exposes("os.path"));
         assert!(os.exposes("os.path.getsize"));
+    }
+
+    #[test]
+    fn csv_exposes_a_reader_and_a_writer_only() {
+        let Some(csv) = module("csv") else {
+            panic!("csv is importable")
+        };
+        assert_eq!(csv.names(), ["csv.reader", "csv.writer"]);
+        assert_eq!(StdFn::file_method("writerow"), Some(StdFn::Writerow));
+        assert_eq!(StdFn::file_method("writerows"), Some(StdFn::Writerows));
+        assert!(StdFn::CsvReader.may_raise() && !StdFn::CsvWriter.may_raise());
     }
 
     #[test]
