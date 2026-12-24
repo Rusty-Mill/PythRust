@@ -1,0 +1,5 @@
+# expect-exit: 1
+# deviation: D252: `findall` with two or more groups is not supported yet; CPython returns tuples.
+# expect-error: `findall with two or more groups` of `re` is not supported
+import re
+print(re.findall("(a)(b)", "ab"))

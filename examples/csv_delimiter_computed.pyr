@@ -1,0 +1,11 @@
+# expect-exit: 1
+# deviation: D256: `delimiter=` of `csv` must be a string literal; CPython takes any one-character str.
+# expect-error: `delimiter` of `csv` must be a string literal
+import csv
+
+d = ";"
+try:
+    f = open("no-such-file.csv")
+    print(list(csv.reader(f, delimiter=d)))
+except OSError:
+    print("missing")

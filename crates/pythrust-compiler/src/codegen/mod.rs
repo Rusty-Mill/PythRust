@@ -228,6 +228,18 @@ enum Rt {
     FileWriteBytes,
     FileFlush,
     FileClose,
+    CsvRows,
+    CsvWriter,
+    CsvWriterow,
+    CsvWriterows,
+    ReCompile,
+    ReFind,
+    ReSub,
+    ReSplit,
+    ReFindall,
+    ReGroup,
+    ReBound,
+    ReSpan,
     Sha256Hex,
     Mark,
     ExecNew,
@@ -266,7 +278,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 135] = [
+    const ALL: [Rt; 147] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -366,6 +378,18 @@ impl Rt {
         Rt::FileWriteStr,
         Rt::FileWriteBytes,
         Rt::FileFlush,
+        Rt::CsvRows,
+        Rt::CsvWriter,
+        Rt::CsvWriterow,
+        Rt::CsvWriterows,
+        Rt::ReCompile,
+        Rt::ReFind,
+        Rt::ReSub,
+        Rt::ReSplit,
+        Rt::ReFindall,
+        Rt::ReGroup,
+        Rt::ReBound,
+        Rt::ReSpan,
         Rt::FileClose,
         Rt::Sha256Hex,
         Rt::Mark,
@@ -505,6 +529,18 @@ impl Rt {
             Rt::FileWriteStr => "pt_file_write_str",
             Rt::FileWriteBytes => "pt_file_write_bytes",
             Rt::FileFlush => "pt_file_flush",
+            Rt::CsvRows => "pt_csv_rows",
+            Rt::CsvWriter => "pt_csv_writer",
+            Rt::CsvWriterow => "pt_csv_writerow",
+            Rt::CsvWriterows => "pt_csv_writerows",
+            Rt::ReCompile => "pt_re_compile",
+            Rt::ReFind => "pt_re_find",
+            Rt::ReSub => "pt_re_sub",
+            Rt::ReSplit => "pt_re_split",
+            Rt::ReFindall => "pt_re_findall",
+            Rt::ReGroup => "pt_re_group",
+            Rt::ReBound => "pt_re_bound",
+            Rt::ReSpan => "pt_re_span",
             Rt::FileClose => "pt_file_close",
             Rt::Sha256Hex => "pt_sha256_hex",
             Rt::StrSplit => "pt_str_split",
@@ -627,6 +663,15 @@ impl Rt {
             Rt::FileRead | Rt::FileReadText | Rt::FileReadline => (vec![ptr; 5], Some(ptr)),
             Rt::FileWriteStr | Rt::FileWriteBytes => (vec![ptr; 6], Some(I64)),
             Rt::FileFlush | Rt::FileClose => (vec![ptr; 5], None),
+            Rt::CsvRows => (vec![ptr; 5], Some(ptr)),
+            Rt::CsvWriter => (vec![ptr; 3], Some(ptr)),
+            Rt::CsvWriterow => (vec![ptr; 6], Some(I64)),
+            Rt::CsvWriterows => (vec![ptr; 6], None),
+            Rt::ReCompile => (vec![ptr; 6], Some(ptr)),
+            Rt::ReFind | Rt::ReSplit => (vec![ptr; 7], Some(ptr)),
+            Rt::ReSub => (vec![ptr; 8], Some(ptr)),
+            Rt::ReFindall | Rt::ReGroup | Rt::ReSpan => (vec![ptr; 6], Some(ptr)),
+            Rt::ReBound => (vec![ptr; 7], Some(I64)),
             Rt::Mark => (vec![ptr, ptr, I64], None),
             Rt::ExecNew => (vec![], Some(ptr)),
             Rt::ExecEnd | Rt::FutInc | Rt::FutDec | Rt::ListReverse => (vec![ptr], None),
@@ -795,6 +840,8 @@ impl<'r> Codegen<'r> {
             | Ty::View(_)
             | Ty::Bytes
             | Ty::File(_)
+            | Ty::Pattern
+            | Ty::Match
             | Ty::Exec
             | Ty::Future
             | Ty::Results
@@ -1202,7 +1249,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             | Ty::Set(_)
             | Ty::View(_) => Rt::WriteSeq,
             Ty::Obj(_) => Rt::WriteSeq,
-            Ty::Bytes | Ty::File(_) => Rt::WriteObj,
+            Ty::Bytes | Ty::File(_) | Ty::Pattern | Ty::Match => Rt::WriteObj,
             Ty::Fn(_) => return Err(backend("printing a function value".to_string())),
             Ty::Exec | Ty::Future | Ty::Results | Ty::Held(_) => {
                 return Err(backend(
@@ -1475,7 +1522,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             | Ty::Dict(_)
             | Ty::Set(_)
             | Ty::View(_) => Rt::StrFromSeq,
-            Ty::Bytes | Ty::File(_) => Rt::ObjStr,
+            Ty::Bytes | Ty::File(_) | Ty::Pattern | Ty::Match => Rt::ObjStr,
             Ty::Exc => Rt::ExcStr,
             Ty::Obj(_) => Rt::StrFromSeq,
             Ty::Fn(_) => return Err(backend("`str` of a function value".to_string())),
@@ -1868,7 +1915,7 @@ fn is_table(ty: Ty) -> bool {
 fn rc_inc(types: &[Compound], ty: Ty) -> Result<Rt> {
     match counted(types, ty) {
         Ty::Str => Ok(Rt::StrInc),
-        Ty::Bytes | Ty::File(_) => Ok(Rt::ObjInc),
+        Ty::Bytes | Ty::File(_) | Ty::Pattern | Ty::Match => Ok(Rt::ObjInc),
         Ty::Future => Ok(Rt::FutInc),
         Ty::Exec => Err(backend("copying an executor".to_string())),
         Ty::Held(_) => Err(backend("copying a loop's hold".to_string())),
@@ -1881,7 +1928,7 @@ fn rc_inc(types: &[Compound], ty: Ty) -> Result<Rt> {
 fn rc_dec(types: &[Compound], ty: Ty) -> Rt {
     match counted(types, ty) {
         Ty::Str => Rt::StrDec,
-        Ty::Bytes | Ty::File(_) => Rt::ObjDec,
+        Ty::Bytes | Ty::File(_) | Ty::Pattern | Ty::Match => Rt::ObjDec,
         Ty::Future => Rt::FutDec,
         Ty::Exec => Rt::ExecEnd,
         Ty::Held(_) => Rt::SeqReleaseHeld,
@@ -2403,16 +2450,18 @@ mod tests {
     /// so it holds for every class, outer and inner (B4).
     #[test]
     fn the_cycle_refusal_covers_every_exception_class() {
-        // `UnicodeDecodeError` cannot be constructed (D93).
+        // `UnicodeDecodeError` cannot be constructed (D93), and a
+        // `SystemExit` holds only an int or a str (D230), so neither
+        // can close a cycle.
         let made = || {
             ExcKind::ALL
                 .into_iter()
-                .filter(|k| *k != ExcKind::UnicodeDecode)
+                .filter(|k| !matches!(k, ExcKind::UnicodeDecode | ExcKind::SystemExit))
         };
         for outer in made() {
             for inner in made() {
                 let (o, i) = (outer.name(), inner.name());
-                let src = format!("es: list[Exception] = [{i}(0)]\ne = {o}(es)\n");
+                let src = format!("import re\nes: list[Exception] = [{i}(0)]\ne = {o}(es)\n");
                 assert!(refused_as_cycle(&src), "{src}");
             }
         }

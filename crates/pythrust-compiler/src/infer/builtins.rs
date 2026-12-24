@@ -138,7 +138,11 @@ impl Checker {
             _ if StdFn::from_name(name).is_some() => self.std(name, args, span),
             "UnicodeDecodeError" => Err(error(span, UNICODE_DECODE_GAP.to_string())),
             _ if is_exception(name) => {
-                self.positional(name, args, 0, 1, span)?;
+                for (t, at) in self.positional(name, args, 0, 1, span)? {
+                    if name == "SystemExit" {
+                        self.need(Need::ExitArg(t), at);
+                    }
+                }
                 Ok(Type::Exception)
             }
             _ => Err(error(span, format!("internal: `{name}` is not a builtin"))),
@@ -158,14 +162,35 @@ impl Checker {
         let (min, max, result) = match f {
             StdFn::Argv => (0, 0, strs()),
             StdFn::Stdout | StdFn::Stderr => (0, 0, Type::file(Kind::TextWriter)),
+            StdFn::Stdin => (0, 0, Type::file(Kind::TextReader)),
             StdFn::Listdir => (0, 1, strs()),
             StdFn::Join => (1, usize::MAX, Type::Str),
             StdFn::Isdir | StdFn::Isfile | StdFn::Islink => (1, 1, Type::Bool),
             StdFn::Getsize => (1, 1, Type::Int),
             StdFn::Executor => (0, 0, Type::Executor),
+            StdFn::Exit => {
+                let msg = "`sys.exit` is only supported as a statement: `sys.exit(code)`";
+                return Err(error(span, msg.to_string()));
+            }
             StdFn::Open => return self.open(args, span),
             StdFn::Sha256 => return self.sha256(args, span),
-            StdFn::Read
+            StdFn::CsvReader | StdFn::CsvWriter => return self.csv(f, args, span),
+            StdFn::ReFlag => (0, 0, Type::Int),
+            StdFn::ReCompile
+            | StdFn::ReSearch
+            | StdFn::ReMatch
+            | StdFn::ReFullmatch
+            | StdFn::ReSub
+            | StdFn::ReSplit
+            | StdFn::ReFindall => return self.re_call(f, args, span),
+            StdFn::MatchGroup | StdFn::MatchStart | StdFn::MatchEnd | StdFn::MatchSpan => {
+                let msg = format!("internal: `{name}` is not called by its name");
+                return Err(error(span, msg));
+            }
+            StdFn::CsvRows
+            | StdFn::Writerow
+            | StdFn::Writerows
+            | StdFn::Read
             | StdFn::Readline
             | StdFn::Write
             | StdFn::Flush
@@ -290,6 +315,61 @@ impl Checker {
                 Err(error(e.span, msg.to_string()))
             }
         }
+    }
+
+    /// `csv.reader(f, ...)` or `csv.writer(f, ...)` (D248): the file and
+    /// the two keywords `delimiter=` and `quotechar=`, each a literal of
+    /// one character CPython accepts together with the other.
+    fn csv(&mut self, f: StdFn, args: &[Arg], span: Span) -> Result<Type> {
+        let name = f.name();
+        let (mut delimiter, mut quote) = (',', '"');
+        for a in args.iter().filter_map(|a| a.name.as_ref().map(|n| (a, n))) {
+            let (arg, kw) = a;
+            let slot = match kw.name.as_str() {
+                "delimiter" => &mut delimiter,
+                "quotechar" => &mut quote,
+                other => {
+                    let msg = format!("`{other}` of `csv` is not supported yet");
+                    return Err(error(kw.span, msg));
+                }
+            };
+            self.expr(&arg.value)?;
+            *slot = csv_char(&arg.value, &kw.name)?;
+        }
+        if let Some(bad) = csv_dialect_error(delimiter, quote) {
+            return Err(error(span, bad.to_string()));
+        }
+        let positional: Vec<Arg> = args.iter().filter(|a| a.name.is_none()).cloned().collect();
+        if let [_, extra, ..] = positional.as_slice() {
+            let msg = "`dialect` of `csv` is not supported yet".to_string();
+            return Err(error(extra.span, msg));
+        }
+        let Some((t, at)) = self.positional(name, &positional, 1, 1, span)?.pop() else {
+            return Err(error(span, format!("`{name}` takes a file")));
+        };
+        if let Type::List(_) = self.subst.resolve(&t) {
+            let msg = format!("`list[str]` source of `{name}` is not supported yet");
+            return Err(error(at, msg));
+        }
+        let writes = f == StdFn::CsvWriter;
+        let file = Type::file(match writes {
+            true => Kind::TextWriter,
+            false => Kind::TextReader,
+        });
+        let what = format!("argument of `{name}`");
+        match (self.subst.resolve(&t), writes) {
+            (Type::File(true, _), false) => {
+                return Err(error(at, "file opened for writing is not readable".into()));
+            }
+            (Type::File(false, _), true) => {
+                return Err(error(at, "file opened for reading is not writable".into()));
+            }
+            _ => self.expect(at, &file, &t, &what)?,
+        }
+        Ok(match writes {
+            true => Type::file(Kind::CsvWriter),
+            false => Type::List(Box::new(Type::List(Box::new(Type::Str)))),
+        })
     }
 
     /// `hashlib.sha256(data).hexdigest()`, which the parser made one
@@ -842,6 +922,35 @@ pub(super) fn chr_refusal(n: i64) -> Option<String> {
     (0xd800..0xe000)
         .contains(&n)
         .then(|| format!("`chr` of a surrogate (U+{n:04X}): a str cannot hold one"))
+}
+
+/// The character of csv keyword `kw`, which must be a string literal of
+/// exactly one code point (D256).
+fn csv_char(e: &Expr, kw: &str) -> Result<char> {
+    let ExprKind::Str(text) = &e.kind else {
+        let msg = format!("`{kw}` of `csv` must be a string literal");
+        return Err(error(e.span, msg));
+    };
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => Ok(c),
+        _ => {
+            let msg = format!("`{kw}` of `csv` must be a string of one character");
+            Err(error(e.span, msg))
+        }
+    }
+}
+
+/// Why CPython 3.13 refuses a dialect of this delimiter and quote
+/// character at construction (`ValueError`), if it does.
+fn csv_dialect_error(delimiter: char, quote: char) -> Option<&'static str> {
+    let newline = |c: char| c == '\n' || c == '\r';
+    match (newline(delimiter), newline(quote)) {
+        (true, _) => Some("bad delimiter value"),
+        (_, true) => Some("bad quotechar value"),
+        _ if delimiter == quote => Some("bad delimiter or quotechar value"),
+        _ => None,
+    }
 }
 
 /// `args` with a keyword argument naming `f`'s [`StdFn::keyword`]

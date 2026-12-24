@@ -13,15 +13,23 @@
 #![forbid(unsafe_code)]
 
 pub mod ast;
+#[path = "../../pythrust-rt/src/csv.rs"]
+pub mod csv;
 pub mod diag;
 pub mod exc;
 #[path = "../../pythrust-rt/src/fmt.rs"]
 pub mod fmt;
 pub mod ir;
+#[path = "../../pythrust-rt/src/re.rs"]
+pub mod re;
+#[path = "../../pythrust-rt/src/re_parse.rs"]
+pub mod re_parse;
 #[path = "../../pythrust-rt/src/slice.rs"]
 mod slice;
 pub mod span;
 pub mod stdlib;
+#[path = "../../pythrust-rt/src/text.rs"]
+pub mod text;
 #[path = "../../pythrust-rt/src/textio.rs"]
 pub mod textio;
 pub mod token;

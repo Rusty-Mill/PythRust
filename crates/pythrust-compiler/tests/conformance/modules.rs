@@ -149,12 +149,12 @@ fn corpus_matches_native_modules() -> Res<()> {
             (Ok(()), false) => {}
         }
         let exe = main.with_extension(std::env::consts::EXE_EXTENSION);
-        let got = run(&mut native(&case, &exe, false), TIMEOUT)?;
+        let got = run(&mut native(&case, &exe, false)?, TIMEOUT)?;
         let failed = mismatch(&case, &got);
         let errored = failed.is_none() && got.status != 0;
         failures.extend(failed);
         if errored {
-            failures.extend(stderr_mismatch(&exe, native(&case, &exe, false), false)?);
+            failures.extend(stderr_mismatch(&exe, native(&case, &exe, false)?, false)?);
         }
         if memcheck_requested() {
             failures.extend(memcheck(&case, &exe)?);

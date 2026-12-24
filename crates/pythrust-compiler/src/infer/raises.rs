@@ -434,6 +434,12 @@ impl<'a> Analysis<'a> {
     }
 }
 
+/// An exception value of unknown class (a parameter, a call's result): it
+/// may be any root, and `SystemExit` is not an `Exception` (D230).
+fn unknown_roots() -> BTreeSet<Class> {
+    BTreeSet::from([ExcKind::Exception.into(), ExcKind::SystemExit.into()])
+}
+
 /// The message for `f` letting `e` escape undeclared, with the clause
 /// that would admit everything in `all`.
 fn undeclared(f: &FuncDef, e: &Class, all: &Raises, types: &Types) -> String {
@@ -681,6 +687,7 @@ impl<'a> Cx<'_, 'a> {
                 } && matches!(self.a.types.at(func.span), Some(Type::Func(..)));
                 if through_value {
                     out.add(ExcKind::Exception, e.span);
+                    out.add(ExcKind::SystemExit, e.span);
                 }
                 match &func.kind {
                     ExprKind::Name(name) => self.call(name, args, e.span, out),
@@ -790,6 +797,13 @@ impl<'a> Cx<'_, 'a> {
                 let f = StdFn::file_method(attr);
                 return f.map_or(Vec::new(), |f| file_raises(f, t));
             }
+            // A bad pattern, text, or one that backtracks past the limit
+            // (D252); a group the pattern lacks (D251).
+            (Some(Type::Pattern), _) => Some(ExcKind::Re),
+            (Some(Type::Match), _) if args.first().is_some_and(|a| !is_zero(&a.value)) => {
+                Some(ExcKind::Index)
+            }
+            (Some(Type::Match), _) => None,
             _ => StdFn::str_method(attr).and_then(StdFn::raises),
         };
         one.into_iter().collect()
@@ -826,12 +840,17 @@ impl<'a> Cx<'_, 'a> {
         if let Some(kind) = StdFn::from_name(name).and_then(StdFn::raises) {
             out.add(kind, at);
         }
+        // `csv.reader` reads its file to the end (D255).
+        if StdFn::from_name(name) == Some(StdFn::CsvReader) {
+            let read = StdFn::Read.file_raises(Kind::TextReader);
+            read.iter().for_each(|k| out.add(*k, at));
+        }
     }
 
     /// Which exceptions `raise value` may raise. `seen` cuts cycles
     /// between variables (`a = b`, `b = a`), which add nothing new.
     fn kinds(&self, value: &'a Expr, seen: &mut BTreeSet<&'a str>) -> BTreeSet<Class> {
-        let unknown = BTreeSet::from([Class::Builtin(ExcKind::Exception)]);
+        let unknown = unknown_roots();
         match &value.kind {
             ExprKind::Name(name) if is_with_err_name(name) => BTreeSet::new(),
             ExprKind::Name(name) => self.name_kinds(name, seen),
@@ -876,7 +895,7 @@ impl<'a> Cx<'_, 'a> {
         match self.locals.get(name) {
             Some(sources) => out.extend(self.sources(name, sources, seen)),
             None if out.is_empty() => {
-                out.insert(ExcKind::Exception.into());
+                out.extend(unknown_roots());
             }
             None => {}
         }
@@ -897,7 +916,7 @@ impl<'a> Cx<'_, 'a> {
     }
 
     fn source(&self, s: &Source<'a>, seen: &mut BTreeSet<&'a str>) -> BTreeSet<Class> {
-        let any = || BTreeSet::from([Class::Builtin(ExcKind::Exception)]);
+        let any = unknown_roots;
         match s {
             Source::Value(v) => self.kinds(v, seen),
             Source::Caught(name) => self
@@ -938,6 +957,11 @@ fn file_raises(f: StdFn, t: &Type) -> Vec<ExcKind> {
         (None, true) => f.file_raises(Kind::TextWriter),
     };
     kinds.to_vec()
+}
+
+/// Whether `e` is the literal `0`.
+fn is_zero(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Int(0))
 }
 
 #[cfg(test)]
@@ -1194,7 +1218,7 @@ def run(f: Callable[[int], int], n: int) -> int:
 def direct(n: int) -> int:
     return n
 ";
-        assert_eq!(raises(src, "run"), "Exception");
+        assert_eq!(raises(src, "run"), "Exception, SystemExit");
         assert_eq!(raises(src, "direct"), "");
     }
 
@@ -1265,7 +1289,8 @@ def f(n: int) -> None:
         // An `ArithmeticError` may be of any of its subclasses, or none.
         assert_eq!(raises(src, "f"), "ArithmeticError");
         let any = "def f(e: Exception) -> None:\n    try:\n        raise e\n    except Exception:\n        pass\n";
-        assert_eq!(raises(any, "f"), "");
+        // A value of unknown class may be a `SystemExit`, which no `except Exception` catches.
+        assert_eq!(raises(any, "f"), "SystemExit");
         let plain = "def f() -> None:\n    raise Exception(\"x\")\n";
         assert_eq!(raises(plain, "f"), "Exception");
     }
@@ -1395,9 +1420,9 @@ def h(es: list[Exception]):
     for e in es:
         raise e
 ";
-        assert_eq!(raises(src, "f"), "Exception");
-        assert_eq!(raises(src, "g"), "Exception");
-        assert_eq!(raises(src, "h"), "Exception");
+        assert_eq!(raises(src, "f"), "Exception, SystemExit");
+        assert_eq!(raises(src, "g"), "Exception, SystemExit");
+        assert_eq!(raises(src, "h"), "Exception, SystemExit");
     }
 
     #[test]
@@ -1445,10 +1470,10 @@ temper def f(s: str) -> float:
             err(src),
             "tempered `f` can raise any exception here (an `Exception`, or a value whose \
              class is known only when it runs), so it must declare it; write \
-             `-> None raises Exception`"
+             `-> None raises Exception, SystemExit`"
         );
-        let ok = "temper def f(e: Exception) -> None raises Exception:\n    raise e\n";
-        assert_eq!(raises(ok, "f"), "Exception");
+        let ok = "temper def f(e: Exception) -> None raises Exception, SystemExit:\n    raise e\n";
+        assert_eq!(raises(ok, "f"), "Exception, SystemExit");
     }
 
     #[test]
@@ -1511,8 +1536,8 @@ temper def f(s: str) -> int:
             "`TypeError` is not an exception; `raises` lists one of ArithmeticError, \
              Exception, FileNotFoundError, IndexError, IsADirectoryError, KeyError, \
              LookupError, NotADirectoryError, OSError, OverflowError, PermissionError, \
-             RecursionError, RuntimeError, UnicodeDecodeError, UnicodeError, ValueError, \
-             ZeroDivisionError"
+             RecursionError, RuntimeError, SystemExit, UnicodeDecodeError, UnicodeError, ValueError, \
+             ZeroDivisionError, re.error"
         );
         let twice = "temper def f() -> None raises ValueError, ValueError:\n    pass\n";
         assert_eq!(err(twice), "`ValueError` is listed twice in `raises`");
@@ -1688,7 +1713,7 @@ def h(n: int) -> None raises IndexError, Exception:
     #[test]
     fn a_needed_raises_exception_does_not_warn() {
         let src = "\
-temper def relay(owned e: Exception) -> None raises Exception:
+temper def relay(owned e: Exception) -> None raises Exception, SystemExit:
     raise e
 def caught(n: int) -> None raises Exception:
     try:

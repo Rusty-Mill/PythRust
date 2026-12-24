@@ -1,0 +1,10 @@
+# expect-exit: 1
+# deviation: D248: `csv.DictReader` is not supported yet; CPython has it.
+# expect-error: `csv.DictReader` is not supported
+import csv
+
+try:
+    f = open("no-such-file.csv")
+    print(list(csv.DictReader(f)))
+except OSError:
+    print("missing")

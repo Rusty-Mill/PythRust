@@ -1,0 +1,17 @@
+# expect-exit: 2
+import sys
+
+
+def run() -> int:
+    try:
+        print("work")
+        sys.exit(2)
+    finally:
+        print("cleanup")
+    return 0
+
+
+try:
+    run()
+finally:
+    print("outer")

@@ -240,9 +240,13 @@ fn run(sources: &Sources, module: &Module, types: &Types, argv: &[String]) -> Ex
     // Buffered for speed; flushed before any diagnostic so output already
     // printed precedes the error, as in CPython.
     let mut out = BufWriter::new(std::io::stdout());
-    let result = interp::run(module, types, argv, &mut out).and_then(|()| flush(&mut out));
+    let result = interp::run_status(module, types, argv, &mut out)
+        .and_then(|status| flush(&mut out).map(|()| status));
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        // The whole status goes to the OS (Windows keeps more than 8 bits,
+        // as native `pt_uncaught` does); `ExitCode` would truncate it.
+        Ok(0) => ExitCode::SUCCESS,
+        Ok(status) => std::process::exit(status),
         Err(diag) => {
             // The diagnostic is the error worth reporting; a flush failure
             // here would only repeat a broken stdout.

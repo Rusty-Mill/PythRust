@@ -1,0 +1,7 @@
+# deviation: D233: `sys.stdin` cannot be reassigned; CPython rebinds it.
+# expect-exit: 1
+# expect-error: assigning to a module's name (`sys.stdin`) is not supported yet
+import sys
+
+sys.stdin = sys.stdout
+print("done")

@@ -1,0 +1,5 @@
+# expect-exit: 1
+# deviation: D250: backreferences are not supported yet; CPython has them.
+# expect-error: `backreference` of `re` is not supported
+import re
+print(re.search("(a)\\1", "aa") is None)

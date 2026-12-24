@@ -1,0 +1,7 @@
+# expect-exit: 1
+# deviation: D250: `Match.groups` is not supported yet; CPython has it.
+# expect-error: `groups` of `re.Match` is not supported
+import re
+m = re.search("a", "a")
+if m is not None:
+    print(m.groups())

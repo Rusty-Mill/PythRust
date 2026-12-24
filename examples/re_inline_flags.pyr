@@ -1,0 +1,5 @@
+# expect-exit: 1
+# deviation: D250: inline flags are not supported yet; CPython has them.
+# expect-error: `inline flags` of `re` is not supported
+import re
+print(re.search("(?i)a", "A") is None)

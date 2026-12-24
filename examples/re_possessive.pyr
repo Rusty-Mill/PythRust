@@ -1,0 +1,5 @@
+# expect-exit: 1
+# deviation: D250: possessive quantifiers are not supported yet; CPython has them.
+# expect-error: `possessive quantifier` of `re` is not supported
+import re
+print(re.search("a*+", "a") is None)

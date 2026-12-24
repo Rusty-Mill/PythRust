@@ -42,7 +42,7 @@ pub fn parse_module(
     bindings: &[Binding],
     locals: &[LocalModule],
 ) -> Result<Module> {
-    parse_in(tokens, bindings, locals, &[], &mut Vec::new())
+    parse_in(tokens, bindings, locals, &[], &mut Vec::new(), false)
 }
 
 /// [`parse_module`], with the program's package directories, where the
@@ -55,12 +55,14 @@ fn parse_in(
     locals: &[LocalModule],
     packages: &[String],
     ready: &mut Vec<&'static str>,
+    exported: bool,
 ) -> Result<Module> {
     let mut parser = Parser::new(tokens, bindings)?;
     parser.locals = locals;
     parser.packages = packages;
     parser.ready = std::mem::take(ready);
-    let module = parser.module()?;
+    let mut module = parser.module()?;
+    collections::desugar(&mut module, &parser.collections, exported)?;
     *ready = parser.ready;
     Ok(module)
 }
@@ -86,11 +88,11 @@ pub fn parse_program(
     let mut parts: Vec<Module> = Vec::new();
     let mut ready = Vec::new();
     for unit in locals {
-        let mut module = parse_in(unit.tokens, bindings, &done, packages, &mut ready)?;
+        let mut module = parse_in(unit.tokens, bindings, &done, packages, &mut ready, true)?;
         done.push(qualify::qualify(&mut module, unit.name));
         parts.push(module);
     }
-    let mut module = parse_in(main, bindings, &done, packages, &mut ready)?;
+    let mut module = parse_in(main, bindings, &done, packages, &mut ready, false)?;
     qualify::main_name(&mut module, &parts);
     let module = qualify::link(parts, module);
     record::check_modules(&module, &done)?;
@@ -103,6 +105,7 @@ pub fn parse_stub(tokens: &[Token], name: &str) -> Result<Binding> {
     Parser::new(tokens, &[])?.stub(name)
 }
 
+mod collections;
 mod comp;
 mod depth;
 pub mod qualify;
@@ -155,6 +158,8 @@ struct Parser<'a> {
     dataclass: bool,
     /// The name `Callable` was imported under (D189), if it was.
     callable: Option<String>,
+    /// The names `from collections import` bound (D234).
+    collections: collections::Names,
     /// The lambdas lifted to hidden defs so far, in source order (D195).
     lifted: Vec<Stmt>,
     /// While a plain class's `__init__` is parsed, the field annotations
@@ -196,6 +201,7 @@ impl<'a> Parser<'a> {
             user_ordering: key::defines_ordering(tokens),
             dataclass: false,
             callable: None,
+            collections: collections::Names::default(),
             lifted: Vec::new(),
             init: None,
         })
@@ -522,6 +528,9 @@ impl<'a> Parser<'a> {
             return self.ann_assign(lhs);
         }
         let Some(op) = aug_op(self.peek()) else {
+            if let Some(exit) = exit_stmt(&lhs) {
+                return exit;
+            }
             return match self.user_ordering {
                 true => Ok(StmtKind::Expr(lhs)),
                 false => key::sort_stmt(lhs),
@@ -1166,6 +1175,8 @@ impl<'a> Parser<'a> {
         };
         self.expect(&TokenKind::RParen)?;
         check_args(&args)?;
+        let args = exit_args(&func, args);
+        let args = rx::canonical(&func, args)?;
         if let Some(template) = format_template(&func) {
             let template = template.to_string();
             let span = self.span_from(func.span);
@@ -1863,6 +1874,7 @@ mod init;
 mod key;
 mod lambda;
 mod record;
+mod rx;
 mod stubs;
 mod with;
 
@@ -1888,4 +1900,42 @@ mod tests;
 /// it, swallowing a pending exception).
 fn leaves_finally(word: &str) -> String {
     format!("`{word}` inside `finally` is not supported")
+}
+
+/// `SystemExit(None)` and `sys.exit(None)` are `SystemExit()` and
+/// `sys.exit()` (D231).
+fn exit_args(func: &Expr, args: Vec<Arg>) -> Vec<Arg> {
+    let exits = matches!(&func.kind, ExprKind::Name(n) if n == "SystemExit" || n == "sys.exit");
+    match args.as_slice() {
+        [only] if exits && only.name.is_none() && only.value.kind == ExprKind::None => Vec::new(),
+        _ => args,
+    }
+}
+
+/// The statement `sys.exit(code)`, which is `raise SystemExit(code)`
+/// (D231); `None` for any other statement.
+fn exit_stmt(stmt: &Expr) -> Option<Result<StmtKind>> {
+    let ExprKind::Call { func, args } = &stmt.kind else {
+        return None;
+    };
+    if !matches!(&func.kind, ExprKind::Name(n) if n == "sys.exit") {
+        return None;
+    }
+    if let Some(kw) = args.iter().find_map(|a| a.name.as_ref()) {
+        let msg = "`sys.exit` takes its argument by position, as `sys.exit(code)`";
+        return Some(Err(error(kw.span, msg)));
+    }
+    let class = Expr {
+        kind: ExprKind::Name("SystemExit".to_string()),
+        span: func.span,
+    };
+    let call = ExprKind::Call {
+        func: Box::new(class),
+        args: args.clone(),
+    };
+    let raised = Expr {
+        kind: call,
+        span: stmt.span,
+    };
+    Some(Ok(StmtKind::Raise(raised)))
 }

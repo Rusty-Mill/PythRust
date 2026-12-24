@@ -2,6 +2,7 @@
 //! hierarchy among them, which `except` and `raises` follow:
 //!
 //! ```text
+//! SystemExit
 //! Exception
 //! ├── ArithmeticError: OverflowError, ZeroDivisionError
 //! ├── LookupError: IndexError, KeyError
@@ -42,10 +43,13 @@ pub enum ExcKind {
     NotADirectory,
     Unicode,
     UnicodeDecode,
+    SystemExit,
+    /// `re.error` (D251): CPython 3.13's `re.PatternError`.
+    Re,
 }
 
 impl ExcKind {
-    pub const ALL: [ExcKind; 17] = [
+    pub const ALL: [ExcKind; 19] = [
         ExcKind::Value,
         ExcKind::Index,
         ExcKind::ZeroDivision,
@@ -63,10 +67,17 @@ impl ExcKind {
         ExcKind::NotADirectory,
         ExcKind::Unicode,
         ExcKind::UnicodeDecode,
+        ExcKind::SystemExit,
+        ExcKind::Re,
     ];
 
     /// The builtin exception class named `name`.
     pub fn from_name(name: &str) -> Option<ExcKind> {
+        let name = if name == "re.PatternError" {
+            "re.error"
+        } else {
+            name
+        };
         ExcKind::ALL.into_iter().find(|k| k.name() == name)
     }
 
@@ -89,13 +100,25 @@ impl ExcKind {
             ExcKind::NotADirectory => "NotADirectoryError",
             ExcKind::Unicode => "UnicodeError",
             ExcKind::UnicodeDecode => "UnicodeDecodeError",
+            ExcKind::SystemExit => "SystemExit",
+            ExcKind::Re => "re.error",
         }
     }
 
-    /// The class this one derives from; `Exception` is the root.
+    /// The name a traceback shows: `name`, but for `re.error`, which
+    /// CPython 3.13 calls `re.PatternError` (D251).
+    pub fn shown(self) -> &'static str {
+        match self {
+            ExcKind::Re => "re.PatternError",
+            k => k.name(),
+        }
+    }
+
+    /// The class this one derives from; `Exception` is a root, and so is
+    /// `SystemExit` (D230): `except Exception` does not catch it.
     pub fn base(self) -> Option<ExcKind> {
         match self {
-            ExcKind::Exception => None,
+            ExcKind::Exception | ExcKind::SystemExit => None,
             ExcKind::ZeroDivision | ExcKind::Overflow => Some(ExcKind::Arithmetic),
             ExcKind::Index | ExcKind::Key => Some(ExcKind::Lookup),
             ExcKind::Recursion => Some(ExcKind::Runtime),
@@ -109,7 +132,8 @@ impl ExcKind {
             | ExcKind::Arithmetic
             | ExcKind::Lookup
             | ExcKind::Runtime
-            | ExcKind::Os => Some(ExcKind::Exception),
+            | ExcKind::Os
+            | ExcKind::Re => Some(ExcKind::Exception),
         }
     }
 
@@ -177,8 +201,17 @@ impl Class {
     /// traceback: `E` from the main file, `a.E` from module `a` (D141).
     pub fn shown(&self) -> &str {
         match self {
-            Class::Builtin(k) => k.name(),
+            Class::Builtin(k) => k.shown(),
             Class::User(u) => u.name.strip_prefix("__main__.").unwrap_or(&u.name),
+        }
+    }
+
+    /// The name `repr` shows: the class's own, `re.PatternError` for
+    /// `re.error` (CPython shows it bare, D259).
+    pub fn repr_name(&self) -> &str {
+        match self {
+            Class::Builtin(k) => k.shown(),
+            Class::User(_) => self.name(),
         }
     }
 
@@ -297,7 +330,8 @@ mod tests {
     #[test]
     fn every_class_is_an_exception_and_itself() {
         for k in ExcKind::ALL {
-            assert!(k.is_a(k) && k.is_a(ExcKind::Exception));
+            assert!(k.is_a(k));
+            assert_eq!(k.is_a(ExcKind::Exception), k != ExcKind::SystemExit);
         }
     }
 
@@ -330,7 +364,7 @@ mod tests {
         let classes = Classes::of(&m);
         let (a, b) = (classes.get("A"), classes.get("B"));
         let codes = (a.as_ref().map(Class::code), b.as_ref().map(Class::code));
-        assert_eq!(codes, (Some(18), Some(17)));
+        assert_eq!(codes, (Some(20), Some(19)));
         assert_eq!(classes.get("KeyError"), Some(Class::Builtin(ExcKind::Key)));
         assert_eq!(classes.get("C"), None);
         assert_eq!(classes.users().count(), 2);
@@ -364,7 +398,7 @@ mod tests {
             "siblings and bases"
         );
         assert_eq!((c.builtin(), d.builtin()), (ExcKind::Key, ExcKind::Key));
-        assert_eq!(c.code(), 19);
+        assert_eq!(c.code(), 21);
     }
 
     #[test]

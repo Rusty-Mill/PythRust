@@ -1,0 +1,17 @@
+import sys
+
+
+def leave() -> None:
+    sys.exit(5)
+
+
+try:
+    try:
+        leave()
+    except Exception:
+        print("not here")
+    except ValueError:
+        print("nor here")
+except SystemExit as e:
+    print("exit", e)
+print("after")

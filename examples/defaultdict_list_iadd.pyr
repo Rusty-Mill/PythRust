@@ -1,0 +1,14 @@
+from collections import defaultdict
+
+
+def main() -> None:
+    d: defaultdict[str, list[int]] = defaultdict(list)
+    xs = d["a"]
+    d["a"] += [1]
+    d["a"] += [2, 3]
+    print(xs, d["a"], len(d))
+    d["b"] += [9]
+    print(sorted(d.items()))
+
+
+main()

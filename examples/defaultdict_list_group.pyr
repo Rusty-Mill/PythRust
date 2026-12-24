@@ -1,0 +1,24 @@
+from collections import defaultdict
+
+
+def group(words: list[str]) -> int:
+    by_len: defaultdict[int, list[str]] = defaultdict(list)
+    for w in words:
+        by_len[len(w)].append(w)
+    for n in sorted(by_len):
+        print(n, by_len[n])
+    return len(by_len)
+
+
+temper def tempered(words: list[str]) -> int:
+    by_first: defaultdict[str, list[str]] = defaultdict(list)
+    for w in words:
+        by_first[w[0]].append(w)
+    for k in sorted(by_first):
+        print(k, by_first[k])
+    return len(by_first)
+
+
+words = ["apple", "bob", "cat", "avocado", "bee", "cherry"]
+print(group(words))
+print(tempered(words))

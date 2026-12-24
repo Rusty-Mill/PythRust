@@ -47,6 +47,12 @@ pub(super) enum Value<'m> {
     Bytes(Rc<[u8]>),
     /// A file `open(p, "rb")` returned.
     File(Rc<File>),
+    /// `csv.writer(f)` (D248): rows written to `f` in a dialect.
+    CsvWriter(Rc<CsvWriter>),
+    /// A compiled `re` pattern (D251).
+    Pattern(Rc<crate::re::Pattern>),
+    /// A `re` match (D251).
+    Match(Rc<crate::re::Match>),
     /// `concurrent.futures.ThreadPoolExecutor()` (M6c). Its tasks run at
     /// `submit`, so it holds nothing.
     Executor,
@@ -164,6 +170,23 @@ impl Exc<'_> {
         }
     }
 
+    /// The exit status of an uncaught `SystemExit` (D231): no argument is
+    /// 0, an `int` its own value, a `str` goes to stderr with status 1.
+    pub fn exit_status(&self, span: Span) -> Result<i32> {
+        match &self.arg {
+            ExcArg::One(Value::Int(n)) => Ok(*n as i32),
+            ExcArg::One(Value::Str(s)) => {
+                eprintln!("{s}");
+                Ok(1)
+            }
+            ExcArg::None => Ok(0),
+            _ => Err(rt_err(
+                span,
+                "internal: a `SystemExit` of this argument".to_string(),
+            )),
+        }
+    }
+
     /// The last line CPython prints for an uncaught exception:
     /// `ValueError: bad`, or only the name when the message is empty.
     pub fn uncaught(&self, span: Span) -> Result<String> {
@@ -198,6 +221,14 @@ pub(super) struct Func<'m> {
 #[derive(Debug)]
 pub(super) struct File {
     pub file: RefCell<crate::textio::File>,
+}
+
+/// A csv writer: it holds the file it writes to, so the file stays open
+/// as long as it does.
+#[derive(Debug)]
+pub(super) struct CsvWriter {
+    pub file: Rc<File>,
+    pub dialect: crate::csv::Dialect,
 }
 
 /// An `int` or `float` operand. `bool` counts as `int`, as in Python.
@@ -260,6 +291,9 @@ impl<'m> Value<'m> {
             | Value::Method(_)
             | Value::Exc(_)
             | Value::File(_)
+            | Value::CsvWriter(_)
+            | Value::Pattern(_)
+            | Value::Match(_)
             | Value::Executor
             | Value::Future(_)
             | Value::Results(_)
@@ -293,6 +327,9 @@ impl<'m> Value<'m> {
             Value::Exc(e) => e.kind.builtin().name(),
             Value::Bytes(_) => "bytes",
             Value::File(f) => f.file.borrow().kind().qualified(),
+            Value::CsvWriter(_) => crate::stdlib::Kind::CsvWriter.qualified(),
+            Value::Pattern(_) => "re.Pattern",
+            Value::Match(_) => "re.Match",
             Value::Executor => "ThreadPoolExecutor",
             Value::Future(_) => "Future",
             Value::Results(_) => "generator",
@@ -534,6 +571,9 @@ fn eq_at<'m>(a: &Value<'m>, b: &Value<'m>, depth: usize, span: Span) -> Result<b
         (Value::Exc(x), Value::Exc(y)) => Rc::ptr_eq(x, y),
         (Value::Bytes(x), Value::Bytes(y)) => x == y,
         (Value::File(x), Value::File(y)) => Rc::ptr_eq(x, y),
+        (Value::CsvWriter(x), Value::CsvWriter(y)) => Rc::ptr_eq(x, y),
+        (Value::Pattern(x), Value::Pattern(y)) => Rc::ptr_eq(x, y),
+        (Value::Match(x), Value::Match(y)) => Rc::ptr_eq(x, y),
         (Value::Future(x), Value::Future(y)) => Rc::ptr_eq(x, y),
         (Value::Results(x), Value::Results(y)) => Rc::ptr_eq(x, y),
         (Value::Record(x), Value::Record(y)) if Rc::ptr_eq(x, y) => true,
@@ -796,7 +836,7 @@ fn write_repr<'m>(
         }
         Value::Exc(e) => {
             enter_repr(&mut cx.active, Rc::as_ptr(e).cast::<()>(), span)?;
-            out.push_str(e.kind.name());
+            out.push_str(e.kind.repr_name());
             out.push('(');
             match &e.arg {
                 ExcArg::None => {}
@@ -817,6 +857,9 @@ fn write_repr<'m>(
         Value::Str(s) => str_repr(s),
         Value::Bytes(b) => bytes_repr(b),
         Value::File(f) => f.file.borrow().repr(str_repr),
+        Value::CsvWriter(_) => "<_csv.writer object>".to_string(),
+        Value::Pattern(p) => p.repr(str_repr),
+        Value::Match(m) => m.repr(str_repr),
         // Never shown: inference refuses passing one to `print` or `str`.
         Value::Executor | Value::Future(_) | Value::Results(_) => {
             format!("<{}>", v.type_name())

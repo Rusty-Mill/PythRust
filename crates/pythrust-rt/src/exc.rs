@@ -25,7 +25,7 @@ use crate::str::{self as pstr, PtStr};
 
 /// The builtin exception classes, by kind code (the compiler's
 /// `ExcKind::ALL`).
-const NAMES: [&str; 17] = [
+const NAMES: [&str; 19] = [
     "ValueError",
     "IndexError",
     "ZeroDivisionError",
@@ -43,6 +43,8 @@ const NAMES: [&str; 17] = [
     "NotADirectoryError",
     "UnicodeError",
     "UnicodeDecodeError",
+    "SystemExit",
+    "re.PatternError",
 ];
 
 /// How many builtin classes there are: a program's own classes' codes
@@ -65,10 +67,19 @@ pub(crate) const NOT_A_DIRECTORY: u8 = 14;
 /// The kind code of `UnicodeDecodeError` (D93).
 pub(crate) const UNICODE_DECODE: u8 = 16;
 
+/// The kind code of `SystemExit` (D230).
+pub(crate) const SYSTEM_EXIT: u8 = 17;
+
+/// The kind code of `re.error` (D251).
+pub(crate) const RE_ERROR: u8 = 18;
+
+/// The kind code of `IndexError`.
+pub(crate) const INDEX_ERROR: u8 = 1;
+
 /// The descriptors of an exception holding a string, by kind code.
-const WITH_MESSAGE: [&[u8]; 17] = [
+const WITH_MESSAGE: [&[u8]; 19] = [
     b"x0s", b"x1s", b"x2s", b"x3s", b"x4s", b"x5s", b"x6s", b"x7s", b"x8s", b"x9s", b"x:s", b"x;s",
-    b"x<s", b"x=s", b"x>s", b"x?s", b"x@s",
+    b"x<s", b"x=s", b"x>s", b"x?s", b"x@s", b"xAs", b"xBs",
 ];
 
 /// The descriptors of an `OSError` the runtime raised, by kind code
@@ -390,11 +401,32 @@ pub extern "C" fn pt_unstash() -> *mut PtSeq {
         .map_or(std::ptr::null_mut(), |p| p.exc as *mut PtSeq)
 }
 
+/// The exit status when the pending exception is a `SystemExit`, after
+/// writing a `str` argument to stderr (D231): such an exit prints no
+/// diagnostic.
+fn system_exit() -> Option<i32> {
+    PENDING.with_borrow(|slot| {
+        let e = slot.as_ref()?.exc as u64;
+        if seq::exc_kind(e) != SYSTEM_EXIT {
+            return None;
+        }
+        let (status, message) = seq::exit_of(e);
+        if let Some(m) = message {
+            let _ = writeln!(io::stderr(), "{m}");
+        }
+        Some(status)
+    })
+}
+
 /// Ends the program with the pending exception, as an uncaught one:
-/// flushes stdout, prints its diagnostic to stderr, exits 1.
+/// flushes stdout, prints its diagnostic to stderr, exits 1; a
+/// `SystemExit` exits with its status and prints none.
 #[unsafe(no_mangle)]
 pub extern "C" fn pt_uncaught() -> ! {
     crate::flush();
+    if let Some(status) = system_exit() {
+        std::process::exit(status);
+    }
     PENDING.with_borrow(|slot| {
         let Some(p) = slot.as_ref() else { return };
         let line = uncaught_line(p.exc as u64);
@@ -616,9 +648,30 @@ mod tests {
     }
 
     #[test]
+    fn a_system_exit_ends_with_its_argument() {
+        // SAFETY: as above; each object is live until its last dec.
+        unsafe {
+            let none = seq::pt_seq_new(b"xA".as_ptr(), 2, 0);
+            assert_eq!(seq::exit_of(none as u64), (0, None));
+            let int = seq::pt_seq_new(b"xAi".as_ptr(), 3, 1);
+            seq::pt_seq_push(int, (-1_i64) as u64);
+            assert_eq!(seq::exit_of(int as u64), (-1, None));
+            let s = pstr::into_ptr(PtStr::new("usage".into()));
+            let text = seq::pt_seq_new(WITH_MESSAGE[17].as_ptr(), 3, 1);
+            seq::pt_seq_push(text, s as u64);
+            assert_eq!(seq::exit_of(text as u64), (1, Some("usage".to_string())));
+            assert_eq!(seq::exc_kind(text as u64), SYSTEM_EXIT);
+            for e in [none, int, text] {
+                seq::pt_seq_dec(e);
+            }
+            pstr::pt_str_dec(s);
+        }
+    }
+
+    #[test]
     fn a_programs_own_class_has_its_names_and_its_bases_message() {
-        // `Missing(KeyError)` from module `a`, code 17 (`A`), holding `'k'`.
-        let desc: &[u8] = b"xA9\x09a.Missing\x07Missings";
+        // `Missing(KeyError)` from module `a`, code 19 (`C`), holding `'k'`.
+        let desc: &[u8] = b"xC9\x09a.Missing\x07Missings";
         // SAFETY: as above; each object is live until its last dec.
         unsafe {
             let s = pstr::into_ptr(PtStr::new("k · é".into()));
@@ -630,10 +683,10 @@ mod tests {
             assert_eq!(pstr::borrow(text).text(), "'k · é'");
             pstr::pt_str_dec(text);
             set_pending(e, b"", b"");
-            assert_eq!(pt_pending_is(1 << 17), 1);
+            assert_eq!(pt_pending_is(1 << 19), 1);
             assert_eq!(pt_pending_is(1 << KEY_ERROR), 0);
             seq::pt_seq_dec(pt_catch());
-            let bare = seq::pt_seq_new(b"xB0\x01E\x01E".as_ptr(), 7, 0);
+            let bare = seq::pt_seq_new(b"xD0\x01E\x01E".as_ptr(), 7, 0);
             assert_eq!(uncaught_line(bare as u64), "E");
             seq::pt_seq_dec(bare);
         }

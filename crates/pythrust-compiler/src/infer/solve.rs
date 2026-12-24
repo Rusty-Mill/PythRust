@@ -38,6 +38,9 @@ pub(super) enum Need {
     },
     /// `len(x)`.
     Len(Type),
+    /// The loop a `Counter(it)` became counts what `it` iterates; a
+    /// dict's counts would be copied by CPython, not counted (D236).
+    NotDict(Type),
     /// Iterating `iterable` yields `elem` (`in`, the builtins that read
     /// an iterable).
     Iter {
@@ -77,6 +80,8 @@ pub(super) enum Need {
     /// A dict key or set element type: `int`, `str`, `bool`, `None`, or
     /// a tuple or optional of them.
     Hashable(Type),
+    /// The argument of `SystemExit` (D230): an `int` or a `str`.
+    ExitArg(Type),
     /// A value `print` or `str` shows; `nested` inside a container's or a
     /// record's printed form, which shows its `__repr__` (D147).
     Printable {
@@ -252,6 +257,7 @@ pub(super) fn rename(s: &Subst, need: &Need, map: &HashMap<TypeVar, Type>) -> Ne
             right: r(right),
         },
         Need::Len(t) => Need::Len(r(t)),
+        Need::NotDict(t) => Need::NotDict(r(t)),
         Need::Iter { iterable, elem } => Need::Iter {
             iterable: r(iterable),
             elem: r(elem),
@@ -284,6 +290,7 @@ pub(super) fn rename(s: &Subst, need: &Need, map: &HashMap<TypeVar, Type>) -> Ne
         },
         Need::SliceBound(t) => Need::SliceBound(r(t)),
         Need::Hashable(t) => Need::Hashable(r(t)),
+        Need::ExitArg(t) => Need::ExitArg(r(t)),
         Need::Printable { value, nested } => Need::Printable {
             value: r(value),
             nested: *nested,
@@ -345,8 +352,10 @@ fn need_types(need: &Need) -> Vec<&Type> {
         Need::Negate { operand, out } => vec![operand, out],
         Need::Equal { left, right } | Need::Order { left, right } => vec![left, right],
         Need::Len(t)
+        | Need::NotDict(t)
         | Need::SliceBound(t)
         | Need::Hashable(t)
+        | Need::ExitArg(t)
         | Need::Printable { value: t, .. }
         | Need::Format { value: t, .. }
         | Need::Comparable(t)
@@ -383,6 +392,7 @@ fn step(s: &mut Subst, records: &HashMap<String, Record>, c: &Constraint) -> Res
         Need::Equal { left, right } => equal(s, c, left, right),
         Need::Order { left, right } => order(s, c, left, right),
         Need::Len(t) => len(s, c, t),
+        Need::NotDict(t) => not_dict(s, c, t),
         Need::SliceBound(t) => slice_bound(s, c, t),
         Need::Iter { iterable, elem } => iter(s, c, iterable, elem),
         Need::Loop { iterable, elem } => match known(s, iterable) {
@@ -399,6 +409,7 @@ fn step(s: &mut Subst, records: &HashMap<String, Record>, c: &Constraint) -> Res
         Need::Slice { value, bounds, out } => slice_of(s, c, value, bounds, out),
         Need::Unpack { value, elems } => unpack(s, c, value, elems),
         Need::Hashable(t) => hashable(s, records, c, t),
+        Need::ExitArg(t) => exit_arg(s, c, t),
         Need::Printable { value, nested } => printable(s, records, c, value, *nested),
         Need::Format { value, conv, spec } => format_field(s, c, value, *conv, spec),
         Need::Comparable(t) => comparable(s, c, t),
@@ -584,6 +595,9 @@ fn method(
                 .map_err(|m| error(c, m))?;
             if sig.text {
                 expect(s, c, &Type::Str, &data)?;
+            }
+            if sig.csv {
+                expect(s, c, &Type::List(Box::new(Type::Str)), &data)?;
             }
             if let (Some(param), Some(arg)) = (sig.param, args.first()) {
                 expect(s, c, &param, arg)?;
@@ -905,6 +919,18 @@ fn len(s: &mut Subst, c: &Constraint, t: &Type) -> Result<Step> {
     Err(error(c, msg))
 }
 
+/// [`Need::NotDict`].
+fn not_dict(s: &mut Subst, c: &Constraint, t: &Type) -> Result<Step> {
+    match known(s, t) {
+        None => Ok(Step::Waiting),
+        Some(Type::Dict(..)) => {
+            let msg = "`Counter` of a dict is not supported yet; build it from a list";
+            Err(error(c, msg.to_string()))
+        }
+        Some(_) => Ok(Step::Done(vec![])),
+    }
+}
+
 /// A text reader's lines are `str`s (D91); other files have none to
 /// read.
 fn lines(s: &mut Subst, c: &Constraint, writes: bool, data: &Type, elem: &Type) -> Result<Step> {
@@ -1106,6 +1132,18 @@ fn unpack(s: &mut Subst, c: &Constraint, value: &Type, elems: &[Type]) -> Result
         .iter()
         .try_for_each(|target| expect(s, c, target, &item))?;
     Ok(Step::Done(vec![]))
+}
+
+/// `SystemExit`'s argument is an `int` or a `str` (D230).
+fn exit_arg(s: &mut Subst, c: &Constraint, t: &Type) -> Result<Step> {
+    match known(s, t) {
+        None => Ok(Step::Waiting),
+        Some(Type::Int | Type::Str) => Ok(Step::Done(vec![])),
+        Some(_) => Err(error(
+            c,
+            "`SystemExit` takes an int, a str or None".to_string(),
+        )),
+    }
 }
 
 /// The dict key and set element types, for messages.

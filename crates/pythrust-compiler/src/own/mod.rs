@@ -414,6 +414,8 @@ fn source_in(program: &Program, ty: Ty, open: &mut Vec<Ty>) -> Type {
         Ty::Range => Type::Range,
         Ty::Exc => Type::Exception,
         Ty::Bytes => Type::Bytes,
+        Ty::Pattern => Type::Pattern,
+        Ty::Match => Type::Match,
         // The mode is lost; only the kind of value counts here.
         Ty::File(kind) => Type::file(kind),
         // Only `build` makes these, and the analyses never see its IR.

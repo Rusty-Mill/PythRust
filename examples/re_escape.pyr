@@ -1,0 +1,5 @@
+# expect-exit: 1
+# deviation: D250: `re.escape` is not supported yet; CPython has it.
+# expect-error: `re.escape` is not supported
+import re
+print(re.escape("a.b"))

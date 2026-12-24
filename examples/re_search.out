@@ -1,0 +1,13 @@
+bbb 2 5 (2, 5)
+no match
+aa 0 2 (0, 2)
+no match
+aabbbcc 0 7 (0, 7)
+no match
+ 0 0 (0, 0)
+joe@site.com joe site (5, 8) 9 13
+None b -1 (-1, -1) (0, 1)
+group 1 took no part
+2027 12 24
+True True
+True True

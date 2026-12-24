@@ -1,0 +1,9 @@
+3 ['name', 'note', 'qty']
+3 ['widget', 'red, large', '3']
+3 ['gadget "pro"', 'line one\nline two', '4']
+3 ['', '', '']
+0 []
+3 ['last', 'é ü 東京', '5']
+[['x', 'y'], ['1', '2']]
+12
+[['a', 'b'], ['1', 'unterminated\nmore']]

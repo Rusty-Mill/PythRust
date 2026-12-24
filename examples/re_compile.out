@@ -1,0 +1,16 @@
+['Hello', 'WORLD']
+_ _ 1
+['1', '2', '3']
+Ab (2, 4)
+True True
+True
+True
+True True
+True
+['héllo_wörld', '9']
+['١٢٣', '4']
+[' \u2003\n']
+['-+'] ['ab']
+<re.Match object; span=(0, 3), match='ééé'>
+re.compile('a+') re.compile('a+', re.IGNORECASE)
+4

@@ -270,7 +270,7 @@ The second real app (card #1148, Nano 2026-11-03), after step 1b: `apps/logsum/l
   2. Adjacent string literals in parentheses (`(f"a" f"b")`): a parse error, so a long report line is built with `+` (#1918).
   3. `collections.defaultdict`/`Counter`: four parallel dicts and an if/else per key stand where one `defaultdict` would (#1917); a per-key record also waits for step 5.
   4. `str.partition`, `isdigit`, `ljust`, `rjust`, `zfill`, `round`, `divmod`, found by probing (#1918); `os.environ`, `statistics`, `datetime`, `argparse` (#1919).
-  5. `csv` and `re` (#1916). Quoted fields are the main limit of this first cut: a field with a comma splits in two, so logsum is for plain comma-separated data until the `csv` module exists.
+  5. `csv` and `re` (#1916). Quoted fields are the main limit of this first cut: a field with a comma splits in two, so logsum is for plain comma-separated data until the `csv` module exists. `csv` is done (`csv.reader` and `csv.writer`, D247-D256, [grammar](grammar.md#notes)); `re` is done too (`re.compile`, `search`, `match`, `fullmatch`, `sub`, `split`, `findall`, D250-D252, D259, [grammar](grammar.md#notes)); raw strings, `finditer`, groups' names and the other flags are follow-ups. Moving logsum onto `csv` is a separate card.
 - What worked unchanged: f-strings with width, alignment and float specs on non-ASCII text, `with open` and `for line in f`, `str.split`/`strip`, `int` with a caught `ValueError`, `dict`, `sorted`, `sys.argv`, `run` and `build` agreeing.
 
 ## Post-M6 step 5: mutable classes
@@ -301,5 +301,5 @@ Nano's post-M6 order (2026-11-03), step 6: `key=`, lambda, closures. Decisions D
 Placed beside Nano's post-M6 steps 2-7 (D229); independent of them.
 
 - [x] *`sys.stdout`/`sys.stderr` and `print(file=)` (#1915 A, D229, D232).*
-- [ ] *`SystemExit` and `sys.exit` (#1915 B, D230, D231).*
-- [ ] *`sys.stdin` (#1915 C, D233).*
+- [x] *`SystemExit` and `sys.exit` (#1915 B, D230, D231).*
+- [x] *`sys.stdin` (#1915 C, D233).* A text reader in `check`, `run` and `build`: `read()`, `readline()` and `for line in sys.stdin`, with newlines as CPython's per platform (as written off Windows, universal on Windows). Corpus `sys_stdin_read`, `sys_stdin_readline`, `sys_stdin_lines`, `sys_stdin_empty`, `sys_stdin_bad_utf8`, `sys_stdin_alias_close`, `sys_stdin_close_imported`, `sys_stdin_close_argument`, `sys_stream_close_alias`, named errors `sys_stdin_buffer_unsupported`, `sys_stdin_close`, `sys_stdin_assign`, `sys_stdin_task`; the harness gains `# stdin:` and `sys_stdin_newlines_match_cpython` compares the newline handling on each platform.

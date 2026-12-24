@@ -1203,7 +1203,7 @@ fn strings_stay_outside_the_alias_checks() {
 
 #[test]
 fn a_tempered_function_keeping_an_exception_writes_owned() {
-    let src = "kept: list[Exception] = []\ntemper def keep(e: Exception) -> None:\n    kept.append(e)\ntemper def again(e: Exception) -> None raises Exception:\n    raise e\ntemper def show(e: Exception) -> None:\n    print(e)\ntry:\n    raise ValueError(\"a\")\nexcept ValueError as e:\n    keep(e)\n    show(e)\n    again(e)\n";
+    let src = "kept: list[Exception] = []\ntemper def keep(e: Exception) -> None:\n    kept.append(e)\ntemper def again(e: Exception) -> None raises Exception, SystemExit:\n    raise e\ntemper def show(e: Exception) -> None:\n    print(e)\ntry:\n    raise ValueError(\"a\")\nexcept ValueError as e:\n    keep(e)\n    show(e)\n    again(e)\n";
     assert_eq!(
         mode_err(src),
         (

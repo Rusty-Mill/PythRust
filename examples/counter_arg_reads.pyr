@@ -1,0 +1,16 @@
+from collections import Counter, defaultdict
+
+
+def main() -> None:
+    d: defaultdict[str, int] = defaultdict(int)
+    c = Counter([d["missing"], d["x"] + 1, d["x"]])
+    print(len(d), sorted(c.items()))
+    r = Counter("abb")
+    r = Counter(list(r))
+    print(r.most_common())
+    s = Counter("xyz")
+    s = Counter(sorted(s))
+    print(s.most_common())
+
+
+main()

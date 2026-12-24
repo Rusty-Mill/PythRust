@@ -521,11 +521,13 @@ impl<'a> Cx<'a> {
 /// The kind of a file, written or not, that holds `held`, `str` or
 /// `bytes` (D99).
 fn file_kind(writes: bool, held: Ty) -> Kind {
-    match (held == Ty::Str, writes) {
-        (true, false) => Kind::TextReader,
-        (true, true) => Kind::TextWriter,
-        (false, false) => Kind::BytesReader,
-        (false, true) => Kind::BytesWriter,
+    match (held, writes) {
+        (Ty::Str, false) => Kind::TextReader,
+        (Ty::Str, true) => Kind::TextWriter,
+        // A csv writer holds `list[str]` rows (D248).
+        (Ty::List(_), true) => Kind::CsvWriter,
+        (_, false) => Kind::BytesReader,
+        (_, true) => Kind::BytesWriter,
     }
 }
 
@@ -567,7 +569,12 @@ fn is_closed(t: &Type, subst: &Subst) -> bool {
         Type::Func(ps, r) => ps.iter().all(|t| is_closed(t, subst)) && is_closed(r, subst),
         Type::Int | Type::Float | Type::Str | Type::Bool | Type::None | Type::Range => true,
         Type::File(_, data) => is_closed(data, subst),
-        Type::Exception | Type::Bytes | Type::Executor | Type::Record(_) => true,
+        Type::Exception
+        | Type::Bytes
+        | Type::Pattern
+        | Type::Match
+        | Type::Executor
+        | Type::Record(_) => true,
     }
 }
 
@@ -603,6 +610,8 @@ fn settle(t: &Type, subst: &Subst, bound: &Subst, seqs: &mut types::SeqTypes) ->
         }
         Type::Exception => Ty::Exc,
         Type::Bytes => Ty::Bytes,
+        Type::Pattern => Ty::Pattern,
+        Type::Match => Ty::Match,
         Type::File(writes, data) => Ty::File(file_kind(*writes, settle(data, subst, bound, seqs))),
         // `settle` cannot fail: a record's fields are closed (D135), so
         // only an unknown record, which inference rules out, gives `None`.
@@ -688,9 +697,14 @@ fn bind(t: &Type, ty: Ty, seqs: &types::SeqTypes, subst: &mut Subst) -> bool {
         | (Type::Range, Ty::Range)
         | (Type::Exception, Ty::Exc)
         | (Type::Bytes, Ty::Bytes)
+        | (Type::Pattern, Ty::Pattern)
+        | (Type::Match, Ty::Match)
         | (Type::Executor, Ty::None) => true,
         (Type::Record(name), Ty::Record(_) | Ty::Obj(_)) => {
             seqs.record_name(ty).is_some_and(|n| n == name.as_str())
+        }
+        (Type::File(writes, data), Ty::File(Kind::CsvWriter)) => {
+            *writes && matches!(**data, Type::Var(_) | Type::List(_))
         }
         (Type::File(writes, data), Ty::File(kind)) => {
             let held = match kind.is_text() {
@@ -1154,6 +1168,8 @@ fn concrete(t: &Type, subst: &Subst, seqs: &mut types::SeqTypes, span: Span) -> 
         }
         Type::Exception => Ok(Ty::Exc),
         Type::Bytes => Ok(Ty::Bytes),
+        Type::Pattern => Ok(Ty::Pattern),
+        Type::Match => Ok(Ty::Match),
         Type::File(writes, data) => {
             let held = concrete(data, subst, seqs, span)?;
             Ok(Ty::File(file_kind(*writes, held)))

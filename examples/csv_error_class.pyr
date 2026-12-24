@@ -1,0 +1,12 @@
+# expect-exit: 1
+# deviation: D256: `csv.Error` is not supported yet; CPython has it.
+# expect-error: `csv.Error` is not supported
+import csv
+
+try:
+    f = open("no-such-file.csv")
+    rows = csv.reader(f)
+except csv.Error:
+    print("csv error")
+except OSError:
+    print("missing")

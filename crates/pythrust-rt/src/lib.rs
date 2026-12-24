@@ -23,6 +23,7 @@
 #![deny(unsafe_code)]
 
 pub mod abi;
+pub mod csv;
 pub mod exc;
 pub mod fmt;
 pub mod fsum;
@@ -31,6 +32,9 @@ pub mod num;
 pub mod obj;
 pub mod os;
 pub mod range;
+pub mod re;
+pub mod re_parse;
+pub mod rx;
 pub mod seq;
 mod sha256;
 pub mod slice;

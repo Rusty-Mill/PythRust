@@ -1,0 +1,14 @@
+a b c
+world hello
+a<1>b<2><2>
+xxa
+xaa
+aaa
+[a|b] [a|]
+-a-b--d-
+-a--c-
+-a-b-c-
+True
+\.
+[][][] [][]b[] <><>
+--b- <><a><><a><>

@@ -1,0 +1,14 @@
+from collections import Counter
+
+
+def main() -> None:
+    c = Counter("aab")
+    del c["zzz"]
+    print(len(c))
+    del c["a"]
+    print(sorted(c.items()), len(c))
+    del c["a"]
+    print(len(c))
+
+
+main()

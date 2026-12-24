@@ -1,0 +1,5 @@
+# expect-exit: 1
+# deviation: D250: `re.finditer` is not supported yet; CPython has it.
+# expect-error: `re.finditer` is not supported
+import re
+print(re.finditer("a", "aa"))

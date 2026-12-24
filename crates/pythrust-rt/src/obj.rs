@@ -14,8 +14,10 @@
 use crate::sync::Count;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
+use crate::csv::{self, Dialect};
 use crate::exc::{UNICODE_DECODE, VALUE_ERROR};
 use crate::os::{site, Site};
+use crate::re::{Match as ReMatch, Pattern};
 use crate::sha256;
 use crate::str::{self as pstr, PtStr};
 use crate::textio::{self, Data, FileError, Mode};
@@ -24,15 +26,22 @@ use crate::textio::{self, Data, FileError, Mode};
 #[derive(Debug)]
 pub struct PtObj {
     pub(crate) rc: Count,
-    obj: Obj,
+    pub(crate) obj: Obj,
 }
 
 #[derive(Debug)]
-enum Obj {
+pub(crate) enum Obj {
     Bytes(Box<[u8]>),
     /// A file; [`WRITERS`] holds a weak reference to a writer. No file
     /// reaches a task (D97), so its lock is never contended.
     File(Arc<Mutex<textio::File>>),
+    /// `csv.writer(f)` (D248): a reference to the file it writes rows to
+    /// and the dialect it formats them in. The file lives as long as it.
+    Csv(Arc<Mutex<textio::File>>, Dialect),
+    /// A compiled `re` pattern (D251): immutable.
+    Pattern(Pattern),
+    /// A `re` match (D251): immutable.
+    Match(ReMatch),
 }
 
 /// The files opened for writing, flushed by every exit (D98). Entries
@@ -54,7 +63,7 @@ pub(crate) fn flush_files() {
     }
 }
 
-fn into_ptr(obj: Obj) -> *mut PtObj {
+pub(crate) fn into_ptr(obj: Obj) -> *mut PtObj {
     crate::live_inc();
     Box::into_raw(Box::new(PtObj {
         rc: Count::new(),
@@ -119,6 +128,9 @@ impl PtObj {
         match &self.obj {
             Obj::Bytes(data) => bytes_repr(data),
             Obj::File(f) => lock(f).repr(pstr::repr),
+            Obj::Csv(..) => "<_csv.writer object>".to_string(),
+            Obj::Pattern(p) => p.repr(pstr::repr),
+            Obj::Match(m) => m.repr(pstr::repr),
         }
     }
 
@@ -134,14 +146,22 @@ impl PtObj {
     pub(crate) fn bytes(&self) -> Option<&[u8]> {
         match &self.obj {
             Obj::Bytes(data) => Some(data),
-            Obj::File(_) => None,
+            Obj::File(_) | Obj::Csv(..) | Obj::Pattern(_) | Obj::Match(_) => None,
         }
     }
 
     fn len(&self) -> usize {
         match &self.obj {
             Obj::Bytes(data) => data.len(),
-            Obj::File(_) => 0,
+            Obj::File(_) | Obj::Csv(..) | Obj::Pattern(_) | Obj::Match(_) => 0,
+        }
+    }
+
+    /// The file a file object is, or a csv writer writes to.
+    fn file(&self) -> Option<&Arc<Mutex<textio::File>>> {
+        match &self.obj {
+            Obj::File(f) | Obj::Csv(f, _) => Some(f),
+            Obj::Bytes(_) | Obj::Pattern(_) | Obj::Match(_) => None,
         }
     }
 }
@@ -161,11 +181,16 @@ fn on_file<T>(
     at: Site,
     op: impl FnOnce(&mut textio::File) -> Result<T, FileError>,
 ) -> Option<T> {
-    let Obj::File(file) = &f.obj else {
+    let Some(file) = f.file() else {
         at.raise_text(VALUE_ERROR, "I/O operation on closed file.".to_string());
         return None;
     };
-    match op(&mut lock(file)) {
+    on_result(at, op(&mut lock(file)))
+}
+
+/// `r`'s value, or `None` with its failure pending at `at`.
+fn on_result<T>(at: Site, r: Result<T, FileError>) -> Option<T> {
+    match r {
         Ok(v) => Some(v),
         Err(FileError::Os(e)) => {
             at.raise(&e, None);
@@ -335,12 +360,15 @@ impl std::io::Write for Stdout {
     }
 }
 
-/// `sys.stderr` (`err` nonzero) or `sys.stdout`: a new text writer.
+/// `sys.stdout` (0) or `sys.stderr` (1), a new text writer, or `sys.stdin`
+/// (2), a new text reader.
 #[unsafe(no_mangle)]
-pub extern "C" fn pt_std_stream(err: u8) -> *mut PtObj {
-    into_ptr(Obj::File(Arc::new(Mutex::new(textio::File::std_stream(
-        err != 0,
-    )))))
+pub extern "C" fn pt_std_stream(which: u8) -> *mut PtObj {
+    let file = match which {
+        2 => textio::File::std_in(),
+        _ => textio::File::std_stream(which != 0),
+    };
+    into_ptr(Obj::File(Arc::new(Mutex::new(file))))
 }
 
 /// The arguments of a file method: the file and the site of the call.
@@ -506,7 +534,157 @@ pub unsafe extern "C" fn pt_file_close(
 ) {
     // SAFETY: guaranteed by the caller.
     let (f, at) = unsafe { file_site(f, head, head_len, tail, tail_len) };
-    on_file(f, at, |file| file.close().map_err(FileError::Os));
+    on_file(f, at, |file| file.close());
+}
+
+/// The dialect of one-character strings `delim` and `quote`; inference
+/// checked both are literals of one character.
+///
+/// # Safety
+///
+/// `delim` and `quote` are live strings.
+unsafe fn dialect(delim: *const PtStr, quote: *const PtStr) -> Dialect {
+    // SAFETY: guaranteed by the caller.
+    let (delim, quote) = unsafe { (pstr::borrow(delim).text(), pstr::borrow(quote).text()) };
+    let Dialect {
+        delimiter,
+        quote: q,
+    } = Dialect::default();
+    Dialect {
+        delimiter: delim.chars().next().unwrap_or(delimiter),
+        quote: quote.chars().next().unwrap_or(q),
+    }
+}
+
+/// `csv.reader(f)`'s rows: the text it read, parsed (D248). A new
+/// `list[list[str]]` of type `desc`.
+///
+/// # Safety
+///
+/// `text`, `delim` and `quote` are live strings; `desc` points to `len`
+/// bytes of the compiler's descriptor of `list[list[str]]`, living for
+/// the whole program.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_csv_rows(
+    text: *const PtStr,
+    delim: *const PtStr,
+    quote: *const PtStr,
+    desc: *const u8,
+    len: usize,
+) -> *mut crate::seq::PtSeq {
+    // SAFETY: guaranteed by the caller.
+    let (text, d, desc) = unsafe {
+        (
+            pstr::borrow(text).text(),
+            dialect(delim, quote),
+            std::slice::from_raw_parts(desc, len),
+        )
+    };
+    let Some(inner) = desc.get(1..) else {
+        return std::ptr::null_mut();
+    };
+    let rows = csv::parse(text, d)
+        .into_iter()
+        .map(|row| {
+            let fields = row
+                .into_iter()
+                .map(|f| pstr::into_ptr(PtStr::new(f.into_boxed_str())) as u64)
+                .collect();
+            crate::seq::new_seq(inner, fields) as u64
+        })
+        .collect();
+    crate::seq::new_seq(desc, rows)
+}
+
+/// `csv.writer(f)`: a new writer of rows to file `f`.
+///
+/// # Safety
+///
+/// `f` is a live file; `delim` and `quote` are live strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_csv_writer(
+    f: *const PtObj,
+    delim: *const PtStr,
+    quote: *const PtStr,
+) -> *mut PtObj {
+    // SAFETY: guaranteed by the caller.
+    let (f, d) = unsafe { (borrow(f), dialect(delim, quote)) };
+    match f.file() {
+        Some(file) => into_ptr(Obj::Csv(Arc::clone(file), d)),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Writes each row of `rows` through `w`, stopping at the first failure,
+/// which is left pending at `at`. How many code points it wrote.
+fn write_rows<'a>(w: &PtObj, at: Site, rows: impl Iterator<Item = &'a crate::seq::PtSeq>) -> usize {
+    let Obj::Csv(file, d) = &w.obj else {
+        return 0;
+    };
+    let mut written = 0;
+    for row in rows {
+        let items = row.items.borrow();
+        // SAFETY: each item of a `list[str]` is a live string.
+        let fields: Vec<&str> = items
+            .iter()
+            .map(|&p| unsafe { pstr::borrow(p as *const PtStr) }.text())
+            .collect();
+        let line = csv::format_row(&fields, *d);
+        let wrote = lock(file).write_text_with(&line, &mut Stdout);
+        match on_result(at, wrote) {
+            Some(n) => written += n,
+            None => break,
+        }
+    }
+    written
+}
+
+/// `w.writerow(row)` of a csv writer: how many code points it wrote, with
+/// an exception pending on a failed write.
+///
+/// # Safety
+///
+/// `w` is a live csv writer and `row` a live `list[str]`; the site's words
+/// as for [`file_site`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_csv_writerow(
+    w: *const PtObj,
+    row: *const crate::seq::PtSeq,
+    head: *const u8,
+    head_len: usize,
+    tail: *const u8,
+    tail_len: usize,
+) -> i64 {
+    // SAFETY: guaranteed by the caller.
+    let ((w, at), row) = unsafe { (file_site(w, head, head_len, tail, tail_len), &*row) };
+    let n = write_rows(w, at, std::iter::once(row));
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+/// `w.writerows(rows)` of a csv writer, with an exception pending on a
+/// failed write.
+///
+/// # Safety
+///
+/// `w` is a live csv writer and `rows` a live `list[list[str]]`; the site's
+/// words as for [`file_site`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_csv_writerows(
+    w: *const PtObj,
+    rows: *const crate::seq::PtSeq,
+    head: *const u8,
+    head_len: usize,
+    tail: *const u8,
+    tail_len: usize,
+) {
+    // SAFETY: guaranteed by the caller.
+    let ((w, at), rows) = unsafe { (file_site(w, head, head_len, tail, tail_len), &*rows) };
+    let items = rows.items.borrow();
+    // SAFETY: each item of a `list[list[str]]` is a live `list[str]`.
+    let rows = items
+        .iter()
+        .map(|&p| unsafe { &*(p as *const crate::seq::PtSeq) });
+    write_rows(w, at, rows);
 }
 
 /// `hashlib.sha256(b).hexdigest()` of bytes `b`: a new string.
@@ -519,7 +697,7 @@ pub unsafe extern "C" fn pt_sha256_hex(b: *const PtObj) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
     let data: &[u8] = match &unsafe { borrow(b) }.obj {
         Obj::Bytes(data) => data,
-        Obj::File(_) => &[],
+        Obj::File(_) | Obj::Csv(..) | Obj::Pattern(_) | Obj::Match(_) => &[],
     };
     let hex = sha256::hex(&sha256::digest(data));
     pstr::into_ptr(PtStr::new(hex.into_boxed_str()))

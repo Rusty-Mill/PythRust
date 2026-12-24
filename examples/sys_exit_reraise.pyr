@@ -1,0 +1,8 @@
+# expect-exit: 6
+import sys
+
+try:
+    sys.exit(6)
+except SystemExit as e:
+    print("saw", e)
+    raise e

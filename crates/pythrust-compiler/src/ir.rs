@@ -102,6 +102,10 @@ pub enum Ty {
     /// A reference-counted file of a kind (M6a, D91); dropping its last
     /// reference closes it.
     File(Kind),
+    /// An immutable, reference-counted compiled `re` pattern (D251).
+    Pattern,
+    /// An immutable, reference-counted `re` match (D251).
+    Match,
     /// An executor's pool of workers (M6c), owned by the one temporary
     /// of its `with` block: releasing it waits for every task it started.
     /// Never copied, stored or printed. Only `build` makes one.
@@ -148,6 +152,8 @@ impl Ty {
                 | Ty::View(_)
                 | Ty::Bytes
                 | Ty::File(_)
+                | Ty::Pattern
+                | Ty::Match
                 | Ty::Exec
                 | Ty::Future
                 | Ty::Results

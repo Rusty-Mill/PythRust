@@ -157,6 +157,8 @@ fn std_changes_lists(f: StdFn) -> bool {
         StdFn::Argv
         | StdFn::Stdout
         | StdFn::Stderr
+        | StdFn::Stdin
+        | StdFn::Exit
         | StdFn::Listdir
         | StdFn::Join
         | StdFn::Isdir
@@ -204,7 +206,24 @@ fn std_changes_lists(f: StdFn) -> bool {
         | StdFn::FloatSum
         | StdFn::ListIndex
         | StdFn::ListFind
-        | StdFn::ListCount => false,
+        | StdFn::ListCount
+        | StdFn::CsvReader
+        | StdFn::CsvWriter
+        | StdFn::CsvRows
+        | StdFn::Writerow
+        | StdFn::Writerows
+        | StdFn::ReFlag
+        | StdFn::ReCompile
+        | StdFn::ReSearch
+        | StdFn::ReMatch
+        | StdFn::ReFullmatch
+        | StdFn::ReSub
+        | StdFn::ReSplit
+        | StdFn::ReFindall
+        | StdFn::MatchGroup
+        | StdFn::MatchStart
+        | StdFn::MatchEnd
+        | StdFn::MatchSpan => false,
     }
 }
 

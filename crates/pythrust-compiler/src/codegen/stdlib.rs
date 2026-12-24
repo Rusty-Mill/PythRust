@@ -52,12 +52,15 @@ impl FnGen<'_, '_, '_> {
                 let (desc, len) = self.descriptor(ty)?;
                 self.call_rt_value(Rt::Argv, &[desc, len])
             }
-            (StdFn::Stdout | StdFn::Stderr, []) => {
-                let err = self
-                    .b
-                    .ins()
-                    .iconst(types::I8, i64::from(f == StdFn::Stderr));
-                self.call_rt_value(Rt::StdStream, &[err])
+            (StdFn::Stdout | StdFn::Stderr | StdFn::Stdin, []) => {
+                // `pt_std_stream`'s argument: 0 stdout, 1 stderr, 2 stdin.
+                let which = match f {
+                    StdFn::Stdout => 0,
+                    StdFn::Stderr => 1,
+                    _ => 2,
+                };
+                let which = self.b.ins().iconst(types::I8, which);
+                self.call_rt_value(Rt::StdStream, &[which])
             }
             (StdFn::Listdir, [p]) => {
                 let (desc, len) = self.descriptor(ty)?;
@@ -103,6 +106,24 @@ impl FnGen<'_, '_, '_> {
                 self.call_rt(rt, &[[*file].as_slice(), &site].concat());
                 Ok(self.b.ins().iconst(types::I8, 0))
             }
+            (StdFn::CsvRows, [text, delim, quote]) => {
+                let (desc, len) = self.descriptor(ty)?;
+                self.call_rt_value(Rt::CsvRows, &[*text, *delim, *quote, desc, len])
+            }
+            (StdFn::CsvWriter, [file, delim, quote]) => {
+                self.call_rt_value(Rt::CsvWriter, &[*file, *delim, *quote])
+            }
+            (StdFn::Writerow, [w, row]) => {
+                let site = self.site(span)?;
+                self.call_rt_value(Rt::CsvWriterow, &[[*w, *row].as_slice(), &site].concat())
+            }
+            (StdFn::Writerows, [w, rows]) => {
+                let site = self.site(span)?;
+                self.call_rt(Rt::CsvWriterows, &[[*w, *rows].as_slice(), &site].concat());
+                Ok(self.b.ins().iconst(types::I8, 0))
+            }
+            (StdFn::ReFlag, []) => Ok(self.b.ins().iconst(self.cg.ptr, 2)),
+            (f, ops) if f.name().starts_with("re.") => self.re_std(f, ops, span),
             (StdFn::Sha256, [b]) => self.call_rt_value(Rt::Sha256Hex, &[*b]),
             (StdFn::Executor, []) => self.call_rt_value(Rt::ExecNew, &[]),
             (StdFn::Split, [s, rest @ ..]) => {
@@ -284,6 +305,40 @@ impl FnGen<'_, '_, '_> {
     /// A null pointer: an argument left out.
     fn null(&mut self) -> Value {
         self.b.ins().iconst(self.cg.ptr, 0)
+    }
+
+    /// A `re` call (D250): `ops` are the pattern or match, then what the
+    /// method takes; the site is last.
+    fn re_std(&mut self, f: StdFn, ops: &[Value], span: Span) -> Result<Value> {
+        let site = self.site(span)?;
+        let int = |g: &mut Self, n: i64| g.b.ins().iconst(g.cg.ptr, n);
+        let (rt, args): (Rt, Vec<Value>) = match (f, ops) {
+            (StdFn::ReCompile, [text, flags]) => (Rt::ReCompile, vec![*text, *flags]),
+            (StdFn::ReSearch | StdFn::ReMatch | StdFn::ReFullmatch, [p, s]) => {
+                let mode = int(
+                    self,
+                    i64::from(f != StdFn::ReSearch) + i64::from(f == StdFn::ReFullmatch),
+                );
+                (Rt::ReFind, vec![*p, *s, mode])
+            }
+            (StdFn::ReSub, [p, repl, s, count]) => (Rt::ReSub, vec![*p, *repl, *s, *count]),
+            (StdFn::ReSplit, [p, s, maxsplit]) => (Rt::ReSplit, vec![*p, *s, *maxsplit]),
+            (StdFn::ReFindall, [p, s]) => (Rt::ReFindall, vec![*p, *s]),
+            (StdFn::MatchGroup, [m, n]) => (Rt::ReGroup, vec![*m, *n]),
+            (StdFn::MatchStart | StdFn::MatchEnd, [m, n]) => {
+                let end = int(self, i64::from(f == StdFn::MatchEnd));
+                (Rt::ReBound, vec![*m, *n, end])
+            }
+            (StdFn::MatchSpan, [m, n]) => (Rt::ReSpan, vec![*m, *n]),
+            _ => {
+                return Err(backend(format!(
+                    "`{}` with {} operands",
+                    f.name(),
+                    ops.len()
+                )))
+            }
+        };
+        self.call_rt_value(rt, &[args.as_slice(), &site].concat())
     }
 
     /// `os.path.isdir` (`which` 0), `isfile` (1) or `islink` (2).
