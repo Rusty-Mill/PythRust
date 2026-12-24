@@ -1707,8 +1707,13 @@ pub unsafe extern "C" fn pt_static_closure(
         unsafe {
             pt_seq_push(made, thunk);
             (*made).cyc = false;
-            (*made).rc.inc();
         }
+        // Marked before it is published, so every later count and slot
+        // operation on it, from any thread, is atomic (D150). The
+        // reference `pt_seq_new` gave is its own, which makes it permanent.
+        // SAFETY: `desc` is `len` bytes of static data (caller).
+        let desc: &'static [u8] = unsafe { std::slice::from_raw_parts(desc, len) };
+        mark(desc, made as u64);
         crate::live_dec();
         match cell.compare_exchange(0, made as u64, AcqRel, Acquire) {
             Ok(_) => at = made as u64,
@@ -1716,11 +1721,8 @@ pub unsafe extern "C" fn pt_static_closure(
                 // Lost the race: free ours, counted again so the free
                 // balances, and use the winner's.
                 crate::live_inc();
-                // SAFETY: ours alone, holding two references.
-                unsafe {
-                    pt_seq_dec(made);
-                    pt_seq_dec(made);
-                }
+                // SAFETY: ours alone, holding its one reference.
+                unsafe { pt_seq_dec(made) };
                 at = winner;
             }
         }
@@ -2067,6 +2069,39 @@ mod tests {
         // The closure's reference is gone; ours remains and the list lives.
         assert_eq!(shown(list), "[1, 2]");
         dec(b"li", list as u64);
+    }
+
+    #[test]
+    fn a_static_closure_is_one_shared_permanent_object_across_threads() {
+        static CELL: AtomicU64 = AtomicU64::new(0);
+        static DESC: &[u8] = b"t\x01i";
+        let threads = 8;
+        let gate = std::sync::Barrier::new(threads);
+        let seen: Vec<u64> = std::thread::scope(|s| {
+            let workers: Vec<_> = (0..threads)
+                .map(|_| {
+                    s.spawn(|| {
+                        gate.wait();
+                        // SAFETY: CELL is a static zeroed word used only here.
+                        let p = unsafe { pt_static_closure(&CELL, DESC.as_ptr(), DESC.len(), 7) };
+                        for _ in 0..1000 {
+                            inc(DESC, p as u64);
+                            dec(DESC, p as u64);
+                        }
+                        p as u64
+                    })
+                })
+                .collect();
+            workers.into_iter().map(|w| w.join().unwrap_or(0)).collect()
+        });
+        assert!(seen.iter().all(|p| *p == seen[0] && *p != 0));
+        // SAFETY: the object is permanent.
+        let obj = unsafe { &*(seen[0] as *const PtSeq) };
+        assert!(obj.rc.is_marked() && obj.items.is_marked());
+        // One reference of its own and one for each thread.
+        assert_eq!(obj.rc.get(), threads + 1);
+        seen.iter().for_each(|p| dec(DESC, *p));
+        assert_eq!(obj.rc.get(), 1);
     }
 
     #[test]
