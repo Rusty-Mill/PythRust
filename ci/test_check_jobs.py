@@ -18,6 +18,7 @@ def sound() -> dict:
         {"os": os, "target": target, "architecture": arch}
         for os, (target, arch) in check_jobs.EXPECTED_TARGETS.items()
     ]}}}
+    jobs["driver"] = {"strategy": {"matrix": {"os": list(check_jobs.EXPECTED_DRIVER_OS)}}}
     jobs["all"] = {"needs": sorted(check_jobs.EXPECTED_JOBS - {"all"})}
     for body in jobs.values():
         body["runs-on"] = "ubuntu-latest"
@@ -55,6 +56,37 @@ class Problems(unittest.TestCase):
     def test_excluding_a_native_lane_is_one(self) -> None:
         w = sound()
         w["jobs"]["check"]["strategy"]["matrix"]["exclude"] = [{"os": "windows-11-arm"}]
+        self.assertEqual(len(check_jobs.problems(w)), 1)
+
+    def test_the_native_lanes_are_exactly_four_and_none_is_macos(self) -> None:
+        self.assertEqual(len(check_jobs.EXPECTED_TARGETS), 4)
+        self.assertFalse(any("macos" in os for os in check_jobs.EXPECTED_TARGETS))
+        w = sound()
+        w["jobs"]["check"]["strategy"]["matrix"]["include"].append(
+            {"os": "macos-latest", "target": "aarch64-apple-darwin", "architecture": "arm64"}
+        )
+        self.assertEqual(len(check_jobs.problems(w)), 1)
+
+    def test_the_driver_runs_on_exactly_linux_and_windows(self) -> None:
+        self.assertEqual(check_jobs.EXPECTED_DRIVER_OS, ["ubuntu-latest", "windows-latest"])
+        for runners in [
+            ["ubuntu-latest"],
+            ["windows-latest"],
+            ["ubuntu-latest", "windows-latest", "macos-latest"],
+            ["ubuntu-latest", "windows-latest", "windows-latest"],
+            ["ubuntu-latest", "macos-latest"],
+            [],
+        ]:
+            w = sound()
+            w["jobs"]["driver"]["strategy"]["matrix"]["os"] = runners
+            found = check_jobs.problems(w)
+            self.assertEqual(len(found), 1, runners)
+            self.assertIn("`driver` matrix", found[0])
+        w = sound()
+        w["jobs"]["driver"]["strategy"]["matrix"]["include"] = [{"os": "macos-latest"}]
+        self.assertEqual(len(check_jobs.problems(w)), 1)
+        w = sound()
+        del w["jobs"]["driver"]["strategy"]
         self.assertEqual(len(check_jobs.problems(w)), 1)
 
     def test_a_gate_missing_a_job_is_one(self) -> None:
