@@ -1,6 +1,6 @@
-# deviation: a closure value over a cell called inside a task is a named error (D196, D206, D227); CPython runs it.
+# deviation: a closure value over a cell called inside a task is a named error (D203, D211(b)); CPython runs it.
 # expect-exit: 1
-# expect-error: a function value is called inside a task; rule 4 cannot see its callee yet
+# expect-error: a function value is called inside a task, and the program makes a closure that captures
 
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor

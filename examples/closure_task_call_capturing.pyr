@@ -1,0 +1,28 @@
+# deviation: a task calling a function value that a capturing closure may be is a named error (D203); CPython runs it.
+# expect-exit: 1
+# expect-error: a function value is called inside a task, and the program makes a closure that captures
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+
+
+def grower(xs: list[int]) -> Callable[[int], int]:
+    def grow(n: int) -> int:
+        xs.append(n)
+        return len(xs)
+
+    return grow
+
+
+def run(g: Callable[[int], int], x: int) -> int:
+    return g(x)
+
+
+def main() -> None:
+    xs: list[int] = [1]
+    with ThreadPoolExecutor() as ex:
+        a = ex.submit(run, grower(xs), 3)
+        print(len(xs))
+        print(a.result())
+
+
+main()

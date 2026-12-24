@@ -12,7 +12,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::ast::{Arg, Expr, ExprKind, FuncDef, Ident, Module, Stmt, StmtKind};
+use crate::ast::{Arg, Expr, ExprKind, FuncDef, Ident, Module, Stmt, StmtKind, CLOSURE};
 use crate::diag::Result;
 use crate::span::Span;
 use crate::stdlib::StdFn;
@@ -165,7 +165,8 @@ pub(super) fn check(module: &Module, defs: &[&FuncDef], types: &Types) -> Result
         }
     }
     let names: BTreeSet<&str> = defs.iter().map(|f| f.name.name.as_str()).collect();
-    values_in_tasks(defs, &names, types)?;
+    let capturing = has_capturing_closure(module, defs);
+    values_in_tasks(defs, &names, types, capturing)?;
     for f in defs {
         signature(f, types)?;
         Body::new(f, types, &names).check()?;
@@ -182,9 +183,42 @@ pub(super) fn check(module: &Module, defs: &[&FuncDef], types: &Types) -> Result
     Ok(())
 }
 
-/// Rule 4 cannot see what a function value calls (D196): no function a
-/// task runs, or reaches by name, calls one.
-fn values_in_tasks(defs: &[&FuncDef], names: &BTreeSet<&str>, types: &Types) -> Result<()> {
+/// Whether the module makes a closure value that captures something
+/// anywhere: `<closure>(def, captures...)` (D205).
+fn has_capturing_closure(module: &Module, defs: &[&FuncDef]) -> bool {
+    let top: Vec<&Stmt> = module
+        .body
+        .iter()
+        .filter(|s| !matches!(s.kind, StmtKind::FuncDef(_)))
+        .collect();
+    let bodies = defs.iter().flat_map(|f| scope::exprs(&f.body));
+    let tops = top
+        .iter()
+        .flat_map(|s| scope::exprs(std::slice::from_ref(*s)));
+    bodies.chain(tops).any(|e| match &e.kind {
+        ExprKind::Call { func, args } => {
+            args.len() > 1 && matches!(&func.kind, ExprKind::Name(n) if n == CLOSURE)
+        }
+        _ => false,
+    })
+}
+
+/// Rule 4 sees what a function value calls only when no closure that
+/// captures something exists (D196, D203): the analyses join the
+/// candidates' reads and changes (D197), but not the values a closure
+/// captured. So while the module makes a capturing closure value, no
+/// function a task runs, or reaches by name, calls a function value. A
+/// value's callee may be any def, so type matching would miss a generic
+/// task function or a callee reached only through another value.
+fn values_in_tasks(
+    defs: &[&FuncDef],
+    names: &BTreeSet<&str>,
+    types: &Types,
+    capturing: bool,
+) -> Result<()> {
+    if !capturing {
+        return Ok(());
+    }
     let by_name: std::collections::HashMap<&str, &FuncDef> =
         defs.iter().map(|f| (f.name.name.as_str(), *f)).collect();
     let mut todo: Vec<&str> = defs
@@ -203,7 +237,8 @@ fn values_in_tasks(defs: &[&FuncDef], names: &BTreeSet<&str>, types: &Types) -> 
             _ => false,
         });
         if let Some(e) = called {
-            let msg = "a function value is called inside a task; rule 4 cannot see its callee yet";
+            let msg = "a function value is called inside a task, and the program makes a closure \
+                       that captures; rule 4 cannot see what it captured yet";
             return Err(error(e.span, msg.to_string()));
         }
         todo.extend(scope::name_uses(f).into_iter().map(|(n, _)| n));

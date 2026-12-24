@@ -1,0 +1,25 @@
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+
+
+def d(x: int) -> int:
+    return x * 2
+
+
+def run(g: Callable[[int], int], x: int) -> int:
+    return g(x)
+
+
+def apply(f, x):
+    return f(x)
+
+
+def main() -> None:
+    with ThreadPoolExecutor() as ex:
+        a = ex.submit(run, d, 3)
+        b = ex.submit(run, lambda v: v + 1, 5)
+        c = ex.submit(apply, d, 7)
+        print(a.result(), b.result(), c.result())
+
+
+main()
