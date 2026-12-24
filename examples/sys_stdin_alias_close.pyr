@@ -1,0 +1,10 @@
+# stdin: kept
+import sys
+
+stream = sys.stdin
+print([stream.read()])
+stream.close()
+try:
+    stream.read()
+except ValueError:
+    print("closed")

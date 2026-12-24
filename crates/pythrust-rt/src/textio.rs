@@ -376,17 +376,12 @@ pub struct Decoder {
     eof: bool,
     /// Newlines stay as read: CPython's `sys.stdin` off Windows.
     raw: bool,
+    /// A fill takes what one read gives instead of a whole chunk, so a
+    /// line from a terminal or an open pipe returns when it arrives.
+    short_reads: bool,
 }
 
 impl Decoder {
-    /// A decoder that leaves `"\r"` and `"\r\n"` as they are.
-    fn raw() -> Decoder {
-        Decoder {
-            raw: true,
-            ..Decoder::default()
-        }
-    }
-
     /// `f.read()`: the rest of `src`, decoded in one piece, so an error's
     /// position counts from where this read started.
     pub fn read_all(&mut self, src: &mut impl Read) -> Result<String, ReadError> {
@@ -417,7 +412,10 @@ impl Decoder {
         let mut raw = std::mem::take(&mut self.pending);
         let start = raw.len();
         raw.resize(start + CHUNK, 0);
-        let got = read_full(src, &mut raw[start..])?;
+        let got = match self.short_reads {
+            true => read_some(src, &mut raw[start..])?,
+            false => read_full(src, &mut raw[start..])?,
+        };
         raw.truncate(start + got);
         let last = got == 0;
         self.eof = last;
@@ -450,9 +448,21 @@ impl Decoder {
 /// `sys.stdin`'s decoder: CPython reads standard input with universal
 /// newlines on Windows only, and as written elsewhere (D94, D233).
 fn stdin_decoder() -> Decoder {
-    match cfg!(windows) {
-        true => Decoder::default(),
-        false => Decoder::raw(),
+    Decoder {
+        raw: !cfg!(windows),
+        short_reads: true,
+        ..Decoder::default()
+    }
+}
+
+/// One read of `src` into `buf`, retried when interrupted: how many bytes
+/// it gave, 0 at the end.
+fn read_some(src: &mut impl Read, buf: &mut [u8]) -> io::Result<usize> {
+    loop {
+        match src.read(buf) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            other => return other,
+        }
     }
 }
 
@@ -534,6 +544,13 @@ pub fn is_utf8(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn raw_decoder() -> Decoder {
+        Decoder {
+            raw: true,
+            ..Decoder::default()
+        }
+    }
 
     fn lines(data: &[u8]) -> Vec<String> {
         let (mut d, mut src) = (Decoder::default(), data);
@@ -703,7 +720,7 @@ mod tests {
 
     #[test]
     fn a_raw_decoder_keeps_carriage_returns() {
-        let (mut d, mut src) = (Decoder::raw(), &b"a\r\nb\rc\nd"[..]);
+        let (mut d, mut src) = (raw_decoder(), &b"a\r\nb\rc\nd"[..]);
         let mut got = Vec::new();
         loop {
             match d.readline(&mut src) {
@@ -713,8 +730,41 @@ mod tests {
             }
         }
         assert_eq!(got, ["a\r\n", "b\rc\n", "d"]);
-        let (mut d, mut src) = (Decoder::raw(), &b"x\r\ny\r"[..]);
+        let (mut d, mut src) = (raw_decoder(), &b"x\r\ny\r"[..]);
         assert_eq!(d.read_all(&mut src).ok().as_deref(), Some("x\r\ny\r"));
+    }
+
+    /// A source that gives its bytes once, then fails the test if read
+    /// again: a producer still waiting for the consumer.
+    struct Once(Option<&'static [u8]>);
+
+    impl Read for Once {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let data = self.0.take().expect("read again before the line returned");
+            buf[..data.len()].copy_from_slice(data);
+            Ok(data.len())
+        }
+    }
+
+    #[test]
+    fn stdin_returns_a_line_without_waiting_for_a_full_chunk() {
+        let mut d = stdin_decoder();
+        let mut src = Once(Some(b"hi\nrest"));
+        assert_eq!(d.readline(&mut src).ok().as_deref(), Some("hi\n"));
+        // A multibyte character split across two reads still decodes whole.
+        let mut d = stdin_decoder();
+        let (a, b) = "é\n".as_bytes().split_at(1);
+        let mut parts = vec![a, b].into_iter();
+        struct Parts<I>(I);
+        impl<I: Iterator<Item = &'static [u8]>> Read for Parts<I> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let data = self.0.next().unwrap_or(&[]);
+                buf[..data.len()].copy_from_slice(data);
+                Ok(data.len())
+            }
+        }
+        let mut src = Parts(std::iter::from_fn(|| parts.next()));
+        assert_eq!(d.readline(&mut src).ok().as_deref(), Some("é\n"));
     }
 
     #[test]
