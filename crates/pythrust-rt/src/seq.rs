@@ -1686,6 +1686,9 @@ pub unsafe extern "C" fn pt_seq_inc(s: *const PtSeq) {
 /// released so no count reaches zero, is no collector candidate (it holds
 /// nothing), and is left out of the debug leak count.
 ///
+/// An over-release of the returned object anywhere frees the shared
+/// object, a use-after-free the leak count cannot see (D271).
+///
 /// # Safety
 /// `cell` points to a static, 8-aligned, zero-initialised word used only
 /// through this function; `desc` is as for [`pt_seq_new`] and describes

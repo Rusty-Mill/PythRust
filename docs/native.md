@@ -255,9 +255,9 @@ Optimized builds of base `82d6fd5` and landed `a691704`, same host, 10^8 iterati
 
 A function value is now a counted object, so binding one inside a hot loop allocates and frees it each pass (about 70 ns here) and a call goes through the thunk. The base compiled a call through a plain def's value as fast as the direct call (probably devirtualized and inlined). One shared 4-CPU VM, unpinned; no claim against CPython.
 
-### The capture-free closure object (D228)
+### The capture-free closure object (D228, as built D271)
 
-A def used as a value that captures nothing is one shared, never-freed object per def (`pt_static_closure`): no allocation, one count bump per evaluation. It is made on first use, a compare-and-swap on the def's static word deciding between threads (the loser frees its copy), holds a reference of its own so its count never reaches zero, is no collector candidate (it holds nothing) and is not in the debug leak count. Identity is unobservable (D147, D193). Same programs as the table above, optimized build, five interleaved runs, seconds (median, min to max); the base and landed columns are the earlier table's, taken the same day on the same host, while the control row moved 0.56 to 0.66 s, so compare each row only within a column:
+A def used as a value that captures nothing is one shared, never-freed object per def (`pt_static_closure`): no allocation, one count bump per evaluation. It is made on first use, a compare-and-swap on the def's static word deciding between threads (the loser frees its copy), holds a reference of its own so its count never reaches zero, is no collector candidate (it holds nothing) and is not in the debug leak count. An over-release of it anywhere is a use-after-free of the shared object, which the leak count cannot see; tasks evaluating the same def contend on one count (not measured). Identity is unobservable (D147, D193). Same programs as the table above, optimized build, five interleaved runs, seconds (median, min to max); the base and landed columns are the earlier table's, taken the same day on the same host, while the control row moved 0.56 to 0.66 s, so compare each row only within a column:
 
 | Loop body | base 82d6fd5 | landed a691704 | with D228 |
 |---|---|---|---|
