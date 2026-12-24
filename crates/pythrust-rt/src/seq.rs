@@ -19,7 +19,10 @@
 use crate::sync::{Count, Ref, Slot};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool, AtomicU32, AtomicU64,
+    Ordering::{AcqRel, Acquire, Relaxed},
+};
 use std::sync::{PoisonError, RwLock};
 
 use crate::obj::{self, PtObj};
@@ -1675,6 +1678,63 @@ pub unsafe extern "C" fn pt_seq_inc(s: *const PtSeq) {
     s.rc.inc();
 }
 
+/// The one shared closure object of a def that captures nothing (D228):
+/// `cell` is that def's zeroed static word, which holds the object once
+/// made. Returns a new reference. The object is made on first use by
+/// whichever thread gets there first (a compare-and-swap decides, the
+/// loser frees its copy), holds one reference of its own that is never
+/// released so no count reaches zero, is no collector candidate (it holds
+/// nothing), and is left out of the debug leak count.
+///
+/// An over-release of the returned object anywhere frees the shared
+/// object, a use-after-free the leak count cannot see (D271).
+///
+/// # Safety
+/// `cell` points to a static, 8-aligned, zero-initialised word used only
+/// through this function; `desc` is as for [`pt_seq_new`] and describes
+/// a sequence of one int; `thunk` is the def's thunk address.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_static_closure(
+    cell: *const AtomicU64,
+    desc: *const u8,
+    len: usize,
+    thunk: u64,
+) -> *mut PtSeq {
+    // SAFETY: guaranteed by the caller.
+    let cell = unsafe { &*cell };
+    let mut at = cell.load(Acquire);
+    if at == 0 {
+        // SAFETY: as for `pt_seq_new`; the object is not shared yet.
+        let made = unsafe { pt_seq_new(desc, len, 1) };
+        // SAFETY: `made` is live and not shared yet.
+        unsafe {
+            pt_seq_push(made, thunk);
+            (*made).cyc = false;
+        }
+        // Marked before it is published, so every later count and slot
+        // operation on it, from any thread, is atomic (D150). The
+        // reference `pt_seq_new` gave is its own, which makes it permanent.
+        // SAFETY: `desc` is `len` bytes of static data (caller).
+        let desc: &'static [u8] = unsafe { std::slice::from_raw_parts(desc, len) };
+        mark(desc, made as u64);
+        crate::live_dec();
+        match cell.compare_exchange(0, made as u64, AcqRel, Acquire) {
+            Ok(_) => at = made as u64,
+            Err(winner) => {
+                // Lost the race: free ours, counted again so the free
+                // balances, and use the winner's.
+                crate::live_inc();
+                // SAFETY: ours alone, holding its one reference.
+                unsafe { pt_seq_dec(made) };
+                at = winner;
+            }
+        }
+    }
+    // SAFETY: `at` is the live, never freed object.
+    unsafe { (*(at as *const PtSeq)).rc.inc() };
+    at as *mut PtSeq
+}
+
 /// Drops a reference, freeing the sequence and dropping its slots' at
 /// zero. Null is ignored.
 ///
@@ -2012,6 +2072,44 @@ mod tests {
         // The closure's reference is gone; ours remains and the list lives.
         assert_eq!(shown(list), "[1, 2]");
         dec(b"li", list as u64);
+    }
+
+    #[test]
+    fn a_static_closure_is_one_shared_permanent_object_across_threads() {
+        static CELL: AtomicU64 = AtomicU64::new(0);
+        static DESC: &[u8] = b"t\x01i";
+        let threads = 8;
+        let gate = std::sync::Barrier::new(threads);
+        let seen: Vec<u64> = std::thread::scope(|s| {
+            let workers: Vec<_> = (0..threads)
+                .map(|_| {
+                    s.spawn(|| {
+                        gate.wait();
+                        // SAFETY: CELL is a static zeroed word used only here.
+                        let p = unsafe { pt_static_closure(&CELL, DESC.as_ptr(), DESC.len(), 7) };
+                        for _ in 0..1000 {
+                            inc(DESC, p as u64);
+                            dec(DESC, p as u64);
+                        }
+                        p as u64
+                    })
+                })
+                .collect();
+            workers.into_iter().map(|w| w.join().unwrap_or(0)).collect()
+        });
+        assert!(seen.iter().all(|p| *p == seen[0] && *p != 0));
+        // SAFETY: the object is permanent.
+        let obj = unsafe { &*(seen[0] as *const PtSeq) };
+        assert!(obj.rc.is_marked() && obj.items.is_marked());
+        // One reference of its own and one for each thread.
+        assert_eq!(obj.rc.get(), threads + 1);
+        seen.iter().for_each(|p| dec(DESC, *p));
+        assert_eq!(obj.rc.get(), 1);
+        // A program never frees it; the test does, so Miri finds no leak.
+        // It was left out of the leak count, so count it back in first.
+        CELL.store(0, Relaxed);
+        crate::live_inc();
+        dec(DESC, seen[0]);
     }
 
     #[test]

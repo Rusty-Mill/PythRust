@@ -162,6 +162,9 @@ impl FnGen<'_, '_, '_> {
             .closures
             .get(&f)
             .ok_or_else(|| backend("a closure without a thunk".to_string()))?;
+        if caps.is_empty() {
+            return self.static_closure(f, thunk);
+        }
         let mut text = String::from("t");
         text.push(byte(caps.len() + 1, "a closure of over 126 captures")?);
         text.push('i');
@@ -179,5 +182,17 @@ impl FnGen<'_, '_, '_> {
             self.call_rt(Rt::SeqPush, &[s, v]);
         }
         Ok(s)
+    }
+
+    /// The shared object of a def that captures nothing (D228): no
+    /// allocation, one new reference to it.
+    fn static_closure(&mut self, f: FuncId, thunk: cranelift_module::FuncId) -> Result<Value> {
+        let cell = self.cg.static_cell(f)?;
+        let gv = self.cg.module.declare_data_in_func(cell, self.b.func);
+        let cell = self.b.ins().symbol_value(self.cg.ptr, gv);
+        let (desc, len) = self.data("t\x01i".to_string())?;
+        let fref = self.cg.module.declare_func_in_func(thunk, self.b.func);
+        let addr = self.b.ins().func_addr(self.cg.ptr, fref);
+        self.call_rt_value(Rt::StaticClosure, &[cell, desc, len, addr])
     }
 }
