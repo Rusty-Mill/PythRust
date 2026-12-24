@@ -1,0 +1,12 @@
+# expect-exit: 1
+# deviation: D250: keywords that reorder arguments take only names and literals; CPython runs arguments in source order.
+# expect-error: out of parameter order take only names and literals
+import re
+
+
+def mark(label: str, v: str) -> str:
+    print(label)
+    return v
+
+
+print(re.search(string=mark("string", "a"), pattern=mark("pattern", "a")))

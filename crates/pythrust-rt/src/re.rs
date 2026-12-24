@@ -12,6 +12,8 @@ const MAX_STEPS: u64 = 10_000_000;
 const MAX_FRAMES: usize = 1_000_000;
 /// A pattern that unrolls past this many instructions is refused.
 const MAX_INSTS: usize = 100_000;
+/// The most nodes one compile visits.
+const MAX_WORK: usize = 1_000_000;
 
 /// The group spans of one match, in code points; `0` is the whole match.
 pub type Caps = Vec<Option<(usize, usize)>>;
@@ -66,6 +68,7 @@ impl Pattern {
             sets: Vec::new(),
             slots: 2 * (parsed.groups + 1),
             icase,
+            work: 0,
         };
         c.node(&parsed.node)?;
         c.push(Inst::Done)?;
@@ -155,6 +158,19 @@ impl Pattern {
         mode: Mode,
         advance: bool,
     ) -> Result<Option<Caps>, ReError> {
+        self.find_within(text, from, mode, advance, &mut 0)
+    }
+
+    /// [`Pattern::find`], charging its steps to `steps`, so the limit
+    /// bounds a whole search (and a whole `sub`), not each start.
+    fn find_within(
+        &self,
+        text: &[char],
+        from: usize,
+        mode: Mode,
+        advance: bool,
+        steps: &mut u64,
+    ) -> Result<Option<Caps>, ReError> {
         let last = match mode {
             Mode::Search => text.len(),
             _ => from,
@@ -167,7 +183,7 @@ impl Pattern {
             }
             let end = (mode == Mode::Full).then_some(text.len());
             let skip = advance.then_some(from);
-            if let Some(caps) = self.run(text, at, end, skip)? {
+            if let Some(caps) = self.run(text, at, end, skip, steps)? {
                 return Ok(Some(caps));
             }
         }
@@ -177,9 +193,10 @@ impl Pattern {
     /// Every non-overlapping match, as `re.finditer` walks them.
     fn all(&self, text: &[char], limit: usize) -> Result<Vec<Caps>, ReError> {
         let mut out = Vec::new();
-        let (mut from, mut advance) = (0, false);
+        let (mut from, mut advance, mut steps) = (0, false, 0);
         while limit == 0 || out.len() < limit {
-            let Some(caps) = self.find(text, from, Mode::Search, advance)? else {
+            let Some(caps) = self.find_within(text, from, Mode::Search, advance, &mut steps)?
+            else {
                 break;
             };
             let (s, e) = caps[0].unwrap_or((0, 0));
@@ -235,13 +252,14 @@ impl Pattern {
         at: usize,
         end: Option<usize>,
         skip: Option<usize>,
+        steps: &mut u64,
     ) -> Result<Option<Caps>, ReError> {
         let mut slots = vec![usize::MAX; self.slots];
         let mut stack: Vec<Frame> = Vec::new();
-        let (mut pc, mut pos, mut steps) = (0, at, 0u64);
+        let (mut pc, mut pos) = (0, at);
         loop {
-            steps += 1;
-            if steps > MAX_STEPS || stack.len() > MAX_FRAMES {
+            *steps += 1;
+            if *steps > MAX_STEPS || stack.len() > MAX_FRAMES {
                 return Err(ReError::plain("match limit exceeded"));
             }
             let ok = match &self.insts[pc] {
@@ -307,7 +325,7 @@ impl Pattern {
 
     fn in_set(&self, set: &Set, t: char) -> bool {
         let hit = |c| set.items.iter().any(|i| item_has(i, c));
-        let found = hit(t) || (self.icase && (hit(lower(t)) || hit(upper(t))));
+        let found = hit(t) || (self.icase && same_case(t).any(hit));
         found != set.negate
     }
 }
@@ -401,30 +419,65 @@ fn lower(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
 }
 
+/// The simple uppercase: `c` itself when its mapping is several
+/// characters (`ß`), as in CPython.
 fn upper(c: char) -> char {
-    c.to_uppercase().next().unwrap_or(c)
+    let mut u = c.to_uppercase();
+    match (u.next(), u.next()) {
+        (Some(one), None) => one,
+        _ => c,
+    }
+}
+
+/// Letters CPython's `re.I` folds together that their lowercase does
+/// not: (letter, what it folds to).
+const FOLDS: [(char, char); 15] = [
+    ('\u{131}', 'i'),
+    ('\u{17f}', 's'),
+    ('\u{b5}', '\u{3bc}'),
+    ('\u{345}', '\u{3b9}'),
+    ('\u{1fbe}', '\u{3b9}'),
+    ('\u{3d0}', '\u{3b2}'),
+    ('\u{3f5}', '\u{3b5}'),
+    ('\u{3d1}', '\u{3b8}'),
+    ('\u{3f0}', '\u{3ba}'),
+    ('\u{3d6}', '\u{3c0}'),
+    ('\u{3f1}', '\u{3c1}'),
+    ('\u{3c2}', '\u{3c3}'),
+    ('\u{3d5}', '\u{3c6}'),
+    ('\u{1e9b}', '\u{1e61}'),
+    ('\u{fb06}', '\u{fb05}'),
+];
+
+/// Uppercase letters whose simple lowercase is not what `upper` of it
+/// gives back: the Kelvin, Angstrom and Ohm signs and the like.
+const LOWERS: [(char, char); 6] = [
+    ('\u{212a}', 'k'),
+    ('\u{212b}', '\u{e5}'),
+    ('\u{2126}', '\u{3c9}'),
+    ('\u{3f4}', '\u{3b8}'),
+    ('\u{1e9e}', '\u{df}'),
+    ('\u{130}', 'i'),
+];
+
+/// The characters `re.I` treats as `t`, as a set tests them: its fold,
+/// its uppercase and the letters of [`FOLDS`] and [`LOWERS`] with it.
+fn same_case(t: char) -> impl Iterator<Item = char> {
+    let f = fold(t);
+    [f, upper(f)].into_iter().chain(
+        FOLDS
+            .iter()
+            .chain(&LOWERS)
+            .filter(move |(_, k)| *k == f)
+            .map(|(c, _)| *c),
+    )
 }
 
 /// What `re.I` compares: the simple lowercase, with CPython's small
 /// sets of letters that case-fold together folded to one.
 fn fold(c: char) -> char {
-    match lower(c) {
-        '\u{131}' => 'i',
-        '\u{17f}' => 's',
-        '\u{b5}' => '\u{3bc}',
-        '\u{345}' | '\u{1fbe}' => '\u{3b9}',
-        '\u{3d0}' => '\u{3b2}',
-        '\u{3f5}' => '\u{3b5}',
-        '\u{3d1}' => '\u{3b8}',
-        '\u{3f0}' => '\u{3ba}',
-        '\u{3d6}' => '\u{3c0}',
-        '\u{3f1}' => '\u{3c1}',
-        '\u{3c2}' => '\u{3c3}',
-        '\u{3d5}' => '\u{3c6}',
-        '\u{1e9b}' => '\u{1e61}',
-        '\u{fb06}' => '\u{fb05}',
-        l => l,
-    }
+    let l = lower(c);
+    FOLDS.iter().find(|(f, _)| *f == l).map_or(l, |(_, k)| *k)
 }
 
 fn span_text(text: &[char], span: Option<(usize, usize)>) -> String {
@@ -436,6 +489,9 @@ struct Compiler {
     sets: Vec<Set>,
     slots: usize,
     icase: bool,
+    /// Nodes compiled so far, which nested counts like `(a{0}){65535}`
+    /// grow without emitting an instruction.
+    work: usize,
 }
 
 impl Compiler {
@@ -452,6 +508,10 @@ impl Compiler {
     }
 
     fn node(&mut self, n: &Node) -> Result<(), ReError> {
+        self.work += 1;
+        if self.work > MAX_WORK {
+            return Err(ReError::plain("pattern is too large"));
+        }
         match n {
             Node::Empty => {}
             Node::Char(c) => {
@@ -937,6 +997,50 @@ mod tests {
     fn catastrophic_backtracking_hits_the_step_limit() {
         let p = Pattern::new("(a+)+b", false).unwrap();
         let t = chars(&"a".repeat(40));
+        let e = p.find(&t, 0, Mode::Search, false).unwrap_err();
+        assert_eq!(e.to_string(), "match limit exceeded");
+    }
+
+    #[test]
+    fn icase_sets_use_cpythons_case_classes() {
+        let hit = |pat: &str, t: &str| {
+            let p = Pattern::new(pat, true).unwrap();
+            p.find(&chars(t), 0, Mode::Full, false).unwrap().is_some()
+        };
+        assert!(hit("[i]", "\u{131}"));
+        assert!(hit("[\u{212a}]", "k"));
+        assert!(hit("[a-z]", "\u{212a}"));
+        assert!(!hit("[S]", "\u{df}"));
+        assert!(hit("[^S]", "\u{df}"));
+    }
+
+    #[test]
+    fn repeat_bounds_are_kept_or_refused() {
+        for p in ["a{70000}", "a{70000,66000}", "a{99999999999}", "a{1,70000}"] {
+            assert!(Pattern::new(p, false).is_err(), "{p}");
+        }
+        assert_eq!(
+            Pattern::new("a{70000,66000}", false)
+                .unwrap_err()
+                .to_string(),
+            "min repeat greater than max repeat at position 2"
+        );
+        assert!(Pattern::new("a{65535}", false).is_ok());
+    }
+
+    #[test]
+    fn nested_empty_repeats_are_bounded_at_compile_time() {
+        let p = "(?:(?:(?:(?:a{0}){65535}){65535}){65535}){65535}";
+        assert_eq!(
+            Pattern::new(p, false).unwrap_err().to_string(),
+            "pattern is too large"
+        );
+    }
+
+    #[test]
+    fn the_step_limit_spans_every_start_of_a_search() {
+        let p = Pattern::new("a+b", false).unwrap();
+        let t = chars(&"a".repeat(6000));
         let e = p.find(&t, 0, Mode::Search, false).unwrap_err();
         assert_eq!(e.to_string(), "match limit exceeded");
     }

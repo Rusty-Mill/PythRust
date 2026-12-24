@@ -248,6 +248,9 @@ impl Parser {
         if max.is_some_and(|m| m < min) {
             return Err(ReError::at("min repeat greater than max repeat", at + 1));
         }
+        if min.max(max.unwrap_or(0)) > MAX_REPEAT {
+            return Err(ReError::plain("pattern is too large"));
+        }
         let greedy = !self.eat('?');
         if self.peek() == Some('+') {
             return Err(ReError::unsupported("possessive quantifier"));
@@ -277,7 +280,7 @@ impl Parser {
                 *k += 1;
             }
             let digits: String = self.s[from..*k].iter().collect();
-            digits.parse::<u32>().ok().map(|n| n.min(MAX_REPEAT + 1))
+            (!digits.is_empty()).then(|| digits.parse::<u32>().unwrap_or(u32::MAX))
         };
         let lo = num(&mut k);
         let (lo, hi) = if self.s.get(k) == Some(&',') {

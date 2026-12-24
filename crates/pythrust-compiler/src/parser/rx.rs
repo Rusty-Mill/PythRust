@@ -41,9 +41,9 @@ pub(super) fn canonical(func: &Expr, args: Vec<Arg>) -> Result<Vec<Arg>> {
     let Some(params) = params(name) else {
         return Ok(args);
     };
-    let mut slots: Vec<Option<Arg>> = vec![None; params.len()];
+    let mut slots: Vec<Option<(usize, Arg)>> = vec![None; params.len()];
     let mut next = 0;
-    for arg in args {
+    for (order, arg) in args.into_iter().enumerate() {
         let at = match &arg.name {
             None => {
                 next += 1;
@@ -65,13 +65,14 @@ pub(super) fn canonical(func: &Expr, args: Vec<Arg>) -> Result<Vec<Arg>> {
             let msg = format!("`{name}` got multiple values for `{}`", params[at].0);
             return Err(error(arg.span, msg));
         }
-        *slot = Some(Arg { name: None, ..arg });
+        *slot = Some((order, Arg { name: None, ..arg }));
     }
+    in_source_order(name, &slots)?;
     slots
         .into_iter()
         .zip(params)
         .map(|(slot, (p, default))| match (slot, default) {
-            (Some(arg), _) => Ok(arg),
+            (Some((_, arg)), _) => Ok(arg),
             (None, true) => Ok(zero(func.span)),
             (None, false) => Err(error(
                 func.span,
@@ -79,6 +80,36 @@ pub(super) fn canonical(func: &Expr, args: Vec<Arg>) -> Result<Vec<Arg>> {
             )),
         })
         .collect()
+}
+
+/// Arguments run in source order in CPython; they run in parameter
+/// order here, so a call whose keywords reorder them may only hold
+/// names and literals, which have no effects to reorder.
+fn in_source_order(name: &str, slots: &[Option<(usize, Arg)>]) -> Result<()> {
+    let given: Vec<&(usize, Arg)> = slots.iter().flatten().collect();
+    if given.windows(2).all(|w| w[0].0 < w[1].0) {
+        return Ok(());
+    }
+    let pure = |e: &Expr| {
+        matches!(
+            e.kind,
+            ExprKind::Name(_)
+                | ExprKind::Int(_)
+                | ExprKind::Float(_)
+                | ExprKind::Str(_)
+                | ExprKind::Bool(_)
+                | ExprKind::None
+        )
+    };
+    match given.iter().find(|(_, a)| !pure(&a.value)) {
+        None => Ok(()),
+        Some((_, a)) => {
+            let msg = format!(
+                "keywords of `{name}` out of parameter order take only names and literals (arguments run in source order)"
+            );
+            Err(error(a.span, msg))
+        }
+    }
 }
 
 /// The default `0`.

@@ -112,7 +112,6 @@ pub(super) fn match_call<'m>(
     let n = match args.first() {
         None => 0,
         Some(Value::Int(n)) => *n,
-        Some(Value::Bool(b)) => i64::from(*b),
         Some(_) => return Err(internal("a group that is not an int", span)),
     };
     let bad = |msg: &str| raised(ExcKind::Index, msg.to_string(), span);
