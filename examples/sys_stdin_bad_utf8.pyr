@@ -1,0 +1,13 @@
+# deviation: D233: bytes that are not UTF-8 raise UnicodeDecodeError; the oracle runs in UTF-8 mode (`-X utf8`), where CPython's stdin keeps them as surrogates.
+# stdin: ok\n\xff\n
+import sys
+
+
+def main() -> None:
+    try:
+        print("read", len(sys.stdin.read()))
+    except UnicodeDecodeError:
+        print("bad bytes")
+
+
+main()

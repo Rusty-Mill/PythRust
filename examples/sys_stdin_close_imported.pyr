@@ -1,0 +1,10 @@
+# deviation: D233: closing `sys.stdin` through an imported name is refused when it runs ("closing `sys.stdin` is not supported yet", a `ValueError`) and the stream stays open; CPython closes it.
+# stdin: a\nb\n
+from sys import stdin
+
+print([stdin.readline()])
+try:
+    stdin.close()
+except ValueError as e:
+    print(e)
+print([stdin.readline()])

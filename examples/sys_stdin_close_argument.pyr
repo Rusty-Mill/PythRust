@@ -1,0 +1,19 @@
+# deviation: D233: closing `sys.stdin` through a function argument is refused when it runs ("closing `sys.stdin` is not supported yet", a `ValueError`) and the stream stays open; CPython closes it.
+# stdin: x\ny\n
+import sys
+
+
+def shut(f):
+    f.close()
+
+
+def main() -> None:
+    print([sys.stdin.readline()])
+    try:
+        shut(sys.stdin)
+    except ValueError as e:
+        print(e)
+    print([sys.stdin.readline()])
+
+
+main()

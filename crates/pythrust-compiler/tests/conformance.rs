@@ -18,6 +18,9 @@
 //!
 //! Directives in the leading comment block of a program:
 //! - `# expect-exit: N` expected exit status (default 0).
+//! - `# stdin: text` the standard input of the program, for CPython,
+//!   `run` and the native program alike: one line with `\n`, `\r`, `\t`,
+//!   `\\` and `\xNN` escapes; without it standard input is empty.
 //! - `# deviation: why` a documented deviation from Python (see
 //!   `docs/grammar.md`). The golden holds Pythrust's output, and CPython is
 //!   required to differ, so a stale deviation fails.
@@ -67,6 +70,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -96,6 +100,8 @@ struct Expect {
     unjoined: Option<String>,
     /// Why the native program's stderr differs from `run`'s, if it does.
     native_stderr: Option<String>,
+    /// Bytes fed to the program's standard input, if any (`# stdin:`).
+    stdin: Option<Vec<u8>>,
 }
 
 /// One corpus program and its golden stdout.
@@ -119,6 +125,7 @@ const NATIVE_DEVIATION: &str = "# native-deviation:";
 const ERROR: &str = "# expect-error:";
 const UNJOINED: &str = "# native-unjoined:";
 const NATIVE_STDERR: &str = "# native-stderr:";
+const STDIN: &str = "# stdin:";
 
 /// Reads directives from the leading `#` comment block of `src`.
 fn parse_expect(src: &str) -> Res<Expect> {
@@ -128,6 +135,7 @@ fn parse_expect(src: &str) -> Res<Expect> {
     let mut native_deviation: Option<String> = None;
     let mut unjoined: Option<String> = None;
     let mut native_stderr: Option<String> = None;
+    let mut stdin: Option<Vec<u8>> = None;
     for line in src.lines().take_while(|l| l.starts_with('#')) {
         if let Some(v) = line.strip_prefix(EXIT) {
             let n = v
@@ -146,6 +154,9 @@ fn parse_expect(src: &str) -> Res<Expect> {
             set_once(&mut unjoined, text(v, UNJOINED)?, UNJOINED)?;
         } else if let Some(v) = line.strip_prefix(NATIVE_STDERR) {
             set_once(&mut native_stderr, text(v, NATIVE_STDERR)?, NATIVE_STDERR)?;
+        } else if let Some(v) = line.strip_prefix(STDIN) {
+            let v = v.strip_prefix(' ').unwrap_or(v);
+            set_once(&mut stdin, unescape(v)?, STDIN)?;
         }
     }
     let status = status.unwrap_or(0);
@@ -165,7 +176,64 @@ fn parse_expect(src: &str) -> Res<Expect> {
         native_deviation,
         unjoined,
         native_stderr,
+        stdin,
     })
+}
+
+/// The bytes a `# stdin:` value spells: `\n`, `\r`, `\t`, `\\` and `\xNN`
+/// escapes, everything else as written.
+fn unescape(value: &str) -> Res<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            let mut buf = [0; 4];
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push(b'\n'),
+            Some('r') => out.push(b'\r'),
+            Some('t') => out.push(b'\t'),
+            Some('\\') => out.push(b'\\'),
+            Some('x') => {
+                let hex: String = chars.by_ref().take(2).collect();
+                let byte = u8::from_str_radix(&hex, 16)
+                    .ok()
+                    .filter(|_| hex.len() == 2)
+                    .ok_or_else(|| format!("bad {STDIN} escape `\\x{hex}`"))?;
+                out.push(byte);
+            }
+            other => return Err(format!("bad {STDIN} escape `\\{}`", other.unwrap_or(' '))),
+        }
+    }
+    Ok(out)
+}
+
+/// Gives `cmd` the standard input a program's directives ask for: the
+/// bytes of a file written for it, else none (D233).
+fn feed(cmd: &mut Command, stdin: Option<&[u8]>) -> Res<()> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let Some(bytes) = stdin else {
+        cmd.stdin(Stdio::null());
+        return Ok(());
+    };
+    let name = format!(
+        "stdin-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    fs::create_dir_all(env!("CARGO_TARGET_TMPDIR")).map_err(|e| e.to_string())?;
+    fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let file = fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    cmd.stdin(Stdio::from(file));
+    Ok(())
+}
+
+/// The standard input the directives of the program at `source` give.
+fn stdin_of(source: &Path) -> Res<Option<Vec<u8>>> {
+    Ok(parse_expect(&read(source)?)?.stdin)
 }
 
 /// A directive's non-empty value.
@@ -319,6 +387,7 @@ fn run_cpython(source: &Path) -> Res<Run> {
         Some(loose) => cmd.arg("-c").arg(loose),
         None => cmd.arg(source),
     };
+    feed(&mut cmd, stdin_of(source)?.as_deref())?;
     let mut got = run(&mut cmd, TIMEOUT)?;
     got.stdout = universal_newlines(got.stdout);
     Ok(got)
@@ -447,10 +516,10 @@ fn pythrust_bin() -> Res<PathBuf> {
 }
 
 fn run_pythrust(source: &Path) -> Res<Run> {
-    run(
-        Command::new(pythrust_bin()?).arg("run").arg(source),
-        TIMEOUT,
-    )
+    let mut cmd = Command::new(pythrust_bin()?);
+    cmd.arg("run").arg(source);
+    feed(&mut cmd, stdin_of(source)?.as_deref())?;
+    run(&mut cmd, TIMEOUT)
 }
 
 /// Programs the native backend must compile; it grows with the subset.
@@ -1365,8 +1434,8 @@ fn uses_tasks(case: &Case) -> Res<bool> {
 fn tsan_repeats(case: &Case, exe: &Path) -> Res<Vec<String>> {
     let mut failures = Vec::new();
     for k in 0..tsan_runs()? {
-        let pinned = run(&mut native(case, exe, true), TIMEOUT)?;
-        let free = run(&mut native(case, exe, false), TIMEOUT)?;
+        let pinned = run(&mut native(case, exe, true)?, TIMEOUT)?;
+        let free = run(&mut native(case, exe, false)?, TIMEOUT)?;
         for (how, got) in [("pinned", pinned), ("unpinned", free)] {
             if let Some(m) = mismatch(case, &got) {
                 failures.push(format!("{how} run {}: {m}", k + 2));
@@ -1382,7 +1451,7 @@ fn tsan_repeats(case: &Case, exe: &Path) -> Res<Vec<String>> {
 /// case marked `native-unjoined` does not report them as leaked
 /// threads; every other case must have joined them, even one an
 /// uncaught exception ends, since leaving the `with` joins them.
-fn native(case: &Case, exe: &Path, pinned: bool) -> Command {
+fn native(case: &Case, exe: &Path, pinned: bool) -> Res<Command> {
     let mut cmd = match pinned {
         true => {
             let mut c = Command::new("taskset");
@@ -1391,11 +1460,12 @@ fn native(case: &Case, exe: &Path, pinned: bool) -> Command {
         }
         false => Command::new(exe),
     };
+    feed(&mut cmd, case.expect.stdin.as_deref())?;
     if tsan_requested() && case.expect.unjoined.is_some() {
         let options = std::env::var("TSAN_OPTIONS").unwrap_or_default();
         cmd.env("TSAN_OPTIONS", format!("{options} report_thread_leaks=0"));
     }
-    cmd
+    Ok(cmd)
 }
 
 fn memcheck_requested() -> bool {
@@ -1411,14 +1481,13 @@ const MEMCHECK_TIMEOUT: Duration = Duration::from_secs(120);
 /// which leaves blocks reachable, not lost, so they pass.
 fn memcheck(case: &Case, exe: &Path) -> Res<Option<String>> {
     let log = exe.with_extension("memcheck");
-    let got = run(
-        Command::new("valgrind")
-            .args(["--leak-check=full", "--errors-for-leak-kinds=definite"])
-            .arg(format!("--error-exitcode={MEMCHECK_EXIT}"))
-            .arg(format!("--log-file={}", log.display()))
-            .arg(exe),
-        MEMCHECK_TIMEOUT,
-    );
+    let mut cmd = Command::new("valgrind");
+    cmd.args(["--leak-check=full", "--errors-for-leak-kinds=definite"])
+        .arg(format!("--error-exitcode={MEMCHECK_EXIT}"))
+        .arg(format!("--log-file={}", log.display()))
+        .arg(exe);
+    feed(&mut cmd, case.expect.stdin.as_deref())?;
+    let got = run(&mut cmd, MEMCHECK_TIMEOUT);
     let report = fs::read_to_string(&log).unwrap_or_else(|e| format!("no memcheck log: {e}"));
     Ok(memcheck_failure(case, got, &report))
 }
@@ -1548,7 +1617,7 @@ fn corpus_matches_native() -> Res<()> {
                 continue;
             }
         };
-        let got = run(&mut native(&case, &exe, false), TIMEOUT)?;
+        let got = run(&mut native(&case, &exe, false)?, TIMEOUT)?;
         if tsan_requested() && uses_tasks(&case)? {
             failures.extend(tsan_repeats(&case, &exe)?);
         }
@@ -1557,7 +1626,7 @@ fn corpus_matches_native() -> Res<()> {
         failures.extend(failed);
         if errored {
             let stale = case.expect.native_stderr.is_some();
-            failures.extend(stderr_mismatch(&exe, native(&case, &exe, false), stale)?);
+            failures.extend(stderr_mismatch(&exe, native(&case, &exe, false)?, stale)?);
         }
         if memchecked {
             failures.extend(memcheck(&case, &exe)?);
@@ -2359,6 +2428,91 @@ fn sys_exit_statuses_and_unwinding_match_cpython() -> Res<()> {
     Ok(())
 }
 
+/// `sys.stdin` reads newlines as CPython does on the platform: as written
+/// off Windows, universal on Windows (D94, D233), by `read` and by line.
+#[test]
+fn sys_stdin_newlines_match_cpython() -> Res<()> {
+    build_runtime()?;
+    let dir = scratch("stdin_newlines")?;
+    let src = concat!(
+        r"# stdin: a\r\nb\rc\n\r\nd\n",
+        "\nimport sys\n\nfor line in sys.stdin:\n    print([line])\n"
+    );
+    let exe = native_case(&dir, "lines", src)?;
+    let source = exe.with_extension("pyr");
+    let want = run_cpython(&source)?;
+    assert_eq!(run_pythrust(&source)?, want);
+    let mut cmd = Command::new(&exe);
+    feed(&mut cmd, stdin_of(&source)?.as_deref())?;
+    assert_eq!(run(&mut cmd, TIMEOUT)?, want);
+    dir.pass();
+    Ok(())
+}
+
+/// Standard input is read as it arrives: a program answers a complete
+/// line while its producer still holds the pipe open and waits for that
+/// answer, in `run` and in the built binary (D233). Reading a full chunk
+/// first would leave both waiting, and the first reply would time out.
+#[test]
+fn sys_stdin_answers_a_line_before_its_producer_closes() -> Res<()> {
+    build_runtime()?;
+    let dir = scratch("stdin_lines_arrive")?;
+    let src = "import sys\n\nfirst = sys.stdin.readline()\nprint(\"got\", first.strip())\n\
+               sys.stdout.flush()\nfor line in sys.stdin:\n    print(\"then\", line.strip())\n";
+    let exe = native_case(&dir, "answer", src)?;
+    let source = exe.with_extension("pyr");
+    let mut run_cmd = Command::new(pythrust_bin()?);
+    run_cmd.arg("run").arg(&source);
+    converse(&mut run_cmd)?;
+    converse(&mut Command::new(&exe))?;
+    dir.pass();
+    Ok(())
+}
+
+/// Drives `cmd` over pipes: sends a line, waits for its reply while the
+/// pipe stays open, sends another, closes, and checks the rest.
+fn converse(cmd: &mut Command) -> Res<()> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::mpsc;
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("cannot run {cmd:?}: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("stdin not captured")?;
+    let stdout = child.stdout.take().ok_or("stdout not captured")?;
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            if tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let next = |what: &str| -> Res<String> {
+        match rx.recv_timeout(TIMEOUT) {
+            Ok(Ok(line)) => Ok(line),
+            Ok(Err(e)) => Err(format!("{what}: {e}")),
+            Err(_) => Err(format!("{what}: no reply while the pipe stayed open")),
+        }
+    };
+    let outcome = (|| -> Res<()> {
+        stdin.write_all(b"one\n").map_err(|e| e.to_string())?;
+        stdin.flush().map_err(|e| e.to_string())?;
+        assert_eq!(next("first line")?, "got one");
+        stdin.write_all(b"two\n").map_err(|e| e.to_string())?;
+        drop(stdin);
+        assert_eq!(next("second line")?, "then two");
+        Ok(())
+    })();
+    if outcome.is_err() {
+        let _ = child.kill();
+    }
+    child.wait().map_err(|e| e.to_string())?;
+    outcome
+}
+
 /// Every exit flushes the files open for writing (D98): an uncaught
 /// exception, as CPython, and a fatal fault, which CPython has none of
 /// here (it promotes to a bigint), so `run` and native agree alone.
@@ -3011,6 +3165,7 @@ fn expect_defaults() {
         native_deviation: None,
         unjoined: None,
         native_stderr: None,
+        stdin: None,
     };
     assert_eq!(parse_expect("print(1)\n"), Ok(want()));
     assert_eq!(parse_expect(""), Ok(want()));
@@ -3026,8 +3181,23 @@ fn expect_reads_directives() {
         native_deviation: Some("lines".to_string()),
         unjoined: Some("a fault".to_string()),
         native_stderr: None,
+        stdin: None,
     };
     assert_eq!(parse_expect(src), Ok(want));
+}
+
+#[test]
+fn expect_reads_stdin_escapes() {
+    let got = |src: &str| parse_expect(src).map(|e| e.stdin);
+    assert_eq!(
+        got("# stdin: a\\nb\\x00\\xff\\\\\n"),
+        Ok(Some(b"a\nb\x00\xff\\".to_vec()))
+    );
+    assert_eq!(got("# stdin:\n"), Ok(Some(Vec::new())));
+    assert_eq!(got("x = 1\n"), Ok(None));
+    assert!(got("# stdin: \\q\n").is_err());
+    assert!(got("# stdin: \\x4\n").is_err());
+    assert!(got("# stdin: a\n# stdin: b\n").is_err());
 }
 
 #[test]
@@ -3062,6 +3232,7 @@ fn mismatch_reports_status_and_stdout() {
             native_deviation: None,
             unjoined: None,
             native_stderr: None,
+            stdin: None,
         },
     };
     let ok = Run {
@@ -3093,6 +3264,7 @@ fn memcheck_fails_closed() {
             native_deviation: None,
             unjoined: None,
             native_stderr: None,
+            stdin: None,
         },
     };
     let ran = |stdout: &str, status: i32| -> Res<Run> {

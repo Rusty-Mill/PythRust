@@ -57,8 +57,11 @@ impl<'m> Interp<'m, '_> {
             .map(|v| v.and_then(|v| path(v, span)))
             .collect::<Exec<'m, Vec<&str>>>()?;
         Ok(match (f, paths.as_slice()) {
-            (StdFn::Stdout | StdFn::Stderr, []) => {
-                let file = textio::File::std_stream(f == StdFn::Stderr);
+            (StdFn::Stdout | StdFn::Stderr | StdFn::Stdin, []) => {
+                let file = match f {
+                    StdFn::Stdin => textio::File::std_in(),
+                    _ => textio::File::std_stream(f == StdFn::Stderr),
+                };
                 Value::File(Rc::new(File {
                     file: RefCell::new(file),
                 }))
@@ -142,7 +145,7 @@ pub(super) fn file_call<'m>(
         (Name::Write, [Value::Str(s)]) => file.write_text_with(s, out).map(count),
         (Name::Write, [Value::Bytes(b)]) => file.write_bytes(b).map(count),
         (Name::Flush, []) => file.flush_with(out).map(|()| Value::None),
-        (Name::Close, []) => file.close().map(|()| Value::None).map_err(FileError::Os),
+        (Name::Close, []) => file.close().map(|()| Value::None),
         _ => {
             let msg = format!("internal: file method `{}` here", name.as_str());
             return Err(rt_err(span, msg).into());

@@ -298,4 +298,4 @@ Placed beside Nano's post-M6 steps 2-7 (D229); independent of them.
 
 - [x] *`sys.stdout`/`sys.stderr` and `print(file=)` (#1915 A, D229, D232).*
 - [x] *`SystemExit` and `sys.exit` (#1915 B, D230, D231).*
-- [ ] *`sys.stdin` (#1915 C, D233).*
+- [x] *`sys.stdin` (#1915 C, D233).* A text reader in `check`, `run` and `build`: `read()`, `readline()` and `for line in sys.stdin`, with newlines as CPython's per platform (as written off Windows, universal on Windows). Corpus `sys_stdin_read`, `sys_stdin_readline`, `sys_stdin_lines`, `sys_stdin_empty`, `sys_stdin_bad_utf8`, `sys_stdin_alias_close`, `sys_stdin_close_imported`, `sys_stdin_close_argument`, `sys_stream_close_alias`, named errors `sys_stdin_buffer_unsupported`, `sys_stdin_close`, `sys_stdin_assign`, `sys_stdin_task`; the harness gains `# stdin:` and `sys_stdin_newlines_match_cpython` compares the newline handling on each platform.
