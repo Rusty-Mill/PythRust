@@ -203,6 +203,7 @@ pub(super) fn csv_call<'m>(
             return Err(rt_err(span, msg).into());
         }
     };
+    let mut written = 0;
     for row in rows {
         let Value::List(fields) = row else {
             return Err(rt_err(span, "internal: a csv row is a list".to_string()).into());
@@ -218,9 +219,12 @@ pub(super) fn csv_call<'m>(
             .collect::<Result<Vec<_>, _>>()?;
         let line = csv::format_row(&fields, w.dialect);
         let wrote = w.file.file.borrow_mut().write_text_with(&line, out);
-        wrote.map_err(|e| file_error(e, span))?;
+        written += wrote.map_err(|e| file_error(e, span))?;
     }
-    Ok(Value::None)
+    Ok(match name {
+        Name::Writerow => count(written),
+        _ => Value::None,
+    })
 }
 
 /// `print(..., file=f)`: `line` written to text writer `f`.

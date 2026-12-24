@@ -187,7 +187,7 @@ pub(super) fn file_signature(
         }
         "writerow" => Ok(FileSig {
             csv: true,
-            ..sig(Some(rows), Type::None, false)
+            ..sig(Some(rows), Type::Int, false)
         }),
         "writerows" => Ok(FileSig {
             csv: true,

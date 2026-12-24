@@ -2628,6 +2628,7 @@ def main() -> None:
     w.writerow([])
     w.writerow(["line\nbreak", "é 東", "x\ry"])
     emit(w, [["1", "2"], ["3", ""]])
+    print(w.writerow(["a", "b,c"]), w.writerow([]), w.writerow(["é", "東"]))
     t = csv.writer(f, delimiter="\t", quotechar="'")
     t.writerow(["a\tb", "it's", 'q"q', "d,e"])
     f.close()
@@ -2660,7 +2661,7 @@ main()
     assert_eq!(native, want, "build");
     assert_eq!(want.status, 0, "{}", want.stdout);
     assert!(
-        want.stdout.starts_with("b'a,b c,\"d,e\""),
+        want.stdout.starts_with("9 2 5\nb'a,b c,\"d,e\""),
         "{}",
         want.stdout
     );

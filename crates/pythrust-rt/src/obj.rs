@@ -606,11 +606,12 @@ pub unsafe extern "C" fn pt_csv_writer(
 }
 
 /// Writes each row of `rows` through `w`, stopping at the first failure,
-/// which is left pending at `at`.
-fn write_rows<'a>(w: &PtObj, at: Site, rows: impl Iterator<Item = &'a crate::seq::PtSeq>) {
+/// which is left pending at `at`. How many code points it wrote.
+fn write_rows<'a>(w: &PtObj, at: Site, rows: impl Iterator<Item = &'a crate::seq::PtSeq>) -> usize {
     let Obj::Csv(file, d) = &w.obj else {
-        return;
+        return 0;
     };
+    let mut written = 0;
     for row in rows {
         let items = row.items.borrow();
         // SAFETY: each item of a `list[str]` is a live string.
@@ -620,14 +621,16 @@ fn write_rows<'a>(w: &PtObj, at: Site, rows: impl Iterator<Item = &'a crate::seq
             .collect();
         let line = csv::format_row(&fields, *d);
         let wrote = lock(file).write_text_with(&line, &mut Stdout);
-        if on_result(at, wrote).is_none() {
-            return;
+        match on_result(at, wrote) {
+            Some(n) => written += n,
+            None => break,
         }
     }
+    written
 }
 
-/// `w.writerow(row)` of a csv writer, with an exception pending on a
-/// failed write.
+/// `w.writerow(row)` of a csv writer: how many code points it wrote, with
+/// an exception pending on a failed write.
 ///
 /// # Safety
 ///
@@ -641,10 +644,11 @@ pub unsafe extern "C" fn pt_csv_writerow(
     head_len: usize,
     tail: *const u8,
     tail_len: usize,
-) {
+) -> i64 {
     // SAFETY: guaranteed by the caller.
     let ((w, at), row) = unsafe { (file_site(w, head, head_len, tail, tail_len), &*row) };
-    write_rows(w, at, std::iter::once(row));
+    let n = write_rows(w, at, std::iter::once(row));
+    i64::try_from(n).unwrap_or(i64::MAX)
 }
 
 /// `w.writerows(rows)` of a csv writer, with an exception pending on a
