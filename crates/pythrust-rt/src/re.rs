@@ -325,7 +325,7 @@ impl Pattern {
 
     fn in_set(&self, set: &Set, t: char) -> bool {
         let hit = |c| set.items.iter().any(|i| item_has(i, c));
-        let found = hit(t) || (self.icase && same_case(t).any(hit));
+        let found = hit(t) || (self.icase && hit(fold(t)));
         found != set.negate
     }
 }
@@ -419,16 +419,6 @@ fn lower(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
 }
 
-/// The simple uppercase: `c` itself when its mapping is several
-/// characters (`ß`), as in CPython.
-fn upper(c: char) -> char {
-    let mut u = c.to_uppercase();
-    match (u.next(), u.next()) {
-        (Some(one), None) => one,
-        _ => c,
-    }
-}
-
 /// Letters CPython's `re.I` folds together that their lowercase does
 /// not: (letter, what it folds to).
 const FOLDS: [(char, char); 15] = [
@@ -449,35 +439,42 @@ const FOLDS: [(char, char); 15] = [
     ('\u{fb06}', '\u{fb05}'),
 ];
 
-/// Uppercase letters whose simple lowercase is not what `upper` of it
-/// gives back: the Kelvin, Angstrom and Ohm signs and the like.
-const LOWERS: [(char, char); 6] = [
-    ('\u{212a}', 'k'),
-    ('\u{212b}', '\u{e5}'),
-    ('\u{2126}', '\u{3c9}'),
-    ('\u{3f4}', '\u{3b8}'),
-    ('\u{1e9e}', '\u{df}'),
-    ('\u{130}', 'i'),
-];
-
-/// The characters `re.I` treats as `t`, as a set tests them: its fold,
-/// its uppercase and the letters of [`FOLDS`] and [`LOWERS`] with it.
-fn same_case(t: char) -> impl Iterator<Item = char> {
-    let f = fold(t);
-    [f, upper(f)].into_iter().chain(
-        FOLDS
-            .iter()
-            .chain(&LOWERS)
-            .filter(move |(_, k)| *k == f)
-            .map(|(c, _)| *c),
-    )
-}
-
 /// What `re.I` compares: the simple lowercase, with CPython's small
 /// sets of letters that case-fold together folded to one.
 fn fold(c: char) -> char {
     let l = lower(c);
     FOLDS.iter().find(|(f, _)| *f == l).map_or(l, |(_, k)| *k)
+}
+
+/// `set` with the fold of each member of its ranges added, so testing
+/// the fold of a character finds a member that folds as it does (`[K]`
+/// with the Kelvin sign, `[i]` with `ı`). Wide ranges are left as they
+/// are: they hold their own folds.
+fn fold_set(set: &Set) -> Set {
+    let mut items = set.items.clone();
+    for item in &set.items {
+        let Item::Range(lo, hi) = *item else { continue };
+        if u32::from(hi) - u32::from(lo) > 0x1000 {
+            continue;
+        }
+        let mut run: Option<(char, char)> = None;
+        for c in (lo..=hi).filter(|&c| fold(c) != c) {
+            let f = fold(c);
+            run = match run {
+                Some((a, b)) if u32::from(f) == u32::from(b) + 1 => Some((a, f)),
+                Some((a, b)) => {
+                    items.push(Item::Range(a, b));
+                    Some((f, f))
+                }
+                None => Some((f, f)),
+            };
+        }
+        items.extend(run.map(|(a, b)| Item::Range(a, b)));
+    }
+    Set {
+        items,
+        ..set.clone()
+    }
 }
 
 fn span_text(text: &[char], span: Option<(usize, usize)>) -> String {
@@ -522,7 +519,8 @@ impl Compiler {
                 self.push(Inst::Any)?;
             }
             Node::Set(s) => {
-                self.sets.push(s.clone());
+                let s = if self.icase { fold_set(s) } else { s.clone() };
+                self.sets.push(s);
                 self.push(Inst::Set(self.sets.len() - 1))?;
             }
             Node::Assert(a) => {

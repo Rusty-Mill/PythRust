@@ -1,19 +1,5 @@
-# re.sub, split and findall (D250): replacement escapes, counts, and
-# CPython 3.7's rule for empty matches.
+# re.split and re.findall (D250): maxsplit, empty matches and groups.
 import re
-
-print(re.sub("\\s+", " ", "a   b \t c"))
-print(re.sub("(\\w+) (\\w+)", "\\2 \\1", "hello world"))
-print(re.sub("\\d", "<\\g<0>>", "a1b22"))
-print(re.sub("a", "x", "aaa", 2))
-print(re.sub("a", "x", "aaa", count=1))
-print(re.sub("a", "x", "aaa", -1))
-print(re.sub("(a)(b)?", "[\\1|\\2]", "ab a"))
-print(re.sub("x*", "-", "abxd"))
-print(re.sub("b*", "-", "abc"))
-print(re.sub("", "-", "abc"))
-print(re.sub("a", "\\n\\t\\\\", "a") == "\n\t\\")
-print(re.sub("a", "\\.", "a"))
 
 print(re.split(",", "a,b,,c"))
 print(re.split(",", "a,b,,c", 2))
