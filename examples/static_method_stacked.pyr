@@ -1,0 +1,14 @@
+# deviation: D267: decorators on methods are not supported yet; CPython runs them.
+# expect-error: decorators on methods are not supported yet
+# expect-exit: 1
+class Box:
+    def __init__(self, n: int):
+        self.n = n
+
+    @staticmethod
+    @staticmethod
+    def twice(n: int) -> int:
+        return n * 2
+
+
+print(Box.twice(2))

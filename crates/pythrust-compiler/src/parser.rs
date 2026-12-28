@@ -64,6 +64,7 @@ fn parse_in(
     let mut module = parser.module()?;
     collections::desugar(&mut module, &parser.collections, exported)?;
     *ready = parser.ready;
+    record::static_calls(&mut module);
     Ok(module)
 }
 
@@ -94,7 +95,8 @@ pub fn parse_program(
     }
     let mut module = parse_in(main, bindings, &done, packages, &mut ready, false)?;
     qualify::main_name(&mut module, &parts);
-    let module = qualify::link(parts, module);
+    let mut module = qualify::link(parts, module);
+    record::static_calls(&mut module);
     record::check_modules(&module, &done)?;
     Ok(module)
 }
@@ -417,7 +419,12 @@ impl<'a> Parser<'a> {
             return Err(error(span, "`def` is only allowed at module top level"));
         }
         if matches!(self.peek(), TokenKind::At | TokenKind::Class) {
-            let msg = "a class must be defined at the top level of a module";
+            let static_name =
+                matches!(&self.tok(1).kind, TokenKind::Name(n) if n == "staticmethod");
+            let msg = match self.at(&TokenKind::At) && static_name {
+                true => record::STATIC_OUTSIDE,
+                false => "a class must be defined at the top level of a module",
+            };
             return Err(error(self.tok(0).span, msg));
         }
         self.stmts()

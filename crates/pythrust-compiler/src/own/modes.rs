@@ -57,15 +57,19 @@ pub(super) fn check(module: &Module, analysis: &Analysis) -> Result<()> {
     Ok(())
 }
 
-/// The top-level names of the frozen records' methods: a class's
-/// method may change or keep `self` (D149).
+/// The top-level names of the frozen records' methods with a `self`
+/// (a static one has none, D267): a class's method may change or keep
+/// `self` (D149).
 fn frozen_methods(module: &Module) -> BTreeSet<String> {
     let records = module.body.iter().filter_map(|s| match &s.kind {
         StmtKind::Record(r) if r.kind == RecordKind::Frozen => Some(r),
         _ => None,
     });
     records
-        .flat_map(|r| r.methods.iter().map(|m| method_name(&r.name.name, &m.name)))
+        .flat_map(|r| {
+            let own = r.methods.iter().filter(|m| !r.statics.contains(m));
+            own.map(|m| method_name(&r.name.name, &m.name))
+        })
         .collect()
 }
 

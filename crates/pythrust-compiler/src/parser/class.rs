@@ -3,7 +3,7 @@
 //! `self` (D144); [`super::init`] checks that each is assigned on every
 //! path before `self` is used (D145).
 
-use super::record::{check_method, method, Body};
+use super::record::{check_method, method, statics, Body};
 use super::{error, init, Parser};
 use crate::ast::{
     Block, Expr, ExprKind, Field, FuncDef, Ident, Mode, RecordDef, RecordKind, Stmt, StmtKind,
@@ -35,6 +35,7 @@ impl Parser<'_> {
             name: name.clone(),
             fields,
             methods: body.methods.iter().map(|m| m.name.clone()).collect(),
+            statics: statics(&body),
             kind: RecordKind::Plain,
             span,
         };
@@ -42,7 +43,11 @@ impl Parser<'_> {
             kind: StmtKind::Record(class),
             span,
         };
-        let methods = body.methods.into_iter().map(|m| method(&name, m));
+        let static_names = body.statics;
+        let methods = body
+            .methods
+            .into_iter()
+            .map(|m| method(&name, &static_names, m));
         Ok(std::iter::once(first).chain(methods).collect())
     }
 
@@ -59,8 +64,10 @@ impl Parser<'_> {
         let mut body = Body::default();
         let mut annotations = Vec::new();
         while !self.eat(&TokenKind::Dedent) {
-            if let Some(def) = self.class_member(class, &mut annotations)? {
-                check_method(class, RecordKind::Plain, &def, &body)?;
+            if let Some((def, is_static)) = self.class_member(class, &mut annotations)? {
+                check_method(class, RecordKind::Plain, is_static, &def, &body)?;
+                body.statics
+                    .extend(is_static.then(|| def.name.name.clone()));
                 body.methods.push(def);
             }
         }
@@ -73,7 +80,7 @@ impl Parser<'_> {
         &mut self,
         class: &Ident,
         annotations: &mut Vec<(Ident, TypeExpr)>,
-    ) -> Result<Option<FuncDef>> {
+    ) -> Result<Option<(FuncDef, bool)>> {
         let tok = self.tok(0);
         match &tok.kind {
             TokenKind::Pass => {
@@ -81,7 +88,9 @@ impl Parser<'_> {
                 self.expect(&TokenKind::Newline)?;
                 Ok(None)
             }
-            TokenKind::Def | TokenKind::Temper => {
+            TokenKind::Def | TokenKind::Temper | TokenKind::At => {
+                let is_static = self.method_decorator()?;
+                let tok = self.tok(0);
                 let at = usize::from(tok.kind == TokenKind::Temper) + 1;
                 let init = matches!(&self.tok(at).kind, TokenKind::Name(n) if n == "__init__");
                 let saved = std::mem::replace(&mut self.init, init.then(Vec::new));
@@ -90,13 +99,9 @@ impl Parser<'_> {
                 let def = def?;
                 annotations.extend(stored.unwrap_or_default());
                 let mut def = def;
-                check_dunder(class, &mut def)?;
-                Ok(Some(def))
+                check_dunder(class, &mut def, is_static)?;
+                Ok(Some((def, is_static)))
             }
-            TokenKind::At => Err(error(
-                tok.span,
-                "decorators on methods are not supported yet",
-            )),
             TokenKind::Name(_) if self.tok(1).kind == TokenKind::Colon => {
                 let msg = "class-body field declarations are not supported yet; \
                            assign `self.x` in `__init__`";
@@ -113,10 +118,14 @@ impl Parser<'_> {
 
 /// A dunder method is one D147 admits; `__init__` returns nothing and
 /// the printable ones return `str`, as CPython requires.
-fn check_dunder(class: &Ident, def: &mut FuncDef) -> Result<()> {
+fn check_dunder(class: &Ident, def: &mut FuncDef, is_static: bool) -> Result<()> {
     let n = def.name.name.as_str();
     if !(n.starts_with("__") && n.ends_with("__")) {
         return Ok(());
+    }
+    if is_static {
+        let msg = format!("`{n}` cannot be a static method");
+        return Err(error(def.name.span, msg));
     }
     if !DUNDERS.contains(&n) {
         let msg = format!(
@@ -265,6 +274,35 @@ mod tests {
     }
 
     #[test]
+    fn a_static_method_has_no_self_and_is_listed() {
+        let src = "class P:\n    @staticmethod\n    def f(x: int) -> int:\n        return x\n\
+                   \x20   def g(self):\n        return 1\nprint(P.f(2))\n";
+        let m = parse(src).unwrap_or_else(|e| panic!("{e}"));
+        let StmtKind::Record(r) = &m.body[0].kind else {
+            panic!("not a class");
+        };
+        let named: Vec<&str> = r.statics.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(named, ["f"]);
+        assert_eq!(m.statics().into_iter().collect::<Vec<_>>(), ["P.f"]);
+        // The class form of the call is the call of the lifted def.
+        let call = format!("{:?}", m.body.last());
+        assert!(call.contains("Name(\"P.f\")"), "{call}");
+    }
+
+    #[test]
+    fn only_a_lone_static_method_decorator_is_accepted() {
+        let err = |src: &str| parse(src).map(drop).unwrap_err().to_string();
+        let two = "class P:\n    @staticmethod\n    @staticmethod\n    def f(x: int) -> int:\n        return x\n";
+        assert!(err(two).contains("decorators on methods are not supported yet"));
+        let call = "class P:\n    @staticmethod()\n    def f(x: int) -> int:\n        return x\n";
+        assert!(err(call).contains("decorators on methods are not supported yet"));
+        let dunder = "class P:\n    @staticmethod\n    def __str__() -> str:\n        return 'p'\n";
+        assert!(err(dunder).contains("`__str__` cannot be a static method"));
+        let outside = "@staticmethod\ndef f(x: int) -> int:\n    return x\n";
+        assert!(err(outside).contains("applies only to a method in a class body"));
+    }
+
+    #[test]
     fn fields_are_init_stores_in_first_store_order() {
         let init = "        self.b = k\n        self.a: str = 'x'\n        self.b += 1\n";
         assert_eq!(fields(init), ["b", "a"]);
@@ -340,7 +378,7 @@ mod tests {
                 "class attributes are not supported yet",
             ),
             (
-                "class P:\n    @staticmethod\n    def f():\n        pass\n",
+                "class P:\n    @classmethod\n    def f():\n        pass\n",
                 "decorators on methods",
             ),
             (

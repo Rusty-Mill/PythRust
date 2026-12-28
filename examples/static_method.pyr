@@ -1,0 +1,68 @@
+# Static methods (step 6-4a, D267): `@staticmethod` on a method of a plain
+# class, a dataclass and a frozen record. `P.m(x)` and `p.m(x)` both call it;
+# a parameter may be named `self`; `temper def` combines.
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Point:
+    x: int
+    y: int
+
+    @staticmethod
+    def add(a: int, b: int) -> int:
+        return a + b
+
+    def total(self) -> int:
+        return Point.add(self.x, self.y)
+
+
+@dataclass
+class Box:
+    items: list[int]
+
+    @staticmethod
+    def label() -> str:
+        return "bôîte"
+
+    def size(self) -> int:
+        return len(self.items)
+
+    @staticmethod
+    def sum_of(p: Point) -> int:
+        return p.x + p.y
+
+
+class Counter:
+    def __init__(self, n: int):
+        self.n = n
+
+    @staticmethod
+    def shout(s: str) -> str:
+        return s.upper() + "!"
+
+    @staticmethod
+    def self_arg(self: int) -> int:
+        return self * 2
+
+    @staticmethod
+    def first(xs: list[int]) -> int:
+        return xs[0]
+
+    @staticmethod
+    temper def twice(n: int) -> int:
+        return n * 2
+
+    def bump(self) -> int:
+        return Counter.twice(self.n) + self.n
+
+
+p = Point(3, 4)
+print(Point.add(1, 2), p.add(5, 6), p.total())
+b = Box([1, 2, 3])
+print(Box.label(), b.label(), b.size(), Box.sum_of(p), b.sum_of(Point(1, 1)))
+c = Counter(5)
+print(Counter.shout("héllo"), c.shout("ça va"), Counter.self_arg(4), c.self_arg(7))
+print(Counter.twice(21), c.twice(4), c.bump())
+data = [9, 8]
+print(Counter.first(data), c.first(data), data)

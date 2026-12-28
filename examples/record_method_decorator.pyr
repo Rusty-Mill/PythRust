@@ -1,4 +1,4 @@
-# deviation: D131: decorators on methods are not supported yet; CPython runs them.
+# deviation: D131, D267: `@classmethod` and decorators on methods are not supported yet; CPython runs them.
 # expect-error: decorators on methods are not supported yet
 # expect-exit: 1
 from dataclasses import dataclass
@@ -8,8 +8,8 @@ from dataclasses import dataclass
 class Point:
     x: int
 
-    @staticmethod
-    def origin() -> int:
+    @classmethod
+    def origin(cls) -> int:
         return 0
 
 

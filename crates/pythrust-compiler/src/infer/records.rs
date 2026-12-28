@@ -26,6 +26,8 @@ pub(super) struct Record {
     pub fields: Vec<(String, Type)>,
     /// Its methods' own names.
     pub methods: BTreeSet<String>,
+    /// The methods under `@staticmethod` (D267): no `self`.
+    pub statics: BTreeSet<String>,
     /// Frozen, a dataclass or a plain class.
     pub kind: RecordKind,
 }
@@ -52,6 +54,7 @@ impl Checker {
             let record = Record {
                 fields: Vec::new(),
                 methods: BTreeSet::new(),
+                statics: BTreeSet::new(),
                 kind: r.kind,
             };
             self.records.insert(r.name.name.clone(), record);
@@ -66,9 +69,11 @@ impl Checker {
                 fields.push((f.name.name.clone(), ty));
             }
             let methods = r.methods.iter().map(|m| m.name.clone()).collect();
+            let statics = r.statics.iter().map(|m| m.name.clone()).collect();
             let record = Record {
                 fields,
                 methods,
+                statics,
                 kind: r.kind,
             };
             self.records.insert(r.name.name.clone(), record);
@@ -238,7 +243,14 @@ impl Checker {
         let Some(sig) = self.method_sig(&name, span)? else {
             return Err(error(attr.span, format!("method `{name}` is not defined")));
         };
-        let rest = self.after_self(sig, receiver, value.span)?;
+        let is_static = self
+            .records
+            .get(&record)
+            .is_some_and(|r| r.statics.contains(&attr.name));
+        let rest = match is_static {
+            true => sig,
+            false => self.after_self(sig, receiver, value.span)?,
+        };
         let shown = method_name(unqualified(&record), &attr.name);
         self.bind_args(&shown, &rest, args, span)?;
         Ok(rest.ret)
@@ -390,6 +402,29 @@ mod tests {
                    \x20   def count(self, k: int) -> int:\n        return self.n * k\n\
                    print(C(2).count(3), [1, 1].count(1))\n";
         assert!(check(src).is_ok());
+    }
+
+    const STATIC: &str = "class S:\n    def __init__(self, n: int):\n        self.n = n\n\
+                          \x20   @staticmethod\n    def add(a: int, b: int) -> int:\n        return a + b\n\
+                          \x20   def get(self) -> int:\n        return self.n\n";
+
+    #[test]
+    fn a_static_method_is_called_through_the_class_or_an_instance() {
+        let ok = format!("{STATIC}s = S(1)\nprint(S.add(1, 2), s.add(3, 4), s.get())\n");
+        assert!(check(&ok).is_ok(), "{:?}", check(&ok));
+        // `self` is not bound: the instance's call takes every parameter.
+        let few = err(&format!("{STATIC}print(S(1).add(1))\n"));
+        assert!(few.contains("add"), "{few}");
+        let ty = err(&format!("{STATIC}print(S.add(1, 'x'))\n"));
+        assert!(ty.contains("expected int"), "{ty}");
+    }
+
+    #[test]
+    fn a_method_through_its_class_or_as_a_value_stays_an_error() {
+        let by_class = err(&format!("{STATIC}print(S.get(S(1)))\n"));
+        assert!(by_class.contains("is a record, not a value"), "{by_class}");
+        let value = err(&format!("{STATIC}f = S.add\n"));
+        assert!(value.contains("is a record, not a value"), "{value}");
     }
 
     #[test]

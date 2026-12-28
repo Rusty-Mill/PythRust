@@ -1251,7 +1251,9 @@ impl<'m> Interp<'m, '_> {
             return Ok(v);
         }
         let name = crate::ast::method_name(&r.def.name.name, &attr.name);
+        let is_static = r.def.statics.iter().any(|s| s.name == attr.name);
         match self.globals.get(name.as_str()) {
+            Some(Value::Func(f)) if is_static => Ok(Value::Func(Rc::clone(f))),
             Some(Value::Func(f)) => Ok(Value::Bound(Rc::new(Bound {
                 func: Rc::clone(f),
                 receiver: Value::Record(r),

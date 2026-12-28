@@ -255,6 +255,18 @@ Optimized builds of base `82d6fd5` and landed `a691704`, same host, 10^8 iterati
 
 A function value is now a counted object, so binding one inside a hot loop allocates and frees it each pass (about 70 ns here) and a call goes through the thunk. The base compiled a call through a plain def's value as fast as the direct call (probably devirtualized and inlined). One shared 4-CPU VM, unpinned; no claim against CPython.
 
+### The capture-free closure object (D228, as built D271)
+
+A def used as a value that captures nothing is one shared, never-freed object per def (`pt_static_closure`): no allocation, one count bump per evaluation. It is made on first use, a compare-and-swap on the def's static word deciding between threads (the loser frees its copy), holds a reference of its own so its count never reaches zero, is no collector candidate (it holds nothing) and is not in the debug leak count. An over-release of it anywhere is a use-after-free of the shared object, which the leak count cannot see; tasks evaluating the same def contend on one count (not measured). Identity is unobservable (D147, D193). Same programs as the table above, optimized build, five interleaved runs, seconds (median, min to max); the base and landed columns are the earlier table's, taken the same day on the same host, while the control row moved 0.56 to 0.66 s, so compare each row only within a column:
+
+| Loop body | base 82d6fd5 | landed a691704 | with D228 |
+|---|---|---|---|
+| bound before the loop | 0.539 | 1.004 | 1.313 (1.221 to 1.579) |
+| bound inside the loop | 0.565 | 7.191 | 2.523 (1.976 to 2.986) |
+| `double(acc)` direct (control) | 0.576 | 0.564 | 0.660 (0.646 to 0.743) |
+
+The inside-the-loop case is no longer an allocation per pass, but it is not back to the base: the call still goes through the thunk, and the base probably inlined it. Neither D175(2) nor D207 sets a numeric bar.
+
 ## The cycle collector
 
 Step 5-5 (#1268; D151, D152, D175). `pythrust-rt/src/gc.rs` is synchronous trial deletion over the sequences whose descriptor holds an `&` back-reference (`PtSeq::cyc`: a class that can reach itself, and any container or tuple holding one):

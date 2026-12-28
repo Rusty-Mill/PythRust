@@ -1,0 +1,9 @@
+# deviation: D267: `@staticmethod` applies only to a method in a class body; CPython 3.13 allows it on a function.
+# expect-error: `@staticmethod` applies only to a method in a class body
+# expect-exit: 1
+@staticmethod
+def twice(n: int) -> int:
+    return n * 2
+
+
+print(twice(4))
