@@ -19,15 +19,15 @@ Answered from repo docs and remind-me; each answer cites its source. Backfilled 
 - **Q:** Which backend? **A:** Cranelift AOT via `pythrust build`, linking `pythrust-rt` with system `cc` (MSVC `link.exe` on Windows). [stated] — D9
 - **Q:** Must native match `run`? **A:** Yes: stdout, exit status and stderr byte-for-byte for corpus programs (`corpus_matches_native`). [stated] — native.md
 - **Q:** What is a backend gap? **A:** A named compile error "native backend does not support X yet"; never guess. A gap is not a language restriction. [stated]
-- **Q:** CI targets? **A:** x86-64 and AArch64 Linux, macOS and Windows (MSVC) are configured. All six passed at PR #119 head `8ddfb76` (CI run 42421234961), including Windows PE security checks. The resumed main-integrated head needs fresh exact-head hosted validation and independent review. MinGW remains unsupported/unvalidated. See native.md § Targets for the checks and roadmap.md for status.
+- **Q:** CI targets? **A:** x86-64 and AArch64, on Linux and Windows (MSVC). macOS was dropped on 2026-12-24 (`ebd7afc`, D272). MinGW is unsupported and unvalidated. See native.md § Known gaps, Targets. [stated]
 
 ## Dependencies and unsafe
 - **Q:** May I add a crate? **A:** Only with PR justification; `cranelift-*` accepted. [stated] — CLAUDE.md
-- **Q:** Where is `unsafe` allowed? **A:** Audited C ABI of `pythrust-rt`, generated binding shims (fixed template, audit test), `pythrust-rt::sync::Slot`. Nowhere else (`forbid(unsafe_code)`). [stated] — D27
+- **Q:** Where is `unsafe` allowed? **A:** Audited C ABI of `pythrust-rt`, generated binding shims (fixed template, audit test), `pythrust-rt::sync::Slot` and the cycle collector `pythrust-rt::gc`. Nowhere else (`forbid(unsafe_code)`). [stated] — D27, D176
 
 ## Process
 - **Q:** Branch/PR rules? **A:** One branch and PR per thread, commit small; ask before public API, dependency or deletion changes. [stated] — CLAUDE.md
-- **Q:** Checks before PR? **A:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`; Miri job when `sync.rs` changes. [stated]
+- **Q:** Checks before PR? **A:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`; Miri job when `sync.rs` or `gc.rs` changes. [stated]
 - **Q:** What goes to remind-me? **A:** Decisions and PR/merge activity immediately (`remind_me_add`), session capture at end. [stated] — CLAUDE.md
 - **Q:** Who answers design questions? **A:** `project-expert` subagent first; Nano only for intent, scope, taste, or reversing a [stated] row. [stated] — D36
 

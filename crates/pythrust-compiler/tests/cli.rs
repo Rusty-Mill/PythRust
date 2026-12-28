@@ -528,6 +528,24 @@ fn loose_callee_stores_reach_tempered_call_checks() {
     }
 }
 
+/// Issue #72: list `+` in unrelated loose code once failed to lower, which
+/// silently skipped D3 and D4 for the whole program.
+#[test]
+fn a_loose_list_add_keeps_the_tempered_alias_check() {
+    let tmp = scratch("loose_list_add_alias_check");
+    let src = "temper def f(n: int) -> int:\n    a = [1]\n    b = a\n    b.append(n)          # D4: a is used later\n    return len(a)\n\nprint(f(3))\nz = [1] + [2]            # unrelated loose code\n";
+    for command in ["check", "run", "build"] {
+        let out = pythrust(command, &tmp, "issue72", src);
+        let err = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{command}: {err}");
+        assert!(
+            err.contains("tempered `f` changes `b` while `a` may be the same list"),
+            "{command}: {err}"
+        );
+        assert!(out.stdout.is_empty(), "{command}: {out:?}");
+    }
+}
+
 #[test]
 fn joined_receiver_aliases_reject_before_any_execution() {
     let tmp = scratch("joined_receiver_aliases");
