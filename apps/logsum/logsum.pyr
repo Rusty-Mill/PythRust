@@ -1,9 +1,10 @@
 # logsum: summarize a CSV by a key column.
 # The second app (docs/roadmap.md#second-app-log-summarizer). This is the
-# CPython version, the oracle for the Pythrust one; it keeps to what
-# Pythrust supports, so the two run from one source.
+# one source for both: Pythrust runs and builds it as written, every
+# function tempered, and CPython, its oracle, runs it loosened (the tests
+# strip `temper`, the modes and the `raises` clauses).
 #
-#   logsum.py FILE KEY VALUE
+#   logsum FILE KEY VALUE
 #
 # FILE has a header line. For every key in column KEY it prints how many
 # rows it has and the sum, min, max and mean of the integers in column VALUE,
@@ -12,22 +13,22 @@
 import sys
 
 
-def column(header: list[str], name: str) -> int:
+temper def column(header: list[str], name: str) -> int:
     for i in range(len(header)):
         if header[i].strip() == name:
             return i
     return -1
 
 
-def summarize(
+temper def summarize(
     path: str,
     key: str,
     value: str,
-    count: dict[str, int],
-    total: dict[str, int],
-    low: dict[str, int],
-    high: dict[str, int],
-) -> int:
+    mut count: dict[str, int],
+    mut total: dict[str, int],
+    mut low: dict[str, int],
+    mut high: dict[str, int],
+) -> int raises OSError, UnicodeDecodeError:
     skipped = 0
     with open(path, "r", encoding="utf-8") as f:
         first = True
@@ -68,7 +69,7 @@ def summarize(
     return skipped
 
 
-def main() -> None:
+temper def main() -> None raises OSError, UnicodeDecodeError:
     if len(sys.argv) < 4:
         print("usage: logsum FILE KEY VALUE")
         return

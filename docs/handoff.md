@@ -12,7 +12,7 @@ Current as of main `7a9935ca85ea2579c75f6055e47a2a69bb33bf6b` (2026-12-28). The 
 - M0–M5 and M6a–M6d: interpreter and checker, native backend, tempering and ownership, stdlib, Rust bindings, tasks/`pause`, manifest/lockfile and embedded binding-runtime source.
 - Post-M6 steps 1 to 5: string methods and builtins, f-strings, `with open`, `try`/`finally`, comprehensions, multi-file modules, frozen records, user exceptions, mutable and plain classes, the cycle collector and user context managers.
 - Step 6 so far: `key=`, function values, lambdas, nested `def` and closures, `@staticmethod`.
-- The second app, `apps/logsum`, beside fclone-lite; `csv` and `re`.
+- The second app, `apps/logsum` (`logsum.pyr`), beside fclone-lite; `csv` and `re`.
 
 **Not built**
 - M6e, the Python bridge and `dyn` (cards #1288, #1289, #1290, #1150). The second app it waited for exists.
@@ -20,7 +20,8 @@ Current as of main `7a9935ca85ea2579c75f6055e47a2a69bb33bf6b` (2026-12-28). The 
 - Parked: `shared[T]` and channels, and the other items the roadmap lists with their triggers.
 
 **Worth knowing**
-- No app in `apps/` uses `temper def` yet.
+- Both apps are tempered: `logsum.pyr` and `fclone_fast.pyr` (`apps_stay_tempered` holds it). fclone-lite's `.py` programs stay plain Python, as CPython's oracle and the benchmarks' source.
+- Seeded differential testing (`tests/conformance/differential.rs`): generated programs of closures and exception cleanup must agree across CPython, `run` and `build`. `PYTHRUST_DIFF_SEED` and `PYTHRUST_DIFF_CASES` widen the search.
 - Issue #73: the fix for its remaining findings (#812, PR #131) is merged; the issue is still open.
 - Performance experiments, all merged: [#806](benchmarks.md#internal-two-int-returnunpack-806), [#807](benchmarks.md#adjacent-native-string-chains-807), [#808](benchmarks/card808.md) (measurement only), [#809](benchmarks/card809.md), [#811](benchmarks/card811.md), [#814](benchmarks/card814.md), [#815](benchmarks/card815.md), #816 (literal-divisor clones, D69), [#817](benchmarks/card817.md) (profiling only). [#810](benchmarks/card810.md) was rejected for a float-list regression; only its evidence was merged.
 - #396 (PR #119) is merged. macOS was dropped as a CI target on 2026-12-24 (D272).

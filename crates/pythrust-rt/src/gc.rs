@@ -3,9 +3,12 @@
 //!
 //! A sequence whose descriptor holds a cyclic back-reference
 //! ([`seq::PtSeq::cyc`]) is a *candidate* when a drop leaves its count
-//! above zero: it goes in a buffer, once. When the buffer holds
-//! [`THRESHOLD`] candidates, the next allocation collects, and the end of
-//! the program collects what remains. A collection:
+//! above zero: it goes in a buffer, once. When the buffer holds enough
+//! candidates, the next allocation collects, and the end of the program
+//! collects what remains. Enough is [`THRESHOLD`], or more when the last
+//! collection kept a larger graph (D276): rescanning what lives then costs
+//! a constant per candidate, not a whole walk every [`THRESHOLD`]. A
+//! collection:
 //!
 //! 1. finds the candidates' graph, following only candidate-capable
 //!    sequences (a sequence that cannot reach a cycle is on none);
@@ -29,7 +32,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::seq::{self, PtSeq};
 
-/// Buffered candidates that make the next allocation collect.
+/// The fewest buffered candidates that make the next allocation collect.
 const THRESHOLD: usize = 1024;
 
 /// The buffered candidates, as sequence pointers.
@@ -38,6 +41,8 @@ static ROOTS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 static BUFFERED: AtomicUsize = AtomicUsize::new(0);
 /// Executors started and not ended.
 static EXECUTORS: AtomicUsize = AtomicUsize::new(0);
+/// Buffered candidates that make the next collection due.
+static DUE: AtomicUsize = AtomicUsize::new(THRESHOLD);
 
 fn roots() -> MutexGuard<'static, Vec<u64>> {
     ROOTS.lock().unwrap_or_else(PoisonError::into_inner)
@@ -63,11 +68,21 @@ pub(crate) fn candidate(s: &PtSeq, p: u64) {
 
 /// Whether enough candidates wait, and nothing else runs, for a collection.
 pub(crate) fn due() -> bool {
-    due_at(BUFFERED.load(Relaxed), EXECUTORS.load(Relaxed))
+    due_at(
+        BUFFERED.load(Relaxed),
+        DUE.load(Relaxed),
+        EXECUTORS.load(Relaxed),
+    )
 }
 
-fn due_at(buffered: usize, executors: usize) -> bool {
-    buffered >= THRESHOLD && executors == 0
+fn due_at(buffered: usize, due: usize, executors: usize) -> bool {
+    buffered >= due && executors == 0
+}
+
+/// The candidates to wait for after a collection that kept `survived`
+/// sequences and slots.
+fn next_due(survived: usize) -> usize {
+    survived.max(THRESHOLD)
 }
 
 /// Collects until the candidates are gone or stop yielding: the end of the
@@ -110,7 +125,8 @@ pub(crate) fn collect() -> bool {
         return false;
     };
     let alive = alive(&graph);
-    free(&graph, &alive);
+    let survived = free(&graph, &alive);
+    DUE.store(next_due(survived), Relaxed);
     dead.iter().for_each(|&p| drop_box(p));
     true
 }
@@ -189,8 +205,10 @@ fn alive(g: &Graph) -> Vec<bool> {
 
 /// Frees what is not `alive`: drops what each such sequence holds outside
 /// the garbage, as a drop does, then frees the sequences. Resets the
-/// places of the rest.
-fn free(g: &Graph, alive: &[bool]) {
+/// places of the rest, and returns their size: the sequences and slots a
+/// later collection would walk again.
+fn free(g: &Graph, alive: &[bool]) -> usize {
+    let mut survived = 0;
     let mut todo = Vec::new();
     let mut garbage = Vec::new();
     let mut held_garbage = Vec::new();
@@ -199,6 +217,7 @@ fn free(g: &Graph, alive: &[bool]) {
         let s = unsafe { seq::seq(p) };
         if alive[i] {
             s.place.store(0, Relaxed);
+            survived += 1 + s.items.borrow().len();
             continue;
         }
         garbage.push(p);
@@ -217,6 +236,7 @@ fn free(g: &Graph, alive: &[bool]) {
     }
     seq::free_all(todo);
     garbage.into_iter().for_each(drop_box);
+    survived
 }
 
 /// Frees the allocation of sequence `p` once its slots hold nothing.
@@ -397,9 +417,36 @@ mod tests {
 
     #[test]
     fn a_collection_is_due_at_the_threshold_with_no_executor_alive() {
-        assert!(!due_at(THRESHOLD - 1, 0));
-        assert!(due_at(THRESHOLD, 0));
-        assert!(!due_at(THRESHOLD, 1));
+        assert!(!due_at(THRESHOLD - 1, THRESHOLD, 0));
+        assert!(due_at(THRESHOLD, THRESHOLD, 0));
+        assert!(!due_at(THRESHOLD, THRESHOLD, 1));
+        assert!(!due_at(THRESHOLD, THRESHOLD + 1, 0));
+    }
+
+    #[test]
+    fn a_large_surviving_graph_puts_off_the_next_collection() {
+        assert_eq!(next_due(0), THRESHOLD);
+        assert_eq!(next_due(THRESHOLD), THRESHOLD);
+        assert_eq!(next_due(10 * THRESHOLD), 10 * THRESHOLD);
+    }
+
+    #[test]
+    fn only_what_survives_a_collection_counts_toward_the_next() {
+        let _g = setup();
+        let ((a, ta), (b, tb)) = (node(), node());
+        link(a, b);
+        link(b, a);
+        drop_ref(b);
+        let live = [a as u64, b as u64];
+        let g = graph(&live[..1]).expect("unborrowed");
+        // Two nodes of two slots each, then nothing once both are garbage.
+        assert_eq!(free(&g, &alive(&g)), 6);
+        drop_ref(a); // the cycle alone holds both now
+        assert!(collect());
+        assert_eq!((count(ta), count(tb)), (1, 1));
+        assert_eq!(DUE.load(Relaxed), THRESHOLD);
+        drop_ref_str(ta);
+        drop_ref_str(tb);
     }
 
     #[test]
