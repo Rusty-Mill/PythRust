@@ -61,6 +61,6 @@ macOS is not a target and nothing checks it (D272).
 ## Known limits
 
 - **Very deep object chains.** In a debug build on Windows (checked 2026-12-28), freeing or building a 1,000,000-node linked list under `run` overflowed the interpreter's stack and crashed; 300,000 nodes worked. CPython handles 1,000,000. This is a crash with a message, not memory corruption.
-- **Large cyclic-capable structures are slow natively.** Building the same list takes time that grows with the square of its length (about 2 s at 100,000 nodes and 22 s at 300,000, debug runtime): the cycle collector re-walks the whole live chain.
+- **Dead cycles are freed late.** The collector waits for as many candidates as the size of what it last kept (at least 1024, D276), so a program with a large live structure can hold more unfreed cycles. The program's end collects them all.
 - **Running out of memory** ends the program; it is never catchable.
 - **Named gaps** that `build` refuses are listed in [native.md](native.md#known-gaps).
