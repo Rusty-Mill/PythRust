@@ -79,6 +79,8 @@ use pythrust_compiler::own::{self, Precision};
 use pythrust_compiler::{infer, lexer, lower, parser, rc, TokenKind};
 
 mod common;
+#[path = "conformance/differential.rs"]
+mod differential;
 #[path = "conformance/link.rs"]
 mod link;
 #[path = "conformance/modules.rs"]
