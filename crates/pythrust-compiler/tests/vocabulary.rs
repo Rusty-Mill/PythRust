@@ -13,6 +13,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use pythrust_compiler::{infer, interp, lexer, own, parser};
 
@@ -82,8 +83,34 @@ fn diagnostics(src: &str) -> Vec<String> {
     out
 }
 
+/// Set in the child [`with_closed_stdin`] starts.
+const STDIN_CLOSED: &str = "PYTHRUST_VOCABULARY_STDIN_CLOSED";
+
+/// Runs the test `name` again in a child process whose stdin is empty.
+///
+/// Why: the corpus runs in process, so its `sys.stdin` programs read this
+/// process's stdin, and would wait for ever on one left open.
+fn with_closed_stdin(name: &str) -> Res<()> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let child = Command::new(exe)
+        .args(["--exact", name])
+        .env(STDIN_CLOSED, "1")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot rerun {name}: {e}"))?;
+    let report = String::from_utf8_lossy(&child.stdout);
+    // A name that matches no test also exits 0, so require the one run.
+    match child.status.success() && report.contains("1 passed") {
+        true => Ok(()),
+        false => Err(format!("{name} did not pass:\n{report}")),
+    }
+}
+
 #[test]
 fn corpus_diagnostics_speak_python() -> Res<()> {
+    if std::env::var_os(STDIN_CLOSED).is_none() {
+        return with_closed_stdin("corpus_diagnostics_speak_python");
+    }
     let mut failures = Vec::new();
     let mut seen = 0;
     for source in files(&root()?.join("examples"), "pyr")? {
