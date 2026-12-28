@@ -16,7 +16,7 @@ Nano (CDTO, Python-first) wants Python's surface with Rust's guarantees: a Pytho
 - Engineering rules: `CLAUDE.md` § Engineering rules (zero deps unless justified, no `unsafe` outside audited surfaces, tests for non-trivial logic, ask before hard-to-reverse changes). [stated]
 - Source extension `.pyr`. [stated]
 - Windows must be supported (MSVC). [stated]
-- CI targets x86-64 and AArch64 Linux and Windows; macOS is not a current target (ci.yml, 2026-12-24). [stated]
+- CI targets x86-64 and AArch64 Linux and Windows; macOS is not a current target (2026-12-24). [stated] — D272
 
 ## Shape
 ```

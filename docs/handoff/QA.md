@@ -19,7 +19,7 @@ Answered from repo docs and remind-me; each answer cites its source. Backfilled 
 - **Q:** Which backend? **A:** Cranelift AOT via `pythrust build`, linking `pythrust-rt` with system `cc` (MSVC `link.exe` on Windows). [stated] — D9
 - **Q:** Must native match `run`? **A:** Yes: stdout, exit status and stderr byte-for-byte for corpus programs (`corpus_matches_native`). [stated] — native.md
 - **Q:** What is a backend gap? **A:** A named compile error "native backend does not support X yet"; never guess. A gap is not a language restriction. [stated]
-- **Q:** CI targets? **A:** x86-64 and AArch64, on Linux and Windows (MSVC). macOS was dropped on 2026-12-24 (`ebd7afc`, Nano). MinGW is unsupported and unvalidated. See native.md § Known gaps, Targets. [stated]
+- **Q:** CI targets? **A:** x86-64 and AArch64, on Linux and Windows (MSVC). macOS was dropped on 2026-12-24 (`ebd7afc`, D272). MinGW is unsupported and unvalidated. See native.md § Known gaps, Targets. [stated]
 
 ## Dependencies and unsafe
 - **Q:** May I add a crate? **A:** Only with PR justification; `cranelift-*` accepted. [stated] — CLAUDE.md

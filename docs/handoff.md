@@ -23,7 +23,7 @@ Current as of main `7a9935ca85ea2579c75f6055e47a2a69bb33bf6b` (2026-12-28). The 
 - No app in `apps/` uses `temper def` yet.
 - Issue #73: the fix for its remaining findings (#812, PR #131) is merged; the issue is still open.
 - Performance experiments, all merged: [#806](benchmarks.md#internal-two-int-returnunpack-806), [#807](benchmarks.md#adjacent-native-string-chains-807), [#808](benchmarks/card808.md) (measurement only), [#809](benchmarks/card809.md), [#811](benchmarks/card811.md), [#814](benchmarks/card814.md), [#815](benchmarks/card815.md), #816 (literal-divisor clones, D69), [#817](benchmarks/card817.md) (profiling only). [#810](benchmarks/card810.md) was rejected for a float-list regression; only its evidence was merged.
-- #396 (PR #119) is merged. macOS was dropped as a CI target on 2026-12-24.
+- #396 (PR #119) is merged. macOS was dropped as a CI target on 2026-12-24 (D272).
 - [DECISIONS](handoff/DECISIONS.md), [QA](handoff/QA.md), [SPEC](handoff/SPEC.md) and [open questions](handoff/OPEN_QUESTIONS.md) preserve the rationale and deferrals.
 
 The Step-0 plan, parallel-thread notes, milestone definitions and first actions below are historical bootstrap instructions, not a current queue. Keep them for context; resume from the roadmap and current board state.
