@@ -2,7 +2,11 @@
 
 Python's surface, Rust's guarantees. Code starts loose (inferred, Python-feeling) and is *tempered* (hardened) one function at a time.
 
-**Status:** M0–M3 (contract, interpreter/checker and syntax), the native backend (M4) and tempering/ownership (M5) are implemented. M6a–M6d deliver the fclone-lite stdlib, Rust bindings, scoped tasks with `pause`, and the manifest/lockfile tool; the Python bridge (M6e) is designed ([research/python-bridge.md](docs/research/python-bridge.md)) and unbuilt, while `shared[T]` and channels remain parked. Post-M6 step 1's string methods and builtins are implemented; later roadmap work remains planned ([roadmap](docs/roadmap.md), [handoff](docs/handoff.md#state)). Native coverage and named backend gaps are in [native.md](docs/native.md); CPython differences have one [canonical list](docs/grammar.md#deviations-from-python).
+**Status** (main `7a9935c`, 2026-12-28): the interpreter, checker and syntax (M0–M3), the native backend (M4), tempering and ownership (M5), and M6a–M6d (stdlib, Rust bindings, tasks with `pause`, the manifest/lockfile tool) are implemented. So are the later steps: string methods and builtins, comprehensions and reducer generator expressions, multi-file modules, frozen records, mutable and plain classes (with a cycle collector and `with` on objects), user exceptions, `key=`, function values, lambdas, closures and `@staticmethod`.
+
+Not built: the Python bridge and `dyn` (M6e, [designed](docs/research/python-bridge.md)), `shared[T]` and channels (parked), `@property` and `@functools.cache`, inheritance between non-exception classes, generators, and module- or project-wide tempering. The standard library is a small subset (`sys`, `os`, `hashlib`, `csv`, `re`, `concurrent.futures`, parts of `collections` and `dataclasses`).
+
+CI targets x86-64 and AArch64 on Linux and Windows (MSVC); macOS is not a target. See the [roadmap](docs/roadmap.md) for what is left, [native.md](docs/native.md#known-gaps) for backend gaps, and the [canonical list](docs/grammar.md#deviations-from-python) of CPython differences.
 
 `pythrust check file.pyr` checks without executing; `pythrust run file.pyr` interprets; `pythrust build file.pyr` emits a native executable. Ordinary native builds need the runtime archive beside the compiler or at `PYTHRUST_RT`; Rust-binding builds instead compile extracted embedded runtime source ([runtime setup](docs/native.md#runtime-resolution)). Exceptions use per-thread pending state and explicit branches, rather than a second return value.
 
