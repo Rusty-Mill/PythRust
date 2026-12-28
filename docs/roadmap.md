@@ -262,9 +262,9 @@ Nano's post-M6 order (2026-11-03), step 4: `@dataclass(frozen=True)` records wit
 
 ## Second app: log summarizer
 
-The second real app (card #1148, Nano 2026-11-03), after step 1b: `apps/logsum/logsum.py` reads a header CSV and prints, per value of one column, the rows, sum, min, max and mean of another, sorted by key, skipping and counting short or non-integer rows. One source for CPython (the oracle), `run` and `build`, as fclone-lite's. Pure Pythrust and stdlib; the Python package for M6e is chosen at M6e-1, not here.
+The second real app (card #1148, Nano 2026-11-03), after step 1b: `apps/logsum/logsum.pyr` reads a header CSV and prints, per value of one column, the rows, sum, min, max and mean of another, sorted by key, skipping and counting short or non-integer rows. One source for CPython (the oracle), `run` and `build`, as fclone-lite's. Pure Pythrust and stdlib; the Python package for M6e is chosen at M6e-1, not here.
 
-- [x] *Program and oracle:* `logsum.py` with `fixtures/` (non-ASCII keys, short and non-integer rows, negatives, an empty file, a header only); `logsum_matches_cpython` compares CPython, `run` and a built program over six invocations. No manifest, binding or CI job of its own: CI's test job runs it.
+- [x] *Program and oracle:* `logsum.pyr` (tempered; CPython runs it loosened) with `fixtures/` (non-ASCII keys, short and non-integer rows, negatives, an empty file, a header only); `logsum_matches_cpython` compares CPython, `run` and a built program over six invocations. No manifest, binding or CI job of its own: CI's test job runs it.
 - [x] *Gaps hit, in the order met* (each carded under #1148; named errors, nothing implemented here):
   1. `sys.exit` (and `SystemExit`, `sys.stderr`, `sys.stdin`): a usage error cannot exit nonzero, so `logsum` prints and returns (#1915).
   2. Adjacent string literals in parentheses (`(f"a" f"b")`): a parse error, so a long report line is built with `+` (#1918).

@@ -428,7 +428,18 @@ fn universal_newlines(stdout: String) -> String {
 /// Markers go by token (`strip_pauses`), which keeps every line.
 fn loosen(src: &str) -> Option<String> {
     let unpaused = strip_pauses(src);
-    let lines: Vec<String> = unpaused.lines().map(loosen_line).collect();
+    let mut in_signature = false;
+    let lines: Vec<String> = unpaused
+        .lines()
+        .map(|line| {
+            let loose = match in_signature {
+                true => loosen_parameter(line),
+                false => loosen_line(line),
+            };
+            in_signature = (in_signature || opens_def(line)) && !line.trim_end().ends_with(':');
+            loose
+        })
+        .collect();
     let changed = lines.iter().zip(src.lines()).any(|(a, b)| a != b);
     changed.then(|| lines.join("\n") + "\n")
 }
@@ -440,12 +451,34 @@ fn loosen_line(line: &str) -> String {
     format!("{indent}{}", loosen_def(body))
 }
 
+fn opens_def(line: &str) -> bool {
+    let body = line.trim_start_matches(' ');
+    let body = body.strip_prefix("temper ").unwrap_or(body);
+    body.starts_with("def ")
+}
+
+/// A line of a signature that runs over several: a parameter with its
+/// mode first, or the closing `) -> T raises E:`.
+fn loosen_parameter(line: &str) -> String {
+    let body = line.trim_start_matches(' ');
+    let indent = &line[..line.len() - body.len()];
+    let body = ["mut ", "owned "]
+        .iter()
+        .find_map(|mode| body.strip_prefix(mode))
+        .unwrap_or(body);
+    format!("{indent}{}", strip_raises(&strip_modes(body)))
+}
+
 fn loosen_def(line: &str) -> String {
     let line = line.strip_prefix("temper ").unwrap_or(line);
     if !line.starts_with("def ") {
         return line.to_string();
     }
-    let line = &strip_modes(line);
+    strip_raises(&strip_modes(line))
+}
+
+/// `line` without a `raises A, B` clause before its final `:`.
+fn strip_raises(line: &str) -> String {
     let Some((head, names)) = line
         .strip_suffix(':')
         .and_then(|l| l.rsplit_once(" raises "))
@@ -1312,6 +1345,13 @@ fn loosen_strips_only_the_prefix() {
     let method = "class P:\n    temper def m(self) -> int raises ValueError:\n        return 1\n";
     let want = "class P:\n    def m(self) -> int:\n        return 1\n";
     assert_eq!(loosen(method).as_deref(), Some(want));
+}
+
+#[test]
+fn loosen_strips_a_signature_over_several_lines() {
+    let src = "temper def f(\n    mut xs: list[int],\n    n: int,\n) -> int raises ValueError:\n    return n\n";
+    let want = "def f(\n    xs: list[int],\n    n: int,\n) -> int:\n    return n\n";
+    assert_eq!(loosen(src).as_deref(), Some(want));
 }
 
 #[test]
@@ -2563,6 +2603,50 @@ fn written(cmd: &mut Command, dir: &Path) -> Res<String> {
     fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// The tempered app `source` as CPython runs it: loosened, in `dir`.
+#[cfg(unix)]
+fn loosened_app(dir: &Path, source: &Path) -> Res<PathBuf> {
+    let loose = loosen(&read(source)?)
+        .ok_or_else(|| format!("{}: nothing is tempered", source.display()))?;
+    let copy = dir.join(format!("{}_loose.py", stem(source)));
+    write(&copy, &loose)?;
+    Ok(copy)
+}
+
+/// Every function of every app (`apps/*/*.pyr`) stays `temper def`, and
+/// each app checks. fclone-lite's `.py` programs are not among them:
+/// they stay plain Python, as CPython's oracle and the benchmarks' source.
+#[test]
+fn apps_stay_tempered() -> Res<()> {
+    let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
+    let mut checked = Vec::new();
+    for dir in fs::read_dir(&apps).map_err(|e| e.to_string())? {
+        let dir = dir.map_err(|e| e.to_string())?.path();
+        for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
+            let source = entry.map_err(|e| e.to_string())?.path();
+            if source.extension().is_none_or(|e| e != "pyr") {
+                continue;
+            }
+            let loose: Vec<String> = read(&source)?
+                .lines()
+                .filter(|l| l.trim_start().starts_with("def "))
+                .map(str::to_string)
+                .collect();
+            assert!(loose.is_empty(), "{}: {loose:?}", source.display());
+            let out = Command::new(pythrust_bin()?)
+                .arg("check")
+                .arg(&source)
+                .output()
+                .map_err(|e| e.to_string())?;
+            assert!(out.status.success(), "{}: {out:?}", source.display());
+            checked.push(stem(&source));
+        }
+    }
+    checked.sort();
+    assert_eq!(checked, ["fclone_fast", "logsum"]);
+    Ok(())
+}
+
 /// fclone-lite, the M6 driver (`apps/fclone-lite`), prints the same
 /// groups of identical files under CPython, `run` and a built program.
 /// Unix only: it prints joined paths, which CPython on Windows joins
@@ -2773,7 +2857,8 @@ fn logsum_matches_cpython() -> Res<()> {
     build_runtime()?;
     let dir = scratch("logsum")?;
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/logsum");
-    let source = app.join("logsum.py");
+    let source = app.join("logsum.pyr");
+    let oracle = loosened_app(&dir, &source)?;
     let exe = native_case(&dir, "logsum", &read(&source)?)?;
     let cases = [
         ("requests.csv", "service", "ms"),
@@ -2787,7 +2872,7 @@ fn logsum_matches_cpython() -> Res<()> {
         let fixture = app.join("fixtures").join(file);
         let args = [fixture.as_os_str(), key.as_ref(), value.as_ref()];
         let mut cpython = Command::new(python());
-        cpython.args(["-I", "-X", "utf8"]).arg(&source).args(args);
+        cpython.args(["-I", "-X", "utf8"]).arg(&oracle).args(args);
         let want = run(&mut cpython, TIMEOUT)?;
         let mut interp = Command::new(pythrust_bin()?);
         interp.arg("run").arg(&source).args(args);

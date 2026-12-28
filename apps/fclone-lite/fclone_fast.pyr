@@ -10,7 +10,7 @@ import os
 import sys
 
 
-def collect(root: str, by_size: dict[int, list[str]]) -> None:
+temper def collect(root: str, mut by_size: dict[int, list[str]]) -> None raises OSError:
     try:
         names = sorted(os.listdir(root))
     except OSError:
@@ -29,7 +29,7 @@ def collect(root: str, by_size: dict[int, list[str]]) -> None:
                 by_size[size] = [path]
 
 
-def groups(paths: list[str], digests: list[str], start: int) -> list[list[str]]:
+temper def groups(paths: list[str], digests: list[str], start: int) -> list[list[str]]:
     by_hash: dict[str, list[str]] = {}
     for i in range(len(paths)):
         h = digests[start + i]
@@ -47,7 +47,7 @@ def groups(paths: list[str], digests: list[str], start: int) -> list[list[str]]:
     return found
 
 
-def main() -> None:
+temper def main() -> None raises OSError:
     root = sys.argv[1] if len(sys.argv) > 1 else "."
     by_size: dict[int, list[str]] = {}
     collect(root, by_size)
