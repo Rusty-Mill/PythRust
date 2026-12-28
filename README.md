@@ -16,6 +16,7 @@ CI targets x86-64 and AArch64 on Linux and Windows (MSVC); macOS is not a target
 - [Roadmap](docs/roadmap.md)
 - [Loose syntax grammar](docs/grammar.md)
 - [Claude Code handoff](docs/handoff.md)
+- [Safety](docs/safety.md): what memory safety depends on, how it is checked and where the checks stop; proposed, not decided: [task cancellation](docs/research/cancellation.md)
 - Research (decided 2026-10-25): [backend](docs/research/backend.md), [ownership](docs/research/ownership.md), [pause and shared syntax](docs/research/concurrency-syntax.md), [IR](docs/research/ir.md); M6b (decided 2026-10-31): [Rust interop](docs/research/rust-interop.md)
 
 Layout: `crates/pythrust-compiler` (compiler, written in Rust), `crates/pythrust-rt` (runtime linked into native programs), `docs/` (design and roadmap).
