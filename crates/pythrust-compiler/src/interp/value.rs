@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use super::builtins::Builtin;
 use super::methods::Method;
+use super::release::release;
 use super::rt_err;
 use super::table::{Key, Table, TableRef};
 use crate::ast::{unqualified, CmpOp, FuncDef, RecordDef, RecordKind};
@@ -101,6 +102,18 @@ pub(super) struct Closure<'m> {
     pub captured: Vec<Value<'m>>,
 }
 
+impl Drop for Record<'_> {
+    fn drop(&mut self) {
+        release(std::mem::take(self.fields.get_mut()).into_vec());
+    }
+}
+
+impl Drop for Closure<'_> {
+    fn drop(&mut self) {
+        release(std::mem::take(&mut self.captured));
+    }
+}
+
 /// A method and the record it is called on, passed as `self`.
 #[derive(Debug)]
 pub(super) struct Bound<'m> {
@@ -134,6 +147,14 @@ pub(super) enum ExcArg<'m> {
         strerror: String,
         filename: Option<String>,
     },
+}
+
+impl Drop for Exc<'_> {
+    fn drop(&mut self) {
+        if let ExcArg::One(v) = std::mem::replace(&mut self.arg, ExcArg::None) {
+            release(vec![v]);
+        }
+    }
 }
 
 impl<'m> ExcArg<'m> {

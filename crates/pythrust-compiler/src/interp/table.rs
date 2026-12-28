@@ -100,6 +100,11 @@ impl<'m> Table<'m> {
         &self.entries
     }
 
+    /// Every key and value, for [`release`](super::release::release).
+    pub fn into_values(self) -> impl Iterator<Item = Value<'m>> {
+        self.entries.into_iter().flat_map(|(k, v)| [k, v])
+    }
+
     /// The value stored under `key`.
     pub fn get(&self, key: &Key) -> Option<&Value<'m>> {
         let i = *self.index.get(key)?;
