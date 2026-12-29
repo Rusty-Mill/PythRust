@@ -408,18 +408,15 @@ fn discovery_does_not_resolve_symlinks() {
     fs::create_dir_all(base.join("other")).unwrap();
     std::os::unix::fs::symlink(proj.join("src"), base.join("other/link")).unwrap();
 
-    // Through the link, the walk sees `other/link`, `other`, ... and not `proj`.
+    // Through the link, the walk sees `other/link`, `other`, ... and not `proj`,
+    // so no manifest names `fastfs` and it is a Python module (D243).
     let out = Command::new(env!("CARGO_BIN_EXE_pythrust"))
         .arg("check")
         .arg(base.join("other/link/main.pyr"))
         .output()
         .unwrap();
-    let err = text(&out.stderr);
-    let looked = format!(
-        "none in {} or any directory above it",
-        base.join("other/link").display()
-    );
-    assert!(err.contains(&looked), "{err}");
+    assert!(out.status.success(), "{out:?}");
+    assert!(!text(&out.stderr).contains("pythrust: using"), "{out:?}");
 
     // `link/../x` is `other/x` as text, though the OS reads `proj/x`:
     // the manifest in `other` is the one used.
