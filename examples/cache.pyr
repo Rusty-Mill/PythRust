@@ -28,6 +28,24 @@ temper def collatz(n: int) -> int:
 
 
 @cache
+temper def shout(s: str) -> str:
+    print("shout", s)
+    return s.upper() + "!"
+
+
+@cache
+temper def strict(n: int) -> int raises ValueError:
+    print("strict", n)
+    if n < 0:
+        raise ValueError("négatif")
+    return n
+
+
+temper def user(n: int) -> int raises ValueError:
+    return strict(n) + 1
+
+
+@cache
 def pair(a: int, b: str | None) -> tuple[int, str]:
     print("pair", a, b)
     return (a * 2, "none" if b is None else b)
@@ -79,3 +97,8 @@ for _ in range(2):
         print("caught", e)
 print(zero(), zero())
 print(sorted([5, 3, 4], key=fib))
+print(shout("é"), shout("é"), user(4), user(4))
+try:
+    user(-2)
+except ValueError as e:
+    print("user", e)

@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap};
 use super::scope;
 use super::tasks::task_function;
 use super::{error, Type, Types};
-use crate::ast::{cache_body, method_name, ExprKind, FuncDef, Module, StmtKind};
+use crate::ast::{cache_body, method_name, ExprKind, FuncDef, Module, StmtKind, FORMAT};
 use crate::diag::Result;
 use crate::span::Span;
 
@@ -114,27 +114,60 @@ fn check(module: &Module, defs: &[&FuncDef], types: &Types) -> Result<()> {
     in_tasks(defs, &cached, &module.methods(), types)
 }
 
-/// The names `f` runs besides the ones it reads (D269): a method call
-/// `x.m(...)` or a property read `x.m` runs `P.m` for the record `P`
-/// that `x` is typed as, and naming a class `P` runs its `__init__` and
-/// the dunders that render or enter it. A field read, or a member of
-/// another record of the same name, is no edge.
+/// The record names a value of type `t` holds, itself included.
+fn records(t: &Type, out: &mut Vec<String>) {
+    match t {
+        Type::Record(r) => out.push(r.clone()),
+        Type::Tuple(items) => items.iter().for_each(|i| records(i, out)),
+        Type::Optional(i) | Type::List(i) | Type::Set(i) => records(i, out),
+        Type::Dict(k, v) => {
+            records(k, out);
+            records(v, out);
+        }
+        _ => {}
+    }
+}
+
+/// The names `f` runs besides the ones it reads (D269), by type: a
+/// method call `x.m(...)` or a property read `x.m` runs `P.m` for the
+/// record `P` that `x` is typed as; naming a class `P` runs its
+/// `__init__`; and an argument of `print`, `str`, `repr` or an f-string
+/// field that holds a record `P` runs `P.__str__` and `P.__repr__`. A
+/// field read, a member of another record of the same name, or a record
+/// merely held is no edge.
 fn implied(f: &FuncDef, methods: &BTreeSet<String>, types: &Types) -> Vec<(String, Span)> {
     let mut out = Vec::new();
     for e in scope::exprs(&f.body) {
-        let ExprKind::Attr { value, attr } = &e.kind else {
-            continue;
-        };
-        if let Some(Type::Record(r)) = types.at(value.span) {
-            out.push((method_name(r, &attr.name), e.span));
+        match &e.kind {
+            ExprKind::Attr { value, attr } => {
+                if let Some(Type::Record(r)) = types.at(value.span) {
+                    out.push((method_name(r, &attr.name), e.span));
+                }
+            }
+            ExprKind::Call { func, args } if renders(func) => {
+                let mut held = Vec::new();
+                let held_types = args.iter().filter_map(|a| types.at(a.value.span));
+                held_types.for_each(|t| records(t, &mut held));
+                for r in held {
+                    out.push((method_name(&r, "__str__"), e.span));
+                    out.push((method_name(&r, "__repr__"), e.span));
+                }
+            }
+            _ => {}
         }
     }
-    for (n, span) in scope::name_uses(f) {
-        let dunders = ["__init__", "__repr__", "__str__", "__enter__", "__exit__"];
-        out.extend(dunders.iter().map(|d| (format!("{n}.{d}"), span)));
-    }
+    out.extend(
+        scope::name_uses(f)
+            .into_iter()
+            .map(|(n, span)| (format!("{n}.__init__"), span)),
+    );
     out.retain(|(m, _)| methods.contains(m));
     out
+}
+
+/// Whether `func` names a builtin that renders its arguments.
+fn renders(func: &crate::ast::Expr) -> bool {
+    matches!(&func.kind, ExprKind::Name(n) if matches!(n.as_str(), "print" | "str" | "repr") || n == FORMAT)
 }
 
 /// No function a task runs, or reaches by name, calls a cached one.

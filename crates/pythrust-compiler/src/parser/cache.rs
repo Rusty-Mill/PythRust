@@ -28,8 +28,8 @@ use std::collections::HashSet;
 
 use super::{error, Parser};
 use crate::ast::{
-    cache_body, cache_table, Arg, Block, Branch, CmpOp, Expr, ExprKind, FuncDef, Module, Param,
-    ParamMode, Stmt, StmtKind, Target, TargetKind,
+    cache_body, cache_table, Arg, Block, Branch, CmpOp, Expr, ExprKind, FuncDef, Mode, Module,
+    Param, ParamMode, Stmt, StmtKind, Target, TargetKind,
 };
 use crate::diag::Result;
 use crate::infer::scope;
@@ -196,15 +196,26 @@ impl Mint {
     }
 }
 
+/// Whether the annotation names `str` anywhere in it.
+fn holds_str(t: &crate::ast::TypeExpr) -> bool {
+    t.name.name == "str" || t.args.iter().any(holds_str)
+}
+
 /// The def's body under its hidden name, and the wrapper under its own.
 fn split(def: FuncDef) -> (FuncDef, FuncDef) {
     let mut mint = Mint::new(&def);
     let (key, result) = ("key'", "result'");
     let table = cache_table(&def.name.name);
+    let tempered = def.mode == Mode::Tempered;
     let params: Vec<Param> = def
         .params
         .iter()
         .map(|p| Param {
+            // The table keeps a `str` key (D2): the tempered wrapper owns it.
+            mode: match tempered && p.annotation.as_ref().is_some_and(holds_str) {
+                true => ParamMode::Owned,
+                false => p.mode,
+            },
             span: mint.span(),
             name: crate::ast::Ident {
                 name: p.name.name.clone(),

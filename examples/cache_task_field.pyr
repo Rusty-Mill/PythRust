@@ -1,6 +1,7 @@
 # A cached function reached only through another record's member of the same
 # name does not block a task: edges follow the receiver's record (D269). `A.size`
-# is a field, `B.size` a method that calls a cached function and never runs.
+# is a field, `B.size` a method that calls a cached function and never runs;
+# a task that builds a `C` and reads its field never renders it.
 import concurrent.futures
 from functools import cache
 
@@ -25,9 +26,18 @@ class B:
         return fib(self.n)
 
 
+class C:
+    def __init__(self, n: int):
+        self.n = n
+
+    def __str__(self) -> str:
+        return "C" + str(fib(self.n))
+
+
 def job(n: int) -> int:
     a = A(n)
-    return a.size + 1
+    c = C(n)
+    return a.size + c.n
 
 
 def main() -> None:
