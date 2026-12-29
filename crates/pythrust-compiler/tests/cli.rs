@@ -1022,6 +1022,26 @@ fn assert_same_built(dir: &Path, name: &str, src: &str, ran: &Output) {
     assert_eq!(text(&out.stderr), text(&ran.stderr), "{out:?}");
 }
 
+/// `from` looks a module's attribute up once, as CPython does.
+#[test]
+fn a_python_from_import_looks_the_name_up_once() {
+    let tmp = scratch("a_python_from_import_looks_the_name_up_once");
+    let module = concat!(
+        "count = 0\n",
+        "def __getattr__(name):\n",
+        "    global count\n",
+        "    count += 1\n",
+        "    return count\n",
+    );
+    fs::write(tmp.join("lazy.py"), module).unwrap();
+    let src = "from lazy import x\nprint(x)\n";
+
+    let out = pythrust("run", &tmp, "once", src);
+    assert_eq!(text(&out.stdout), "1\n", "{out:?}");
+
+    assert_same_built(&tmp, "once", src, &out);
+}
+
 /// An import with no stub and no module is found out only when it runs
 /// (D243), in the built program too.
 #[test]

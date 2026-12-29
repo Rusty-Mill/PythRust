@@ -133,10 +133,11 @@ class Helper:
             if "!" in name:
                 self.bound[(module, name)] = getattr(value, name.partition("!")[0])
                 return b"N"
-            if not hasattr(value, name):
-                value = importlib.import_module(f"{module}.{name}")
-            else:
+            # One lookup: a module's `__getattr__` may run code.
+            try:
                 value = getattr(value, name)
+            except AttributeError:
+                value = importlib.import_module(f"{module}.{name}")
             return self.encode(value, "v")[0]
         if op == b"G":
             value = self.handles[request.number("<Q")]
