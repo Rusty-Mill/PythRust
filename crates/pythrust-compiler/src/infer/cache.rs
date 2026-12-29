@@ -163,7 +163,7 @@ fn implied(
         }
     }
     out.extend(
-        body_uses(f, 0)
+        body_uses(f, 0, types)
             .into_iter()
             .map(|(n, span)| (format!("{n}.__init__"), span)),
     );
@@ -176,7 +176,7 @@ fn implied(
 /// callee in one is no task edge, but a function value in one (`h=g`) is
 /// called by a task that does not pass that parameter. A function reached
 /// by a call no one counts (`supplied` 0) may use any default.
-fn body_uses(f: &FuncDef, supplied: usize) -> Vec<(String, Span)> {
+fn body_uses(f: &FuncDef, supplied: usize, types: &Types) -> Vec<(String, Span)> {
     let mut bare = f.clone();
     bare.params.iter_mut().for_each(|p| p.default = None);
     let mut out: Vec<(String, Span)> = scope::name_uses(&bare)
@@ -185,18 +185,25 @@ fn body_uses(f: &FuncDef, supplied: usize) -> Vec<(String, Span)> {
         .collect();
     let omitted = f.params.iter().skip(supplied);
     let defaults = omitted.filter_map(|p| p.default.as_ref());
-    out.extend(defaults.flat_map(values));
+    out.extend(defaults.flat_map(|d| values(d, types)));
     out
 }
 
-/// The names `e` reads that are not called in it: its function values.
-fn values(e: &Expr) -> Vec<(String, Span)> {
+/// Whether the call `e` returns a function value.
+fn returns_function(e: &Expr, types: &Types) -> bool {
+    matches!(types.at(e.span), Some(Type::Func(..)))
+}
+
+/// The names `e` reads that are not called in it: its function values. A
+/// callee whose call returns a function stays: the task may call what it
+/// returns.
+fn values(e: &Expr, types: &Types) -> Vec<(String, Span)> {
     let mut parts = Vec::new();
     scope::subexprs(e, &mut parts);
     let callees: HashSet<Span> = parts
         .iter()
         .filter_map(|p| match &p.kind {
-            ExprKind::Call { func, .. } => Some(func.span),
+            ExprKind::Call { func, .. } if !returns_function(p, types) => Some(func.span),
             _ => None,
         })
         .collect();
@@ -310,7 +317,11 @@ fn started(e: &Expr, types: &Types) -> Vec<(String, Span, usize)> {
     for (i, a) in args.iter().enumerate() {
         match (&a.value.kind, i) {
             (ExprKind::Name(n), 0) => out.push((n.clone(), e.span, supplied)),
-            _ => out.extend(values(&a.value).into_iter().map(|(n, _)| (n, e.span, 0))),
+            _ => out.extend(
+                values(&a.value, types)
+                    .into_iter()
+                    .map(|(n, _)| (n, e.span, 0)),
+            ),
         }
     }
     out
@@ -342,7 +353,7 @@ fn in_tasks(
         else {
             continue;
         };
-        let uses = body_uses(f, supplied).into_iter();
+        let uses = body_uses(f, supplied, types).into_iter();
         todo.extend(uses.map(|(n, s)| (n, s, 0)));
         let more = implied(f, methods, types, &by_name, shown);
         todo.extend(more.into_iter().map(|(n, s)| (n, s, 0)));

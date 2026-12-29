@@ -11,8 +11,8 @@
 use std::collections::BTreeSet;
 
 use crate::ast::{
-    Expr, ExprKind, FuncDef, Ident, LocalModule, Module, Stmt, StmtKind, Target, TargetKind,
-    TypeExpr, COMP_MARK,
+    cache_body, cache_table, Expr, ExprKind, FuncDef, Ident, LocalModule, Module, Stmt, StmtKind,
+    Target, TargetKind, TypeExpr, COMP_MARK,
 };
 use crate::infer::scope;
 use crate::span::Span;
@@ -60,7 +60,15 @@ pub fn main_name(module: &mut Module, parts: &[Module]) {
         bind_name(module, MAIN);
     }
     let free: BTreeSet<String> = parts.iter().flat_map(|p| free(&p.body)).collect();
-    let clash: BTreeSet<String> = globals(&module.body).intersection(&free).cloned().collect();
+    let all = globals(&module.body);
+    let mut clash: BTreeSet<String> = all.intersection(&free).cloned().collect();
+    // A cached wrapper takes its hidden body and table with it (D269).
+    let hidden: Vec<String> = clash
+        .iter()
+        .flat_map(|n| [cache_body(n), cache_table(n)])
+        .filter(|h| all.contains(h))
+        .collect();
+    clash.extend(hidden);
     let records: BTreeSet<String> = records(&module.body)
         .intersection(&clash)
         .cloned()
@@ -580,6 +588,21 @@ mod tests {
             assert!(seen.iter().any(|s| s == n), "{n} not in {seen:?}");
         }
         assert!(!seen.iter().any(|s| s == "len" || s == "n"), "{seen:?}");
+    }
+
+    #[test]
+    fn a_main_cached_function_clashing_with_a_module_name_takes_its_hidden_names() {
+        let (a, _) = qualified("def size(xs):\n    return abs(xs)\n", "a");
+        let src = "from functools import cache\n@cache\ndef abs(n: int) -> int:\n    return n\n";
+        let main = main_of(src, &[a]);
+        let seen = names(&main);
+        for n in ["__main__.abs", "__main__.abs.body'", "__main__.abs.table'"] {
+            assert!(seen.iter().any(|s| s == n), "{n} not in {seen:?}");
+        }
+        assert_eq!(
+            main.cached().into_iter().collect::<Vec<_>>(),
+            ["__main__.abs"]
+        );
     }
 
     #[test]
