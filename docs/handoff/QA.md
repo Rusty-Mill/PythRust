@@ -5,7 +5,7 @@ Answered from repo docs and remind-me; each answer cites its source. Backfilled 
 - **Q:** Are ints `i64` with checked overflow? **A:** Yes; overflow (incl. `i64::MIN // -1`, `2 ** 64`) is a runtime error; out-of-range literal is a compile error. [stated] — DECISIONS D2, grammar#lexical
 - **Q:** `total = 0` then `total += 1.5`? **A:** Compile error suggesting `0.0`; no widening. [stated] — D3
 - **Q:** Unannotated `x = None` later assigned? **A:** Type error with fix-it `x: int | None = None`. [stated] — D4
-- **Q:** Mixed-type list? **A:** Error unless element type `dyn`; `dyn` not implemented. [stated] — D5
+- **Q:** Mixed-type list? **A:** Error unless element type `dyn`; `dyn` holds scalars, `str` and `bytes` only (D277-D281). [stated] — D5
 - **Q:** `x ** -1` with int base? **A:** Compile error if literal, runtime error otherwise; "use a float base". [stated] — D6
 - **Q:** Which Python features are missing? **A:** `grammar.md#deliberate-omissions-phase-2`. [stated]
 - **Q:** Where do CPython differences go? **A:** `grammar.md#deviations-from-python` only, with a fixture; Thread E treats them as expected. [stated] — D37
