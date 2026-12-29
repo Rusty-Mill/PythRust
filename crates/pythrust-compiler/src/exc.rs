@@ -9,6 +9,7 @@
 //! ├── OSError: FileNotFoundError, IsADirectoryError, NotADirectoryError,
 //! │   PermissionError
 //! ├── RuntimeError: RecursionError
+//! ├── PythonError
 //! └── ValueError
 //!     └── UnicodeError: UnicodeDecodeError
 //! ```
@@ -46,10 +47,12 @@ pub enum ExcKind {
     SystemExit,
     /// `re.error` (D251): CPython 3.13's `re.PatternError`.
     Re,
+    /// What a call into Python raised (D284).
+    Python,
 }
 
 impl ExcKind {
-    pub const ALL: [ExcKind; 19] = [
+    pub const ALL: [ExcKind; 20] = [
         ExcKind::Value,
         ExcKind::Index,
         ExcKind::ZeroDivision,
@@ -69,6 +72,7 @@ impl ExcKind {
         ExcKind::UnicodeDecode,
         ExcKind::SystemExit,
         ExcKind::Re,
+        ExcKind::Python,
     ];
 
     /// The builtin exception class named `name`.
@@ -102,6 +106,7 @@ impl ExcKind {
             ExcKind::UnicodeDecode => "UnicodeDecodeError",
             ExcKind::SystemExit => "SystemExit",
             ExcKind::Re => "re.error",
+            ExcKind::Python => "PythonError",
         }
     }
 
@@ -133,7 +138,8 @@ impl ExcKind {
             | ExcKind::Lookup
             | ExcKind::Runtime
             | ExcKind::Os
-            | ExcKind::Re => Some(ExcKind::Exception),
+            | ExcKind::Re
+            | ExcKind::Python => Some(ExcKind::Exception),
         }
     }
 
@@ -364,7 +370,7 @@ mod tests {
         let classes = Classes::of(&m);
         let (a, b) = (classes.get("A"), classes.get("B"));
         let codes = (a.as_ref().map(Class::code), b.as_ref().map(Class::code));
-        assert_eq!(codes, (Some(20), Some(19)));
+        assert_eq!(codes, (Some(21), Some(20)));
         assert_eq!(classes.get("KeyError"), Some(Class::Builtin(ExcKind::Key)));
         assert_eq!(classes.get("C"), None);
         assert_eq!(classes.users().count(), 2);
@@ -398,7 +404,7 @@ mod tests {
             "siblings and bases"
         );
         assert_eq!((c.builtin(), d.builtin()), (ExcKind::Key, ExcKind::Key));
-        assert_eq!(c.code(), 21);
+        assert_eq!(c.code(), 22);
     }
 
     #[test]

@@ -85,9 +85,29 @@ fn operation(e: &Expr, types: &Types) -> Result<()> {
                 false => Ok(()),
             }
         }
-        ExprKind::Call { func, args } => call(func, args.iter().map(|a| &a.value), types),
+        ExprKind::Call { func, args } => {
+            python_args(func, args.iter().map(|a| &a.value), types)?;
+            call(func, args.iter().map(|a| &a.value), types)
+        }
         _ => Ok(()),
     }
+}
+
+/// What a Python object's method takes crosses into Python (D244).
+fn python_args<'a>(func: &Expr, args: impl Iterator<Item = &'a Expr>, types: &Types) -> Result<()> {
+    let ExprKind::Attr { value, .. } = &func.kind else {
+        return Ok(());
+    };
+    if !is_dyn(types, value) {
+        return Ok(());
+    }
+    for arg in args {
+        if let Some(t) = types.at(arg.span).filter(|t| !t.crosses_to_python()) {
+            let msg = format!("`{t}` does not cross into Python");
+            return Err(error(arg.span, msg));
+        }
+    }
+    Ok(())
 }
 
 /// Builtins that would read a `dyn` without a constraint saying so.

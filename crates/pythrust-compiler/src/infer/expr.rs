@@ -551,6 +551,12 @@ impl Checker {
     }
 
     fn call_name(&mut self, name: &str, at: Span, args: &[Arg], span: Span) -> Result<Type> {
+        if name == crate::ast::PY_IMPORT {
+            for arg in args {
+                self.expr(&arg.value)?;
+            }
+            return Ok(Type::Dyn);
+        }
         if name == crate::ast::CLOSURE {
             return self.closure(args, span);
         }

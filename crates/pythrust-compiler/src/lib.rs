@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 pub mod ast;
+pub mod bridge;
 #[path = "../../pythrust-rt/src/csv.rs"]
 pub mod csv;
 pub mod diag;

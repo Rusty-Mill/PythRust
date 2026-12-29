@@ -1,0 +1,25 @@
+# Python functions imported through a stub (D283): values cross checked,
+# and an object the stub gives as `dyn` has attributes and methods (D285).
+from __future__ import annotations
+
+import py_helpers
+from py_helpers import double
+
+
+def main() -> None:
+    print(double(21), py_helpers.double(-1))
+    parts = py_helpers.words("héllo wörld héllo")
+    print(parts, len(parts))
+    print(py_helpers.counts(parts))
+    print(py_helpers.first([5, 6]), py_helpers.first([]))
+    py_helpers.shout("straße")
+    p: dyn = py_helpers.point(2, 3)
+    q: dyn = p.moved(10)
+    total: int = q.total()
+    name: str = p.name
+    print(total + 1, name, p, [p, q])
+    x: int = p.x
+    print(x, py_helpers.check(7))
+
+
+main()

@@ -15,7 +15,7 @@ Current as of main `7a9935ca85ea2579c75f6055e47a2a69bb33bf6b` (2026-12-28). The 
 - The second app, `apps/logsum` (`logsum.pyr`), beside fclone-lite; `csv` and `re`.
 
 **Not built**
-- M6e, the Python bridge (cards #1289, #1290, #1150). `dyn` (#1288) is built.
+- M6e, the Python bridge: native `build` of Python imports (#1289), then #1290 and #1150. `dyn` (#1288) and imports in `check` and `run` are built.
 - Step 6: tracking what a closure captured through a call inside a task (6-3d), `@property` (6-4b), `@functools.cache` (6-4c).
 - Parked: `shared[T]` and channels, and the other items the roadmap lists with their triggers.
 

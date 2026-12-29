@@ -58,6 +58,9 @@ impl<'a> FnBuilder<'_, 'a> {
                 [start.as_deref(), stop.as_deref(), step.as_deref()],
                 e.span,
             ),
+            ExprKind::Attr { value, .. } if self.cx.types.at(value.span) == Some(&Type::Dyn) => {
+                self.python("python.attr", Some(value), &[], e.span)
+            }
             ExprKind::Attr { value, attr } => self.record_field(value, &attr.name, e.span),
             ExprKind::Comp { gather, clauses } => self.comp(gather, clauses, e.span),
         }
@@ -626,7 +629,13 @@ impl<'a> FnBuilder<'_, 'a> {
             ExprKind::Name(name) if name == crate::ast::CELL => {
                 return self.cell_arg(args, span);
             }
+            ExprKind::Name(name) if name == crate::ast::PY_IMPORT => {
+                return self.python("python.import", None, args, span);
+            }
             ExprKind::Name(name) => name,
+            ExprKind::Attr { value, .. } if self.cx.types.at(value.span) == Some(&Type::Dyn) => {
+                return self.python("python.method", Some(value), args, span);
+            }
             ExprKind::Attr { value, attr } => {
                 if matches!(self.cx.types.at(func.span), Some(Type::Func(..))) {
                     return self.call_value(func, args, span);
@@ -1296,6 +1305,25 @@ impl<'a> FnBuilder<'_, 'a> {
         if self.may_raise(name) {
             self.check_raised(span)?;
         }
+        Ok(v)
+    }
+
+    /// A call into Python that no stub declares, as the ownership
+    /// analysis sees it: the object, then arguments it only reads.
+    fn python(
+        &mut self,
+        what: &str,
+        object: Option<&Expr>,
+        args: &[Arg],
+        span: Span,
+    ) -> Result<Operand> {
+        let mut ops = Vec::new();
+        for e in object.into_iter().chain(args.iter().map(|a| &a.value)) {
+            ops.push(self.expr(e)?);
+        }
+        let ty = self.ty_at(span)?;
+        let v = self.temp(ty, Rvalue::Rust(what.to_string(), ops), span);
+        self.check_raised(span)?;
         Ok(v)
     }
 

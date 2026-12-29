@@ -18,7 +18,11 @@ use super::{
 /// The programs `run` accepts that `build` refuses, each a named backend
 /// gap with why, as [`super::NATIVE_GAPS`]; a listed one that builds
 /// fails, so a closed gap leaves the list.
-const NATIVE_GAPS: &[(&str, &str)] = &[];
+const NATIVE_GAPS: &[(&str, &str)] = &[
+    ("python_error", "importing from Python"),
+    ("python_stubbed", "importing from Python"),
+    ("python_unstubbed", "importing from Python"),
+];
 
 /// Every multi-file program, by its main file, sorted.
 fn cases() -> Res<Vec<Case>> {
@@ -53,6 +57,10 @@ fn stage(from: &Path, to: &Path, python: bool) -> Res<()> {
         if path.is_dir() {
             stage(&path, &dest, python)?;
         } else if python && path.extension().is_some_and(|x| x == "pyr") {
+            // A Python stub stands beside the module it describes (D283).
+            if path.with_extension("py").exists() {
+                continue;
+            }
             let src = read(&path)?;
             write(&dest.with_extension("py"), &loosen(&src).unwrap_or(src))?;
         } else {

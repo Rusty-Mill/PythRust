@@ -32,6 +32,8 @@ pub(crate) struct Graph {
     /// In the order their top levels run (D83).
     pub(crate) locals: Vec<Local>,
     pub(crate) main: Vec<Token>,
+    /// The Python stubs under the root that the program imports (D283).
+    pub(crate) python: Vec<Local>,
     /// Imports neither standard nor local module files, each once, in
     /// the order met: Rust bindings, if the manifest names them, or else
     /// packages.
@@ -71,6 +73,7 @@ struct Loader<'s> {
     /// the root.
     open: Vec<String>,
     locals: Vec<Local>,
+    python: Vec<Local>,
     foreign: Vec<Ident>,
     packages: Vec<String>,
 }
@@ -90,12 +93,14 @@ pub(crate) fn load(
         sources,
         open: main_name(root, path).into_iter().collect(),
         locals: Vec::new(),
+        python: Vec::new(),
         foreign: Vec::new(),
         packages: Vec::new(),
     };
     loader.imports(&main)?;
     Ok(Graph {
         locals: loader.locals,
+        python: loader.python,
         main,
         foreign: loader.foreign,
         packages: loader.packages,
@@ -165,6 +170,14 @@ impl Loader<'_> {
             .map_err(|e| format!("pythrust: cannot read {}: {e}\n", file.display()))?;
         let base = self.sources.add_module(&shown(file), &text, &import.name);
         let tokens = lex_at(&text, base).map_err(|d| self.sources.render(&d))?;
+        if is_python_stub(&tokens) {
+            self.python.push(Local {
+                name: import.name.clone(),
+                tokens,
+                import,
+            });
+            return Ok(());
+        }
         self.open.push(import.name.clone());
         self.imports(&tokens)?;
         self.open.pop();
@@ -187,7 +200,12 @@ impl Loader<'_> {
         if let Some(at) = self.open.iter().position(|m| *m == name) {
             return Err(circular(&self.open[at..], &name));
         }
-        if self.locals.iter().any(|m| m.name == name) {
+        if self
+            .locals
+            .iter()
+            .chain(&self.python)
+            .any(|m| m.name == name)
+        {
             return Ok(Found::Nothing);
         }
         let mut dir = self.root.to_path_buf();
@@ -201,11 +219,8 @@ impl Loader<'_> {
                         "`{shown}` is a module, not a package: `{name}` cannot be imported"
                     ))
                 }
-                Entry::Missing if i == 0 => {
-                    return Err(format!(
-                        "no module `{name}`: no directory `{shown}/` under the root"
-                    ))
-                }
+                // Nothing of it is under the root: a Python module.
+                Entry::Missing if i == 0 => return Ok(Found::Foreign),
                 Entry::Missing => {
                     return Err(format!("no module `{name}`: `{shown}` is not a package"))
                 }
@@ -278,6 +293,21 @@ impl Loader<'_> {
         };
         self.sources.render(&diag)
     }
+}
+
+/// Whether a module file is a Python stub (D283): it starts with `temper`
+/// and has a `...` body. The stub parser then holds it to the rest.
+fn is_python_stub(tokens: &[Token]) -> bool {
+    let first = tokens.iter().find(|t| t.kind != TokenKind::Newline);
+    let body = |w: &[Token]| {
+        matches!(w, [colon, .., dots]
+            if colon.kind == TokenKind::Colon && dots.kind == TokenKind::Ellipsis)
+    };
+    let inline = tokens.windows(2).any(body);
+    let block = tokens
+        .windows(4)
+        .any(|w| body(w) && w[1].kind == TokenKind::Newline && w[2].kind == TokenKind::Indent);
+    first.is_some_and(|t| t.kind == TokenKind::Temper) && (inline || block)
 }
 
 /// What a name is in a directory.

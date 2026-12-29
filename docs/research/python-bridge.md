@@ -1,6 +1,6 @@
 # M6e: Python typed bridge
 
-**Status: design note, card #1287. `dyn` (M6e-2) is implemented ([grammar.md](../grammar.md#dyn-m6e-2), D277-D281); Python imports are not.** Settled rows are D243-D246 (`[default]`, revisable) and D253-D254 (`[stated]`, Nano 2026-12-24). Q32 is still open (non-blocking, [OPEN_QUESTIONS](../handoff/OPEN_QUESTIONS.md)). The note itself adds no dependency or `unsafe`.
+**Status: design note, card #1287. `dyn` (M6e-2) is implemented ([grammar.md](../grammar.md#dyn-m6e-2), D277-D281); Python imports (M6e-3) work in `check` and `run` ([grammar.md](../grammar.md#python-imports-m6e-3)); not yet in `build`.** Settled rows are D243-D246 (`[default]`, revisable) and D253-D254 (`[stated]`, Nano 2026-12-24). Q32 is still open (non-blocking, [OPEN_QUESTIONS](../handoff/OPEN_QUESTIONS.md)). The note itself adds no dependency or `unsafe`.
 
 ## Objective
 

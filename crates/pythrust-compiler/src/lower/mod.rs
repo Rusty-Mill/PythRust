@@ -140,13 +140,19 @@ pub fn lower_every(module: &Module, types: &Types) -> Result<Program> {
 }
 
 fn lower_reaching(module: &Module, types: &Types, reach: Reach) -> Result<Program> {
+    // The ownership analysis (`Every`) lowers a Python call as it does a
+    // binding's; only a build cannot go on.
+    if let (Reach::Called, Some(span)) = (&reach, module.python) {
+        return Err(unsupported(span, "importing from Python"));
+    }
     let mut defs = HashMap::new();
     for s in &module.body {
         if let StmtKind::FuncDef(f) = &s.kind {
             defs.insert(f.name.name.as_str(), f);
         }
     }
-    let stubs = module.stubs.iter().map(|f| (f.name.name.as_str(), f));
+    let stubs = module.stubs.iter().chain(&module.py_stubs);
+    let stubs = stubs.map(|f| (f.name.name.as_str(), f));
     let mut cx = Cx {
         types,
         stubs: stubs.collect(),

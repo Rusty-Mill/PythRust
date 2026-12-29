@@ -54,6 +54,8 @@ pub(super) enum Value<'m> {
     Pattern(Rc<crate::re::Pattern>),
     /// A `re` match (D251).
     Match(Rc<crate::re::Match>),
+    /// A Python object, held by a `dyn` (M6e-3).
+    PyObj(Rc<super::python::PyObj>),
     /// `concurrent.futures.ThreadPoolExecutor()` (M6c). Its tasks run at
     /// `submit`, so it holds nothing.
     Executor,
@@ -315,6 +317,7 @@ impl<'m> Value<'m> {
             | Value::CsvWriter(_)
             | Value::Pattern(_)
             | Value::Match(_)
+            | Value::PyObj(_)
             | Value::Executor
             | Value::Future(_)
             | Value::Results(_)
@@ -351,6 +354,7 @@ impl<'m> Value<'m> {
             Value::CsvWriter(_) => crate::stdlib::Kind::CsvWriter.qualified(),
             Value::Pattern(_) => "re.Pattern",
             Value::Match(_) => "re.Match",
+            Value::PyObj(_) => "object",
             Value::Executor => "ThreadPoolExecutor",
             Value::Future(_) => "Future",
             Value::Results(_) => "generator",
@@ -370,6 +374,7 @@ impl<'m> Value<'m> {
     pub fn to_str_with(&self, span: Span, show: Show<'_, 'm>) -> Result<String> {
         match self {
             Value::Str(s) => Ok(s.to_string()),
+            Value::PyObj(o) => o.show(false, span),
             Value::Exc(e) => e.message(span),
             Value::Record(r) if r.def.kind == RecordKind::Plain => show(r, false),
             other => other.repr_with(span, show),
@@ -595,6 +600,7 @@ fn eq_at<'m>(a: &Value<'m>, b: &Value<'m>, depth: usize, span: Span) -> Result<b
         (Value::CsvWriter(x), Value::CsvWriter(y)) => Rc::ptr_eq(x, y),
         (Value::Pattern(x), Value::Pattern(y)) => Rc::ptr_eq(x, y),
         (Value::Match(x), Value::Match(y)) => Rc::ptr_eq(x, y),
+        (Value::PyObj(x), Value::PyObj(y)) => Rc::ptr_eq(x, y),
         (Value::Future(x), Value::Future(y)) => Rc::ptr_eq(x, y),
         (Value::Results(x), Value::Results(y)) => Rc::ptr_eq(x, y),
         (Value::Record(x), Value::Record(y)) if Rc::ptr_eq(x, y) => true,
@@ -881,6 +887,7 @@ fn write_repr<'m>(
         Value::CsvWriter(_) => "<_csv.writer object>".to_string(),
         Value::Pattern(p) => p.repr(str_repr),
         Value::Match(m) => m.repr(str_repr),
+        Value::PyObj(o) => o.show(true, span)?,
         // Never shown: inference refuses passing one to `print` or `str`.
         Value::Executor | Value::Future(_) | Value::Results(_) => {
             format!("<{}>", v.type_name())

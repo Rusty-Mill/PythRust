@@ -278,28 +278,18 @@ fn rust_binding_without_functions_is_refused() {
     }
 }
 
-/// `import` of a name no manifest gives says where it looked; a manifest
-/// that does not name it says which one; a binding named like a standard
-/// module is refused at its line in the manifest.
+/// A name no manifest gives is a Python module (D243), which `check`
+/// takes as a `dyn`; a binding named like a standard module is refused
+/// at its line in the manifest.
 #[test]
 fn rust_binding_names_are_resolved() {
     let tmp = scratch("rust_binding_names_are_resolved");
     let out = pythrust("check", &tmp, "rust_not_given", "import fastfs\n");
-    assert_eq!(out.status.code(), Some(1));
-    let err = text(&out.stderr);
-    let named = "rust_not_given.pyr:1:8: parse error: `fastfs` is not a standard module, \
-                 and no pythrust.toml names it";
-    assert!(err.contains(named), "{err}");
-    assert!(err.contains("or any directory above it)"), "{err}");
+    assert!(out.status.success(), "{out:?}");
 
     let dir = project(&tmp, "unnamed", FASTFS);
     let out = pythrust("check", &dir, "main", "import sys, other\n");
-    let err = text(&out.stderr);
-    assert!(err.contains("main.pyr:1:13: parse error"), "{err}");
-    assert!(
-        err.contains("pythrust.toml has no `other` in `[rust]`"),
-        "{err}"
-    );
+    assert!(out.status.success(), "{out:?}");
 
     let dir = project(&tmp, "os", FASTFS);
     let manifest = fs::read_to_string(dir.join("pythrust.toml")).unwrap();
@@ -374,13 +364,8 @@ fn discovery_follows_the_programs_path_and_paths_may_climb() {
         .output()
         .unwrap();
     let err = text(&out.stderr);
-    // The current directory may be reported through a symlink (macOS's
-    // `/var` is `/private/var`), so match the path's tail.
-    let looked = format!(
-        "climb bare{}real or any directory above it",
-        std::path::MAIN_SEPARATOR
-    );
-    assert!(err.contains("none in ") && err.contains(&looked), "{err}");
+    assert!(out.status.success(), "{out:?}");
+    assert!(!err.contains("using "), "{err}");
 
     let root = project(&tmp, "climb", FASTFS);
     let shared = root.join("app");
@@ -982,4 +967,100 @@ fn slice_never_produced_bounds_keep_native_faults_and_empty_iteration() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+/// Writes `helpers.py` beside `helpers.pyr`, a stub of `stub`.
+fn python_project(tmp: &Path, test: &str, stub: &str) -> PathBuf {
+    let dir = scratch_dir(tmp, test);
+    let module = "def half(n):\n    return n / 2\n\n\ndef fail(n):\n    raise ValueError(n)\n";
+    fs::write(dir.join("helpers.py"), module).unwrap();
+    if !stub.is_empty() {
+        fs::write(dir.join("helpers.pyr"), stub).unwrap();
+    }
+    dir
+}
+
+/// What the crossing stops a program for (D257, D286): each is a fault,
+/// which `except Exception` does not catch.
+#[test]
+fn python_crossing_faults_are_not_caught() {
+    let tmp = scratch("python_crossing_faults_are_not_caught");
+    let stub = "temper def half(n: int) -> int: ...\ntemper def fail(n: int) -> None: ...\n";
+    let dir = python_project(&tmp, "stubbed", stub);
+    let cases = [
+        (
+            "helpers.half(3)",
+            "TypeError: helpers.half: result: expected int, got float",
+        ),
+        ("helpers.fail(3)", "declares no `raises PythonError`"),
+        (
+            "d: dyn = 1\n    d.real",
+            "AttributeError: `.real` of a `dyn` holding int is not supported",
+        ),
+    ];
+    for (i, (call, want)) in cases.iter().enumerate() {
+        let src = format!(
+            "import helpers\ntry:\n    print(\"start\")\n    {call}\nexcept Exception:\n    print(\"caught\")\n"
+        );
+        let out = pythrust("run", &dir, &format!("fault{i}"), &src);
+        assert_eq!(out.status.code(), Some(1), "{call}: {out:?}");
+        assert_eq!(text(&out.stdout).trim_end(), "start", "{call}");
+        assert!(text(&out.stderr).contains(want), "{call}: {out:?}");
+    }
+}
+
+/// An import with no stub and no module is found out only when it runs
+/// (D243), and `build` refuses any Python import by name.
+#[test]
+fn a_python_import_fails_at_run_time_and_does_not_build_yet() {
+    let tmp = scratch("a_python_import_fails_at_run_time_and_does_not_build_yet");
+    let src = "import nosuchmodule\nprint(1)\n";
+    assert!(pythrust("check", &tmp, "missing", src).status.success());
+
+    let out = pythrust("run", &tmp, "missing", src);
+    assert_eq!(out.status.code(), Some(1));
+    let want = "PythonError: ModuleNotFoundError: No module named 'nosuchmodule'";
+    assert!(text(&out.stderr).contains(want), "{out:?}");
+
+    let out = pythrust("build", &tmp, "missing", src);
+    assert_eq!(out.status.code(), Some(1));
+    let want = "the native backend does not support importing from Python yet";
+    assert!(text(&out.stderr).contains(want), "{out:?}");
+}
+
+/// A Python stub holds only crossing types and `raises PythonError`, and
+/// a tempered caller declares it.
+#[test]
+fn python_stubs_are_checked() {
+    let tmp = scratch("python_stubs_are_checked");
+    let cases = [
+        (
+            "temper def half(n: set[int]) -> int: ...\n",
+            "helpers.half(1)\n",
+            "`set` does not cross into Python",
+        ),
+        (
+            "temper def half(n: int) -> int raises OSError: ...\n",
+            "helpers.half(1)\n",
+            "a Python stub raises only `PythonError` or `Exception`, not `OSError`",
+        ),
+        (
+            "temper def half(n: int) -> int raises PythonError: ...\n",
+            "temper def f() -> int:\n    return helpers.half(1)\n",
+            "raises PythonError",
+        ),
+    ];
+    for (i, (stub, body, want)) in cases.iter().enumerate() {
+        let dir = python_project(&tmp, &format!("case{i}"), stub);
+        let src = format!("import helpers\n{body}");
+        let out = pythrust("check", &dir, "main", &src);
+        assert_eq!(out.status.code(), Some(1), "{stub}: {out:?}");
+        assert!(text(&out.stderr).contains(want), "{stub}: {out:?}");
+    }
+    let stub = "temper def half(n: int) -> int raises PythonError: ...\n";
+    let dir = python_project(&tmp, "declared", stub);
+    let src =
+        "import helpers\ntemper def f() -> int raises PythonError:\n    return helpers.half(1)\n";
+    let out = pythrust("check", &dir, "main", src);
+    assert!(out.status.success(), "{out:?}");
 }

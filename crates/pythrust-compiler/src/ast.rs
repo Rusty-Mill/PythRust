@@ -11,6 +11,10 @@ pub struct Module {
     pub body: Vec<Stmt>,
     /// The functions of the Rust bindings the module imports (M6b).
     pub stubs: Vec<StubDef>,
+    /// The functions of the Python stubs the module imports (D283).
+    pub py_stubs: Vec<StubDef>,
+    /// Where the module first imports from Python, if it does.
+    pub python: Option<Span>,
     /// Every `pause <expr>` (M6c), in source order. The marker changes
     /// nothing a program does, so the expression it covers stands in the
     /// tree alone and only the `pause` check reads these.
@@ -53,11 +57,19 @@ pub struct Pause {
     pub covers: Span,
 }
 
+/// The builtin an unstubbed Python import calls (D243): no program can
+/// spell a dotted name. Its argument is a module, or `module:name` for
+/// what `from module import name` gives.
+pub const PY_IMPORT: &str = "python.import";
+
 /// A Rust binding (M6b): the name `import` brings in and the functions
 /// its stub declares (`docs/research/rust-interop.md`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Binding {
     pub name: String,
+    /// A Python module (M6e-3): with a stub's `funcs`, or with none,
+    /// imported as a `dyn` (D243).
+    pub python: bool,
     pub funcs: Vec<StubDef>,
 }
 

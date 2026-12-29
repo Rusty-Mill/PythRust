@@ -104,7 +104,12 @@ pub fn parse_program(
 /// Parses the stub of the Rust binding `name`: only `temper def`
 /// signatures whose bodies are `...` (M6b).
 pub fn parse_stub(tokens: &[Token], name: &str) -> Result<Binding> {
-    Parser::new(tokens, &[])?.stub(name)
+    Parser::new(tokens, &[])?.stub(name, false)
+}
+
+/// Parses the Python stub of module `name` (D283).
+pub fn parse_python_stub(tokens: &[Token], name: &str) -> Result<Binding> {
+    Parser::new(tokens, &[])?.stub(name, true)
 }
 
 mod collections;
@@ -146,6 +151,8 @@ struct Parser<'a> {
     packages: &'a [String],
     /// The functions of the imported bindings.
     stubs: Vec<StubDef>,
+    py_stubs: Vec<StubDef>,
+    python: Option<Span>,
     /// The `pause` markers so far (M6c).
     pauses: Vec<Pause>,
     /// File `with` items desugared so far: numbers their hidden temps.
@@ -197,6 +204,8 @@ impl<'a> Parser<'a> {
             imported_locals: Vec::new(),
             packages: &[],
             stubs: Vec::new(),
+            py_stubs: Vec::new(),
+            python: None,
             pauses: Vec::new(),
             withs: 0,
             user_open: with::defines_open(tokens),
@@ -356,6 +365,8 @@ impl<'a> Parser<'a> {
         Ok(Module {
             body,
             stubs: std::mem::take(&mut self.stubs),
+            py_stubs: std::mem::take(&mut self.py_stubs),
+            python: self.python,
             pauses: std::mem::take(&mut self.pauses),
             starts: vec![0],
             span: start.merge(self.eof.span),
