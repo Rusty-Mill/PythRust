@@ -207,6 +207,9 @@ impl<'a> Parser<'a> {
                 continue;
             }
             let module = self.import_module(&path, &mut stmts)?;
+            if self.at(&TokenKind::As) {
+                self.rebound(&path.text(), 1);
+            }
             if let Module::Dyn(full) = module {
                 self.bind_python(&path, &full, &mut stmts)?;
             } else if self.eat(&TokenKind::As) {
@@ -274,6 +277,7 @@ impl<'a> Parser<'a> {
                 true => self.binding_name("a name for it")?,
                 false => self.check_bindable(name.clone())?,
             };
+            self.py_names.retain(|n| *n != alias.name);
             stmts.extend(self.import_name(&module, &name, &alias)?);
             let more = self.eat(&TokenKind::Comma);
             if !more || (paren && self.at(&TokenKind::RParen)) {
@@ -283,7 +287,18 @@ impl<'a> Parser<'a> {
         if paren {
             self.expect(&TokenKind::RParen)?;
         }
+        self.mix();
         Ok(stmts)
+    }
+
+    /// The name after the `as` `ahead` tokens on now holds what that
+    /// import names, not the module an earlier one assigned it.
+    fn rebound(&mut self, module: &str, ahead: usize) {
+        if let TokenKind::Name(alias) = &self.tok(ahead).kind {
+            if alias != module {
+                self.py_names.retain(|n| n != alias);
+            }
+        }
     }
 
     /// `from dataclasses import dataclass`, the one form (D132): it

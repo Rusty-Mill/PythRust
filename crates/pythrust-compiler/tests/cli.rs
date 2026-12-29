@@ -1067,6 +1067,15 @@ fn stubs_in_a_python_package_refuse_what_they_cannot_keep() {
         assert!(text(&out.stderr).contains(want), "{name}: {out:?}");
     }
 
+    // `from p import s` mixes the name too, so the stub is checked.
+    let wrong = "import p\nfrom p import s\np.s.f(1)\n";
+    let out = pythrust("check", &tmp, "from_mix", wrong);
+    assert!(!out.status.success(), "{out:?}");
+    // An `as` name is what that import names, not the package.
+    let aliased = "import p\nimport p.s as p\nprint(p.f())\n";
+    let out = pythrust("run", &tmp, "aliased", aliased);
+    assert_eq!(text(&out.stdout), "1\n", "{out:?}");
+
     // A `None` attribute hides the submodule as any other does.
     fs::write(tmp.join("p/__init__.py"), "s = None\n").unwrap();
     let out = pythrust("run", &tmp, "none", "from p import s\n");
