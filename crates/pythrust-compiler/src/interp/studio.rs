@@ -360,6 +360,9 @@ mod resilience {
             let locked = fs::File::open(&path).unwrap();
             locked.lock().unwrap();
             assert!(doc.save("locked").is_err());
+            // Closing alone can leave it held: a child another test is
+            // spawning shares this `flock` until its `exec`.
+            locked.unlock().unwrap();
         }
         #[cfg(windows)]
         {
