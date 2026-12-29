@@ -27,6 +27,8 @@ struct Program<'a> {
     defs: HashMap<&'a str, &'a FuncDef>,
     cached: &'a BTreeSet<String>,
     methods: &'a BTreeSet<String>,
+    /// Names bound at module level: they hide builtins of the same name.
+    globals: BTreeSet<String>,
     shown: HashMap<String, Vec<String>>,
     /// The defs and closures used as values, with the type of the value.
     values: Vec<(String, Type)>,
@@ -45,6 +47,7 @@ pub(super) fn in_tasks(
         defs: defs.iter().map(|f| (f.name.name.as_str(), *f)).collect(),
         cached,
         methods: &methods,
+        globals: scope::assigned(&module.body),
         shown: shown(module),
         values: Vec::new(),
     };
@@ -231,8 +234,8 @@ fn call(
     if p.defs.contains_key(n.as_str()) && !locals.contains(n) {
         return push(n.clone());
     }
-    // A local named like a builtin hides it too: it is a function value.
-    if renders(n) && !locals.contains(n) {
+    // A local or module-level name like a builtin hides it: a function value.
+    if renders(n) && !locals.contains(n) && !p.globals.contains(n) {
         return rendering(p, n == "repr", args, push);
     }
     value_call(p, func, args, push);
