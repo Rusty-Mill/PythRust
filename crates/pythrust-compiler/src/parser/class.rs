@@ -3,7 +3,7 @@
 //! `self` (D144); [`super::init`] checks that each is assigned on every
 //! path before `self` is used (D145).
 
-use super::record::{check_method, method, statics, Body};
+use super::record::{check_clash, check_method, method, named, Body, Deco};
 use super::{error, init, Parser};
 use crate::ast::{
     Block, Expr, ExprKind, Field, FuncDef, Ident, Mode, RecordDef, RecordKind, Stmt, StmtKind,
@@ -30,12 +30,15 @@ impl Parser<'_> {
             Some(def) => init::fields(&name, def, &annotations)?,
             None => Vec::new(),
         };
+        let props = named(&body, &body.props);
+        check_clash(&name, &fields, &props)?;
         let span = self.span_from(start);
         let class = RecordDef {
             name: name.clone(),
             fields,
             methods: body.methods.iter().map(|m| m.name.clone()).collect(),
-            statics: statics(&body),
+            statics: named(&body, &body.statics),
+            props,
             kind: RecordKind::Plain,
             span,
         };
@@ -64,10 +67,9 @@ impl Parser<'_> {
         let mut body = Body::default();
         let mut annotations = Vec::new();
         while !self.eat(&TokenKind::Dedent) {
-            if let Some((def, is_static)) = self.class_member(class, &mut annotations)? {
-                check_method(class, RecordKind::Plain, is_static, &def, &body)?;
-                body.statics
-                    .extend(is_static.then(|| def.name.name.clone()));
+            if let Some((def, deco)) = self.class_member(class, &mut annotations)? {
+                check_method(class, RecordKind::Plain, deco, &def, &body)?;
+                body.note(deco, &def);
                 body.methods.push(def);
             }
         }
@@ -80,7 +82,7 @@ impl Parser<'_> {
         &mut self,
         class: &Ident,
         annotations: &mut Vec<(Ident, TypeExpr)>,
-    ) -> Result<Option<(FuncDef, bool)>> {
+    ) -> Result<Option<(FuncDef, Deco)>> {
         let tok = self.tok(0);
         match &tok.kind {
             TokenKind::Pass => {
@@ -89,7 +91,7 @@ impl Parser<'_> {
                 Ok(None)
             }
             TokenKind::Def | TokenKind::Temper | TokenKind::At => {
-                let is_static = self.method_decorator()?;
+                let deco = self.method_decorator()?;
                 let tok = self.tok(0);
                 let at = usize::from(tok.kind == TokenKind::Temper) + 1;
                 let init = matches!(&self.tok(at).kind, TokenKind::Name(n) if n == "__init__");
@@ -99,12 +101,16 @@ impl Parser<'_> {
                 let def = def?;
                 annotations.extend(stored.unwrap_or_default());
                 let mut def = def;
-                check_dunder(class, &mut def, is_static)?;
-                Ok(Some((def, is_static)))
+                check_dunder(class, &mut def, deco)?;
+                Ok(Some((def, deco)))
             }
             TokenKind::Name(_) if self.tok(1).kind == TokenKind::Colon => {
                 let msg = "class-body field declarations are not supported yet; \
                            assign `self.x` in `__init__`";
+                Err(error(tok.span, msg))
+            }
+            TokenKind::Name(_) if self.property_call() => {
+                let msg = "`property(...)` is not supported yet; use `@property`";
                 Err(error(tok.span, msg))
             }
             _ => {
@@ -116,15 +122,29 @@ impl Parser<'_> {
     }
 }
 
+impl Parser<'_> {
+    /// Whether the member is `x = property(...)` (D268).
+    fn property_call(&self) -> bool {
+        let is_property = matches!(&self.tok(2).kind, TokenKind::Name(n) if n == "property");
+        self.tok(1).kind == TokenKind::Assign
+            && is_property
+            && self.tok(3).kind == TokenKind::LParen
+    }
+}
+
 /// A dunder method is one D147 admits; `__init__` returns nothing and
 /// the printable ones return `str`, as CPython requires.
-fn check_dunder(class: &Ident, def: &mut FuncDef, is_static: bool) -> Result<()> {
+fn check_dunder(class: &Ident, def: &mut FuncDef, deco: Deco) -> Result<()> {
     let n = def.name.name.as_str();
     if !(n.starts_with("__") && n.ends_with("__")) {
         return Ok(());
     }
-    if is_static {
+    if deco == Deco::Static {
         let msg = format!("`{n}` cannot be a static method");
+        return Err(error(def.name.span, msg));
+    }
+    if deco == Deco::Property {
+        let msg = format!("`{n}` cannot be a property");
         return Err(error(def.name.span, msg));
     }
     if !DUNDERS.contains(&n) {
@@ -300,6 +320,54 @@ mod tests {
         assert!(err(dunder).contains("`__str__` cannot be a static method"));
         let outside = "@staticmethod\ndef f(x: int) -> int:\n    return x\n";
         assert!(err(outside).contains("applies only to a method in a class body"));
+    }
+
+    #[test]
+    fn a_property_is_a_listed_method_with_only_self() {
+        let src = "class P:\n    def __init__(self, n: int):\n        self.n = n\n\
+                   \x20   @property\n    def x(self) -> int:\n        return self.n\n";
+        let m = parse(src).unwrap_or_else(|e| panic!("{e}"));
+        let StmtKind::Record(r) = &m.body[0].kind else {
+            panic!("not a class");
+        };
+        assert_eq!(
+            r.props.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["x"]
+        );
+        assert_eq!(m.props().into_iter().collect::<Vec<_>>(), ["P.x"]);
+        assert!(r.statics.is_empty());
+    }
+
+    #[test]
+    fn a_property_has_a_fixed_shape() {
+        let err = |src: &str| parse(src).map(drop).unwrap_err().to_string();
+        let head = "class P:\n    def __init__(self, n: int):\n        self.n = n\n";
+        let two =
+            format!("{head}    @property\n    def x(self, k: int) -> int:\n        return k\n");
+        assert!(err(&two).contains("a property takes only `self`"));
+        let none = format!("{head}    @property\n    def x() -> int:\n        return 1\n");
+        assert!(err(&none).contains("needs `self`"), "{}", err(&none));
+        let dunder =
+            format!("{head}    @property\n    def __str__(self) -> str:\n        return 'p'\n");
+        assert!(err(&dunder).contains("`__str__` cannot be a property"));
+        let setter = format!(
+            "{head}    @property\n    def x(self) -> int:\n        return 1\n\
+             \x20   @x.setter\n    def x(self, v: int) -> None:\n        pass\n"
+        );
+        assert!(err(&setter).contains("setters and deleters are not supported yet"));
+        let stacked = format!(
+            "{head}    @property\n    @property\n    def x(self) -> int:\n        return 1\n"
+        );
+        assert!(err(&stacked).contains("decorators on methods are not supported yet"));
+        let call =
+            format!("{head}    def g(self) -> int:\n        return 1\n    x = property(g)\n");
+        assert!(err(&call).contains("`property(...)` is not supported yet"));
+        let outside = "@property\ndef f(x: int) -> int:\n    return x\n";
+        assert!(err(outside).contains("applies only to a method in a class body"));
+        let clash = format!("{head}    @property\n    def n(self) -> int:\n        return 1\n");
+        assert!(err(&clash).contains("has both a field and a property named `n`"));
+        let twice = format!("{head}    @property\n    def x(self) -> int:\n        return 1\n    def x(self) -> int:\n        return 2\n");
+        assert!(err(&twice).contains("declared twice"));
     }
 
     #[test]

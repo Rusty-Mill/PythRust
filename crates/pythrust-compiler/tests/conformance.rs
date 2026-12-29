@@ -560,6 +560,7 @@ fn run_pythrust(source: &Path) -> Res<Run> {
 /// Programs the native backend must compile; it grows with the subset.
 const NATIVE: &[&str] = &[
     "static_method",
+    "property",
     "static_method_frozen_mut",
     "listcomp",
     "listcomp_narrow",
@@ -1096,8 +1097,8 @@ fn cpython_failures(dir: &Path, blessing: bool) -> Res<Vec<String>> {
 /// Runs `check` (lex, parse, infer) in process; `Err` holds the message.
 fn check_source(src: &str) -> std::result::Result<(), String> {
     let tokens = lexer::lex(src).map_err(|d| d.message)?;
-    let module = parser::parse(&tokens).map_err(|d| d.message)?;
-    let types = infer::infer(&module).map_err(|d| d.message)?;
+    let mut module = parser::parse(&tokens).map_err(|d| d.message)?;
+    let types = infer::infer_program(&mut module).map_err(|d| d.message)?;
     own::check(&module, &own::analyze(&module, &types)).map_err(|d| d.message)
 }
 
@@ -1165,9 +1166,9 @@ fn corpus_ownership_coverage() -> Res<()> {
         }
         let name = stem(&case.source);
         let src = read(&case.source)?;
-        let module =
+        let mut module =
             parser::parse(&lexer::lex(&src).map_err(|d| d.message)?).map_err(|d| d.message)?;
-        let types = infer::infer(&module).map_err(|d| d.message)?;
+        let types = infer::infer_program(&mut module).map_err(|d| d.message)?;
         let failure = match own::analyze(&module, &types).precision {
             Precision::Precise => None,
             Precision::Conservative(gap) if NATIVE.contains(&name.as_str()) => Some(format!(
@@ -1260,8 +1261,8 @@ fn unkept(p: &own::Param) -> bool {
 /// `src` lowered as `build` lowers it, before elision.
 fn lowered(src: &str) -> Res<Program> {
     let tokens = lexer::lex(src).map_err(|d| d.message)?;
-    let module = parser::parse(&tokens).map_err(|d| d.message)?;
-    let types = infer::infer(&module).map_err(|d| d.message)?;
+    let mut module = parser::parse(&tokens).map_err(|d| d.message)?;
+    let types = infer::infer_program(&mut module).map_err(|d| d.message)?;
     lower::lower(&module, &types).map_err(|d| d.message)
 }
 

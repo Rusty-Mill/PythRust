@@ -1,0 +1,19 @@
+# deviation: D268: storing to a property; CPython raises AttributeError at run time.
+# expect-error: cannot assign to property `x` of `P`; properties are read-only
+# expect-exit: 1
+from dataclasses import dataclass
+
+
+class P:
+    def __init__(self, n: int):
+        self.n = n
+
+    @property
+    def x(self) -> int:
+        return self.n
+
+
+print("before")
+p = P(1)
+p.x = 2
+print(p.x)

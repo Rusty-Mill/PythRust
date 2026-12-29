@@ -430,12 +430,13 @@ impl<'a> Parser<'a> {
             return Err(error(span, "`def` is only allowed at module top level"));
         }
         if matches!(self.peek(), TokenKind::At | TokenKind::Class) {
-            let static_name =
-                matches!(&self.tok(1).kind, TokenKind::Name(n) if n == "staticmethod");
-            let msg = match self.at(&TokenKind::At) && static_name {
-                true => record::STATIC_OUTSIDE,
-                false => "a class must be defined at the top level of a module",
+            let outside = match &self.tok(1).kind {
+                TokenKind::Name(n) if self.at(&TokenKind::At) => record::decorator_outside(n),
+                _ => None,
             };
+            let msg = outside.unwrap_or_else(|| {
+                "a class must be defined at the top level of a module".to_string()
+            });
             return Err(error(self.tok(0).span, msg));
         }
         self.stmts()
@@ -1892,6 +1893,7 @@ mod init;
 mod key;
 mod lambda;
 mod record;
+pub use record::lift_properties;
 mod rx;
 mod stubs;
 mod with;

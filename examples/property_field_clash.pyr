@@ -1,0 +1,14 @@
+# deviation: D268: a field and a property of one name; CPython raises AttributeError in __init__.
+# expect-error: `P` has both a field and a property named `x`
+# expect-exit: 1
+class P:
+    def __init__(self, n: int):
+        self.x = n
+
+    @property
+    def x(self) -> int:
+        return 1
+
+
+print("before")
+print(P(1).x)
