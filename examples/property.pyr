@@ -1,0 +1,73 @@
+# Read-only properties (step 6-4b, D268): `@property` on a method of a plain
+# class, a dataclass and a frozen record. `p.x` reads it as the call
+# `P.x(p)`; a getter may use fields, other properties and `temper def`.
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Point:
+    x: int
+    y: int
+
+    @property
+    def total(self) -> int:
+        return self.x + self.y
+
+    @property
+    def label(self) -> str:
+        return f"({self.x}, {self.y}) é"
+
+
+@dataclass
+class Box:
+    items: list[int]
+
+    @property
+    def size(self) -> int:
+        return len(self.items)
+
+    @property
+    def first(self) -> int:
+        return self.items[0]
+
+    @property
+    def doubled(self) -> int:
+        return self.size * 2
+
+    def grow(self, n: int) -> None:
+        self.items.append(n)
+
+
+class Account:
+    def __init__(self, cents: int):
+        self.cents = cents
+
+    @property
+    def dollars(self) -> float:
+        return self.cents / 100
+
+    @property
+    temper def exact(self) -> bool:
+        return self.cents % 100 == 0
+
+    @property
+    def tag(self) -> str:
+        return "ça" + str(self.cents)
+
+    def deposit(self, n: int) -> None:
+        self.cents += n
+
+
+p = Point(3, 4)
+print(p.total, p.label, Point(1, 2).total)
+b = Box([5, 6])
+print(b.size, b.first, b.doubled)
+b.grow(7)
+print(b.size, b.doubled, b)
+a = Account(250)
+print(a.dollars, a.exact, a.tag)
+a.deposit(50)
+print(a.dollars, a.exact, a.tag)
+boxes = [Box([1]), Box([1, 2, 3])]
+print([x.size for x in boxes], sum(x.doubled for x in boxes))
+print(p)

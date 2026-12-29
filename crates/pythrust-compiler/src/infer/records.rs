@@ -28,6 +28,8 @@ pub(super) struct Record {
     pub methods: BTreeSet<String>,
     /// The methods under `@staticmethod` (D267): no `self`.
     pub statics: BTreeSet<String>,
+    /// The getters under `@property` (D268): read as `p.x`, never stored.
+    pub props: BTreeSet<String>,
     /// Frozen, a dataclass or a plain class.
     pub kind: RecordKind,
 }
@@ -55,6 +57,7 @@ impl Checker {
                 fields: Vec::new(),
                 methods: BTreeSet::new(),
                 statics: BTreeSet::new(),
+                props: BTreeSet::new(),
                 kind: r.kind,
             };
             self.records.insert(r.name.name.clone(), record);
@@ -70,10 +73,12 @@ impl Checker {
             }
             let methods = r.methods.iter().map(|m| m.name.clone()).collect();
             let statics = r.statics.iter().map(|m| m.name.clone()).collect();
+            let props = r.props.iter().map(|m| m.name.clone()).collect();
             let record = Record {
                 fields,
                 methods,
                 statics,
+                props,
                 kind: r.kind,
             };
             self.records.insert(r.name.name.clone(), record);
@@ -150,7 +155,21 @@ impl Checker {
             let msg = "`sys.stdin.buffer` is not supported yet".to_string();
             return Err(error(attr.span, msg));
         }
-        let record = self.owner(&receiver, attr, |r| r.field(&attr.name).is_some())?;
+        let readable = |r: &Record| r.field(&attr.name).is_some() || r.props.contains(&attr.name);
+        let record = self.owner(&receiver, attr, readable)?;
+        let is_prop = self
+            .records
+            .get(&record)
+            .is_some_and(|r| r.props.contains(&attr.name));
+        if is_prop && self.lifted {
+            let msg = "internal: a property read was not lifted to a call".to_string();
+            return Err(error(attr.span, msg));
+        }
+        if is_prop {
+            // A read is the call of its getter, `self` the receiver (D268).
+            let span = value.span.merge(attr.span);
+            return self.method_or_read(&receiver, value, attr, &[], span, true);
+        }
         let found = self.records.get(&record).and_then(|r| r.field(&attr.name));
         match found {
             Some(t) => Ok(t.clone()),
@@ -167,11 +186,19 @@ impl Checker {
     /// The current value is `ty` too, for `op=`.
     pub(super) fn store_field(&mut self, value: &Expr, attr: &Ident, ty: &Type) -> Result<()> {
         let receiver = self.expr(value)?;
-        let record = self.owner(&receiver, attr, |r| r.field(&attr.name).is_some())?;
+        let storable = |r: &Record| r.field(&attr.name).is_some() || r.props.contains(&attr.name);
+        let record = self.owner(&receiver, attr, storable)?;
         let Some(r) = self.records.get(&record) else {
             return Err(no_member(&record, attr));
         };
         let shown = source_name(unqualified(&record));
+        if r.props.contains(&attr.name) {
+            let msg = format!(
+                "cannot assign to property `{}` of `{shown}`; properties are read-only",
+                attr.name
+            );
+            return Err(error(attr.span, msg));
+        }
         let Some(field) = r.field(&attr.name).cloned() else {
             let fix = match r.kind {
                 RecordKind::Plain => "fields are assigned in `__init__`",
@@ -223,6 +250,20 @@ impl Checker {
         args: &[Arg],
         span: Span,
     ) -> Result<Type> {
+        self.method_or_read(receiver, value, attr, args, span, false)
+    }
+
+    /// `record_method`, or a property `read` (D268): the call of its
+    /// getter with no arguments, which a written call of it is not.
+    fn method_or_read(
+        &mut self,
+        receiver: &Type,
+        value: &Expr,
+        attr: &Ident,
+        args: &[Arg],
+        span: Span,
+        read: bool,
+    ) -> Result<Type> {
         if attr.name == "__init__" {
             let msg = "calling `__init__` directly is not supported yet";
             return Err(error(attr.span, msg.to_string()));
@@ -239,6 +280,14 @@ impl Checker {
         let record = self.owner(receiver, attr, |r| r.methods.contains(&attr.name))?;
         if !self.has_method(&record, &attr.name) {
             return Err(no_member(&record, attr));
+        }
+        let is_prop = self
+            .records
+            .get(&record)
+            .is_some_and(|r| r.props.contains(&attr.name));
+        if is_prop && !read {
+            let msg = format!("`{}` is a property; read it without parentheses", attr.name);
+            return Err(error(attr.span, msg));
         }
         let name = method_name(&record, &attr.name);
         let Some(sig) = self.method_sig(&name, span)? else {
@@ -426,6 +475,44 @@ mod tests {
         assert!(by_class.contains("is a record, not a value"), "{by_class}");
         let value = err(&format!("{STATIC}f = S.add\n"));
         assert!(value.contains("is a record, not a value"), "{value}");
+    }
+
+    const PROP: &str = "class B:\n    def __init__(self, n: int):\n        self.n = n\n\
+                        \x20   @property\n    def twice(self) -> int:\n        return self.n * 2\n";
+
+    /// `check` as the CLI does it: properties lifted to calls (D268).
+    fn program(src: &str) -> std::result::Result<(), String> {
+        let tokens = crate::lexer::lex(src).map_err(|d| d.message)?;
+        let mut module = crate::parser::parse(&tokens).map_err(|d| d.message)?;
+        infer::infer_program(&mut module)
+            .map(drop)
+            .map_err(|d| d.message)
+    }
+
+    #[test]
+    fn a_property_read_has_its_getters_type() {
+        assert!(program(&format!(
+            "{PROP}b = B(2)\nn: int = b.twice\nprint(n + b.twice)\n"
+        ))
+        .is_ok());
+        let wrong = program(&format!("{PROP}b = B(2)\ns: str = b.twice\n")).unwrap_err();
+        assert!(wrong.contains("str"), "{wrong}");
+    }
+
+    #[test]
+    fn a_property_is_read_never_called_or_stored() {
+        let call = program(&format!("{PROP}print(B(2).twice())\n")).unwrap_err();
+        assert!(
+            call.contains("is a property; read it without parentheses"),
+            "{call}"
+        );
+        let store = program(&format!("{PROP}b = B(2)\nb.twice = 1\n")).unwrap_err();
+        assert!(
+            store.contains("cannot assign to property `twice` of `B`"),
+            "{store}"
+        );
+        let aug = program(&format!("{PROP}b = B(2)\nb.twice += 1\n")).unwrap_err();
+        assert!(aug.contains("properties are read-only"), "{aug}");
     }
 
     #[test]

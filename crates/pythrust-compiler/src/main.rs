@@ -311,8 +311,8 @@ fn front(graph: &Graph, rust: &[Binding]) -> pythrust_compiler::Result<(Module, 
             tokens: &m.tokens,
         })
         .collect();
-    let module = parser::parse_program(&locals, &graph.packages, &graph.main, rust)?;
-    let types = infer::infer(&module)?;
+    let mut module = parser::parse_program(&locals, &graph.packages, &graph.main, rust)?;
+    let types = infer::infer_program(&mut module)?;
     own::check(&module, &own::analyze(&module, &types))?;
     Ok((module, types))
 }

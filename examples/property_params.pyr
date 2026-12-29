@@ -1,0 +1,13 @@
+# deviation: D268: a property with parameters beside self; CPython fails when it is read.
+# expect-error: a property takes only `self`
+# expect-exit: 1
+class P:
+    def __init__(self, n: int):
+        self.n = n
+
+    @property
+    def x(self, k: int) -> int:
+        return self.n + k
+
+
+print(P(1).n)

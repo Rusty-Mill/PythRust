@@ -41,10 +41,14 @@ pub(super) fn check(module: &Module, analysis: &Analysis) -> Result<()> {
         return Ok(());
     }
     let frozen = frozen_methods(module);
+    let props = module.props();
     let cells = crate::parser::cell_use(module);
     for def in defs(module) {
         if frozen.contains(&def.name.name) {
             method_self(def, analysis.funcs.get(&def.name.name))?;
+        }
+        if props.contains(&def.name.name) {
+            getter_self(def, analysis.funcs.get(&def.name.name))?;
         }
         if let Some(d) = analysis.aliasing.get(&def.name.name) {
             return Err(d.clone());
@@ -84,6 +88,19 @@ fn method_self(def: &FuncDef, summary: Option<&Summary>) -> Result<()> {
     Err(Diagnostic {
         span: slf.span,
         message: "a method that changes or keeps `self` is not supported yet".to_string(),
+        kind: DiagKind::Type,
+    })
+}
+
+/// A property's getter only reads `self` (D268), loose or tempered.
+fn getter_self(def: &FuncDef, summary: Option<&Summary>) -> Result<()> {
+    let mode = summary.and_then(|s| s.params.first()).map(|p| p.mode);
+    let (Some(Mode::Mut | Mode::Owned), Some(slf)) = (mode, def.params.first()) else {
+        return Ok(());
+    };
+    Err(Diagnostic {
+        span: slf.span,
+        message: "a property cannot change or keep `self`".to_string(),
         kind: DiagKind::Type,
     })
 }

@@ -1,0 +1,20 @@
+# deviation: D268: property setters and deleters are not supported yet; CPython runs them.
+# expect-error: property setters and deleters are not supported yet; a property is read-only
+# expect-exit: 1
+from dataclasses import dataclass
+
+
+class P:
+    def __init__(self, n: int):
+        self.n = n
+
+    @property
+    def x(self) -> int:
+        return self.n
+
+    @x.setter
+    def x(self, v: int) -> None:
+        self.n = v
+
+
+print(P(1).x)

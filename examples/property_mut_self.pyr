@@ -1,0 +1,14 @@
+# deviation: D268: a getter that changes self is not supported yet; CPython allows it.
+# expect-error: a property cannot change or keep `self`
+# expect-exit: 1
+class P:
+    def __init__(self, n: int):
+        self.n = n
+
+    @property
+    def x(self) -> int:
+        self.n += 1
+        return self.n
+
+
+print(P(1).x)
