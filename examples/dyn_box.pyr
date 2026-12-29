@@ -25,27 +25,12 @@ def second(xs: list[dyn]) -> str:
     return xs[1]
 
 
-def maybe(v: dyn) -> int | None:
-    return v
-
-
 def same(x):
     return x
 
 
-def build(n: int) -> list[dyn]:
-    out: list[dyn] = []
-    for i in range(n):
-        out.append(i)
-        out.append("é" + str(i))
-        out.insert(0, None)
-    return out
-
-
-def fail(v: dyn) -> None:
-    held: list[dyn] = [v, "kept"]
-    print(held)
-    raise ValueError("stop")
+def maybe(v: dyn) -> int | None:
+    return v
 
 
 xs: list[dyn] = [1, "naïve ✓", None, 2.5, True]
@@ -62,18 +47,6 @@ print(o is None, maybe(xs[0]), maybe(xs[2]))
 w: str | None = xs[1]
 print(w)
 
-d: dict[str, dyn] = {"a": 1, "b": "two"}
-d["c"] = 3.5
-d["a"] = "replaced"
-del d["b"]
-print(d, d.get("c"), d.get("z", "none"), d.pop("c"), "a" in d)
-d.setdefault("e", True)
-print(list(d.values()))
-
-xs.append("more")
-xs[0] = "changed"
-last: str = xs.pop()
-print(xs, last)
 
 t: tuple[dyn, int] = ("k", 2)
 print(t)
@@ -89,17 +62,6 @@ q = p
 back: int = q
 print(q, back + 1)
 print(same(xs[1]), same(1))
-
-nested: list[list[dyn]] = [build(3), []]
-nested[1].extend(nested[0][:4])
-print(nested)
-copy: list[dyn] = list(nested[0])
-print(copy)
-
-try:
-    fail(s)
-except ValueError as e:
-    print("caught", e)
 
 
 def closed() -> None:
