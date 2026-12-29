@@ -154,6 +154,7 @@ fn lower_reaching(module: &Module, types: &Types, reach: Reach) -> Result<Progra
         stubs: stubs.collect(),
         python: python.collect(),
         imports_python: module.python.is_some(),
+        pinned: &module.py_pinned,
         reprs: Vec::new(),
         globals: globals::Globals::new(module, &defs),
         faulting: faults::faulting(&defs, types),
@@ -227,6 +228,8 @@ struct Cx<'a> {
     python: HashSet<&'a str>,
     /// Whether the program imports from Python at all.
     imports_python: bool,
+    /// [`Module::py_pinned`].
+    pinned: &'a std::collections::BTreeMap<usize, usize>,
     /// Functions that may return with a catchable fault pending.
     faulting: HashSet<&'a str>,
     /// Instances by function name, argument types and result type.

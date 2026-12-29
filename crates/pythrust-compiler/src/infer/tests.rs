@@ -266,6 +266,7 @@ fn module(body: Vec<Stmt>) -> Module {
         body,
         stubs: Vec::new(),
         py_stubs: Vec::new(),
+        py_pinned: Default::default(),
         python: None,
         pauses: Vec::new(),
         starts: vec![0],

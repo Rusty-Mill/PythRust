@@ -69,6 +69,7 @@ def string(text):
 class Helper:
     def __init__(self):
         self.handles = {}
+        self.bound = {}
         self.next = 0
 
     def handle(self, value):
@@ -128,6 +129,10 @@ class Helper:
             value = importlib.import_module(module)
             if not name:
                 return self.handle(value)
+            # `name!site`: what `from` binds, kept for the calls of it.
+            if "!" in name:
+                self.bound[(module, name)] = getattr(value, name.partition("!")[0])
+                return b"N"
             if not hasattr(value, name):
                 value = importlib.import_module(f"{module}.{name}")
             else:
@@ -145,8 +150,10 @@ class Helper:
             method = getattr(value, name) if name else value
             return self.encode(method(*self.args(request)), "v")[0]
         if op == b"L":
-            module = importlib.import_module(request.text())
-            return self.handle(getattr(module, request.text()))
+            module, name = request.text(), request.text()
+            if "!" in name:
+                return self.handle(self.bound[(module, name)])
+            return self.handle(getattr(importlib.import_module(module), name))
         if op == b"F":
             func = self.handles[request.number("<Q")]
             want = request.text()

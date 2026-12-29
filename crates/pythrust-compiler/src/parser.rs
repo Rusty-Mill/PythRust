@@ -152,6 +152,7 @@ struct Parser<'a> {
     /// The functions of the imported bindings.
     stubs: Vec<StubDef>,
     py_stubs: Vec<StubDef>,
+    py_pinned: std::collections::BTreeMap<usize, usize>,
     python: Option<Span>,
     /// The `pause` markers so far (M6c).
     pauses: Vec<Pause>,
@@ -205,6 +206,7 @@ impl<'a> Parser<'a> {
             packages: &[],
             stubs: Vec::new(),
             py_stubs: Vec::new(),
+            py_pinned: Default::default(),
             python: None,
             pauses: Vec::new(),
             withs: 0,
@@ -366,6 +368,7 @@ impl<'a> Parser<'a> {
             body,
             stubs: std::mem::take(&mut self.stubs),
             py_stubs: std::mem::take(&mut self.py_stubs),
+            py_pinned: std::mem::take(&mut self.py_pinned),
             python: self.python,
             pauses: std::mem::take(&mut self.pauses),
             starts: vec![0],

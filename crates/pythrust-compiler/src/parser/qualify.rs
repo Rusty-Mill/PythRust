@@ -155,6 +155,7 @@ pub fn link(parts: Vec<Module>, main: Module) -> Module {
         body: Vec::new(),
         stubs: Vec::new(),
         py_stubs: Vec::new(),
+        py_pinned: Default::default(),
         python: None,
         pauses: Vec::new(),
         starts: Vec::new(),
@@ -164,6 +165,7 @@ pub fn link(parts: Vec<Module>, main: Module) -> Module {
         out.starts.push(out.body.len());
         out.body.extend(part.body);
         out.pauses.extend(part.pauses);
+        out.py_pinned.extend(part.py_pinned);
         for stub in part.stubs {
             if !out.stubs.iter().any(|s| s.name.name == stub.name.name) {
                 out.stubs.push(stub);

@@ -85,6 +85,9 @@ pub(super) enum Imported<'a> {
     /// A function `from` binds: its qualified name, `a.f` or
     /// `os.path.join`.
     Func(String),
+    /// A Python stub's function `from` binds, and where that import
+    /// starts.
+    Pinned(String, usize),
 }
 
 /// A dotted module path as written, `a.b.c`.
@@ -451,11 +454,21 @@ impl<'a> Parser<'a> {
         // A stubbed module found as a package's member runs here too.
         let runs = matches!(&imported, Imported::Module(Module::Binding(b)) if b.python);
         let runs = runs && matches!(module, Module::Package(_));
-        self.bind_name(&alias.name, imported);
-        Ok(runs
+        let mut stmts: Vec<Stmt> = runs
             .then(|| import_only(&path, name.span))
             .into_iter()
-            .collect())
+            .collect();
+        let imported = match (module, imported) {
+            (Module::Binding(b), Imported::Func(f)) if b.python => {
+                let site = name.span.start;
+                let kept = crate::ast::pinned_name(&name.name, site);
+                stmts.push(import_only(&format!("{}:{kept}", b.name), name.span));
+                Imported::Pinned(f, site)
+            }
+            (_, imported) => imported,
+        };
+        self.bind_name(&alias.name, imported);
+        Ok(stmts)
     }
 
     /// `path`, a module or package in the package `p`.
@@ -492,6 +505,10 @@ impl<'a> Parser<'a> {
     pub(super) fn imported_expr(&mut self, imported: Imported<'a>, first: Span) -> Result<Expr> {
         let module = match imported {
             Imported::Func(path) => return self.func_name(&path, first),
+            Imported::Pinned(path, site) => {
+                self.py_pinned.insert(first.start, site);
+                return Ok(name_expr(&path, first));
+            }
             Imported::Module(module) => module,
         };
         match module {
@@ -648,7 +665,7 @@ impl<'a> Parser<'a> {
     fn check_bindable(&self, name: Ident) -> Result<Ident> {
         let kind = match self.imported(&name.name) {
             None => return Ok(name),
-            Some(Imported::Func(_)) => "function",
+            Some(Imported::Func(_) | Imported::Pinned(..)) => "function",
             Some(Imported::Module(Module::Package(_))) => "package",
             Some(Imported::Module(Module::Binding(_))) => "Rust binding",
             Some(Imported::Module(_)) => "module",

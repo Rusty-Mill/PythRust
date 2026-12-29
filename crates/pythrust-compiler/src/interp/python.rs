@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
-use crate::ast::{Arg, Expr, Ident, StubDef};
+use crate::ast::{pinned_name, Arg, Expr, Ident, StubDef};
 use crate::bridge::{Bridge, Reply, Request, Wire};
 use crate::diag::Result;
 use crate::exc::ExcKind;
@@ -194,10 +194,13 @@ impl<'m> Interp<'m, '_> {
         &mut self,
         stub: &'m StubDef,
         args: &'m [Arg],
+        pinned: Option<usize>,
         span: Span,
     ) -> Exec<'m, Value<'m>> {
         let full = stub.name.name.as_str();
         let (module, name) = full.rsplit_once('.').unwrap_or(("builtins", full));
+        let kept = pinned.map(|site| pinned_name(name, site));
+        let name = kept.as_deref().unwrap_or(name);
         // Found before the arguments run, as CPython finds it.
         let found = self.ask(&Request::Function(module, name), span)?;
         let function = self.stubbed(found, stub, span)?;

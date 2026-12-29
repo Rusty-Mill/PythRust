@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import py_helpers
-from py_helpers import double
+from py_helpers import change, double, target
+from py_helpers import target as first_target
 
 
 def main() -> None:
@@ -24,6 +25,8 @@ def main() -> None:
     print(x, py_helpers.check(7))
     old = py_helpers.target(py_helpers.change())
     print(old, py_helpers.target(1))
+    change()
+    print(target(2), first_target(3), py_helpers.target(2))
 
 
 main()

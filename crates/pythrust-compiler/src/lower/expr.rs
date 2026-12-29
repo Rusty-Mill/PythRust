@@ -1,7 +1,8 @@
 //! Expressions: each lowers to an operand, emitting what it needs first.
 
 use crate::ast::{
-    self, unqualified, Arg, BinOp, Expr, ExprKind, FuncDef, LogicalOp, StubDef, UnaryOp,
+    self, pinned_name, unqualified, Arg, BinOp, Expr, ExprKind, FuncDef, LogicalOp, StubDef,
+    UnaryOp,
 };
 use crate::diag::{Diagnostic, Result};
 use crate::infer::Type;
@@ -658,7 +659,8 @@ impl<'a> FnBuilder<'_, 'a> {
         }
         if self.cx.python.contains(name.as_str()) {
             if let Some(stub) = self.cx.stubs.get(name.as_str()).copied() {
-                return self.stubbed(stub, args, span);
+                let site = self.cx.pinned.get(&func.span.start).copied();
+                return self.stubbed(stub, args, site, span);
             }
         }
         if self.cx.seqs.declared(name).is_some() {
@@ -1303,11 +1305,18 @@ impl<'a> FnBuilder<'_, 'a> {
 
     /// A call of the Python function `stub` declares, which is found
     /// before its arguments run, as CPython finds it.
-    fn stubbed(&mut self, stub: &StubDef, args: &[Arg], span: Span) -> Result<Operand> {
+    fn stubbed(
+        &mut self,
+        stub: &StubDef,
+        args: &[Arg],
+        pinned: Option<usize>,
+        span: Span,
+    ) -> Result<Operand> {
         let name = &stub.name.name;
         let raises = !stub.raises.is_empty();
+        let found = pinned.map(|site| pinned_name(name, site));
         let find = PyOp::Function {
-            name: name.clone(),
+            name: found.unwrap_or_else(|| name.clone()),
             raises,
         };
         let function = self.temp(Ty::Dyn, Rvalue::Python(find, Vec::new()), span);

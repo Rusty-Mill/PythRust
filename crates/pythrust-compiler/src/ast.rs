@@ -13,6 +13,10 @@ pub struct Module {
     pub stubs: Vec<StubDef>,
     /// The functions of the Python stubs the module imports (D283).
     pub py_stubs: Vec<StubDef>,
+    /// The uses of a name `from` bound to a Python stub's function, by
+    /// where each starts, with where its `from` import is: CPython calls
+    /// what the module held then, whatever it holds later.
+    pub py_pinned: std::collections::BTreeMap<usize, usize>,
     /// Where the module first imports from Python, if it does.
     pub python: Option<Span>,
     /// Every `pause <expr>` (M6c), in source order. The marker changes
@@ -599,4 +603,10 @@ pub enum CmpOp {
     /// inference); they narrow `T | None` to `T` in a branch.
     Is,
     IsNot,
+}
+
+/// The name the Python helper keeps what `from` bound `name` to under, at
+/// the import that starts at `site`.
+pub fn pinned_name(name: &str, site: usize) -> String {
+    format!("{name}!{site}")
 }

@@ -125,6 +125,7 @@ fn run_here<'m>(
             .iter()
             .map(|f| (f.name.name.as_str(), f))
             .collect(),
+        pinned: &module.py_pinned,
         python: None,
         argv,
         out,
@@ -238,6 +239,8 @@ struct Interp<'m, 'o> {
     types: &'m Types,
     /// The Python stubs' functions, by dotted name (D283).
     stubbed: HashMap<&'m str, &'m StubDef>,
+    /// [`Module::py_pinned`].
+    pinned: &'m std::collections::BTreeMap<usize, usize>,
     /// The Python helper, once a program has used Python.
     python: Option<python::Shared>,
     /// One per active call; empty at module level.
@@ -1017,7 +1020,8 @@ impl<'m> Interp<'m, '_> {
             }
             ExprKind::Name(n) => {
                 if let Some(stub) = self.stubbed.get(n.as_str()).copied() {
-                    return self.python_call(stub, args, span);
+                    let site = self.pinned.get(&func.span.start).copied();
+                    return self.python_call(stub, args, site, span);
                 }
             }
             ExprKind::Attr { value, attr } if self.types.at(value.span) == Some(&Type::Dyn) => {
