@@ -1,0 +1,1010 @@
+# Built into the compiler as "pythrust workbench [file.pyr]".
+# Only this bundled program has the editor host. Source is data until Run.
+import sys
+import ui
+import _studio
+
+
+class Services:
+    def __init__(self):
+        self.pages: ui.Tabs = ui.Tabs(["Editor", "Mill Board", "Inbox", "Waiting on you", "Portfolio"], 132)
+        self.queries: ui.Tabs = ui.Tabs(["Projects", "Repositories", "Duplicates", "Consolidation", "Activity"], 132)
+        self.keys = ["board", "inbox", "waiting", "projects", "repositories", "duplicates", "consolidation", "activity"]
+        self.views: list[ui.RecordView] = []
+        self.statuses: list[str] = []
+        for i in range(len(self.keys)):
+            self.views.append(ui.RecordView())
+            self.statuses.append("Not loaded")
+        self.index = 0
+        self.busy = False
+        self.refresh: ui.Actions = ui.Actions(0, 16, 112, [ui.Button("Refresh", "refresh")])
+        self.refresh.buttons.focused = False
+
+    def cancel(self):
+        if self.busy:
+            _studio.request("feed.cancel", "")
+            self.busy = False
+
+    def start(self):
+        self.cancel()
+        self.index = self.pages.selected - 1
+        if self.pages.selected == 4:
+            self.index += self.queries.selected
+        _studio.request("feed.start", self.keys[self.index])
+        self.busy = True
+
+    def accept(self, reply):
+        lines = reply.split("\n")
+        items: list[ui.Item] = []
+        bodies: list[str] = []
+        for line in lines[1:]:
+            cells = line.split("\t")
+            if len(cells) != 4:
+                raise ValueError("Invalid service record")
+            items.append(ui.Item(cells[0], cells[1], cells[2], 0))
+            bodies.append(cells[3].replace(" / ", "\n"))
+        view: ui.RecordView = self.views[self.index]
+        view.message = "No matching records."
+        view.replace(items, bodies)
+        self.statuses[self.index] = lines[0]
+
+    def poll(self):
+        try:
+            reply = _studio.request("feed.poll", "")
+            if reply != "":
+                self.busy = False
+                self.accept(reply)
+        except OSError as error:
+            self.busy = False
+            view: ui.RecordView = self.views[self.index]
+            if len(view.records) == 0:
+                view.message = str(error) + "\n\nCheck the service settings in docs/ui.md, then press F5."
+                view.show_selected()
+                self.statuses[self.index] = "Unavailable   /   " + str(error)
+            else:
+                self.statuses[self.index] = "Previous results   /   " + str(error)
+
+    def update(self, event):
+        if self.pages.selected == 4:
+            if event == "Ctrl+Right" or event == "Ctrl+Left":
+                step = 1
+                if event == "Ctrl+Left":
+                    step = 4
+                self.queries.selected = (self.queries.selected + step) % 5
+                self.start()
+                return
+            if self.queries.update(event) >= 0:
+                self.start()
+                return
+        refresh_clicked = False
+        if event.startswith("down ") or event.startswith("up ") or event == "blur":
+            refresh_clicked = self.refresh.update(event) == "refresh"
+        if event == "F5" or refresh_clicked:
+            self.start()
+            return
+        view: ui.RecordView = self.views[self.index]
+        view.update(event)
+
+    def draw(self, w, h):
+        self.refresh.buttons.x = w - 134
+        self.refresh.draw("")
+        ui.caption(w - 350, 23, 210, 14, ui.theme.chrome_text, "Read only     /     F5  Refresh")
+        y = 120
+        if self.pages.selected == 4:
+            self.queries.place(22, y, w - 44)
+            self.queries.draw("Ctrl+Left / Right")
+            y += 48
+        view: ui.RecordView = self.views[self.index]
+        view.draw(22, y, w - 44, h - y - 42)
+        status = self.statuses[self.index]
+        if self.busy:
+            status = "Loading   /   " + self.keys[self.index]
+        ui.caption(22, h - 32, w - 292, 14, ui.theme.accent, status)
+        ui.caption(w - 262, h - 32, 240, 14, ui.theme.subtle, "Tab   Focus      Esc   Back to editor")
+
+
+class Workbench:
+    def __init__(self, path: str):
+        self.window: ui.Window = ui.Window("PythRust  /  Workbench", 1120, 720)
+        self.services: Services = Services()
+        self.path: ui.TextBox = ui.TextBox(path, False)
+        self.editor: ui.Editor = ui.Editor("SOURCE", "")
+        self.markdown = False
+        self.preview: ui.MarkdownView = ui.MarkdownView()
+        self.tabs: ui.Tabs = ui.Tabs(["Output", "Terminal"], 88)
+        self.order: ui.FocusRing = ui.FocusRing(5)
+        self.args: ui.TextBox = ui.TextBox("", False)
+        self.output: ui.LogView = ui.LogView("")
+        self.split: ui.Split = ui.Split(550)
+        self.terminal: ui.TerminalView = ui.TerminalView()
+        self.tree: ui.PaneTree = ui.PaneTree("0", 0)
+        self.screens: list[ui.TerminalView] = []
+        for slot in range(8):
+            self.screens.append(ui.TerminalView())
+        self.pane_notice = ""
+        self.follow_layout = False
+        self.server_layout = ""
+        self.finder: ui.TextBox = ui.TextBox("", False)
+        self.finding = False
+        self.search: ui.FindReplace = ui.FindReplace()
+        self.number = "1/1"
+        self.picker: ui.CommandPalette = ui.CommandPalette([])
+        self.palette: ui.CommandPalette = ui.CommandPalette([
+            ui.Item("path", "Open file by path", "Ctrl+O", 0),
+            ui.Item("search", "Find and replace in editor", "Ctrl+F", 0),
+            ui.Item("glass", "Toggle translucent panels", "", 0),
+            ui.Item("save", "Save document", "Ctrl+S", 0),
+            ui.Item("check", "Check types", "F6", 0),
+            ui.Item("run", "Run program", "F5", 0),
+            ui.Item("build", "Build executable", "F7", 0),
+            ui.Item("stop", "Stop program", "F8", 0),
+            ui.Item("toggle", "Toggle terminal and output", "F1", 0),
+            ui.Item("sessions", "Switch terminal by block", "F4", 0),
+            ui.Item("mux.new", "New terminal", "F9", 0),
+            ui.Item("right", "Split terminal to the right", "", 0),
+            ui.Item("down", "Split terminal below", "", 0),
+            ui.Item("zoom", "Zoom or restore terminal pane", "", 0),
+            ui.Item("float", "Float or dock locally", "", 0),
+            ui.Item("share", "Share floating pane with mux clients", "", 0),
+            ui.Item("raise", "Raise shared floating pane", "", 0),
+            ui.Item("lower", "Lower shared floating pane", "", 0),
+            ui.Item("dock", "Dock shared pane on mux server", "", 0),
+            ui.Item("follow", "Toggle following server layout", "", 0),
+            ui.Item("switch", "Focus next terminal pane", "F12", 0),
+            ui.Item("mux.prev", "Previous terminal", "F10", 0),
+            ui.Item("mux.next", "Next terminal", "F11", 0),
+            ui.Item("mux.detach", "Detach terminal and keep shell", "", 0),
+            ui.Item("find", "Find in terminal history", "F3", 0),
+            ui.Item("0", "Show editor", "", 0),
+            ui.Item("1", "Show Mill Board", "", 0),
+            ui.Item("2", "Show Inbox", "", 0),
+            ui.Item("3", "Show Waiting on you", "", 0),
+            ui.Item("4", "Show Portfolio", "", 0),
+        ])
+        self.show_term = False
+        self.connected = False
+        self.dimensions = ""
+        self.actions: ui.Actions = ui.Actions(250, 16, 106, [
+            ui.Button("Open", "open"),
+            ui.Button("Save", "save"),
+            ui.Button("Check", "check"),
+            ui.Button("Run", "run"),
+            ui.Button("Build", "build"),
+            ui.Button("Stop", "stop"),
+        ])
+        self.actions.buttons.primary = 3
+        self.current = ""
+        self.exists = False
+        self.running = ""
+        self.pending = ""
+        self.status = "Ready"
+        self.out_x = 0
+        self.out_y = 0
+        self.out_w = 0
+        self.out_h = 0
+        self.finished = False
+        self.load()
+
+    def focus_on(self, target):
+        if target == 3:
+            self.pane_notice = ""
+        self.order.hidden = -1
+        if self.show_term or self.markdown:
+            self.order.hidden = 2
+            if target == 2:
+                target = 3
+        if self.connected and self.show_term:
+            if target == 3:
+                self.send_term("focus")
+            elif self.order.current == 3:
+                self.send_term("blur")
+        self.order.select(target)
+        self.path.focused = target == 0
+        self.editor.buffer.focused = target == 1
+        self.args.focused = target == 2
+        self.actions.buttons.focused = target == 4
+
+    def send_term(self, event):
+        try:
+            if event == "blur" and self.terminal.pressed:
+                release = self.terminal.pointer("blur")
+                if release != "":
+                    _studio.request("mux.send", release)
+            _studio.request("mux.send", event)
+        except OSError as error:
+            self.status = str(error)
+
+    def stop_find(self):
+        if self.finding:
+            self.send_term("find-stop")
+            self.finding = False
+            self.finder.focused = False
+
+    def dispatch(self, action):
+        if action == "":
+            return
+        self.stop_find()
+        self.services.cancel()
+        self.services.pages.selected = 0
+        self.focus_on(1)
+        if action in ["0", "1", "2", "3", "4"]:
+            self.services.pages.selected = int(action)
+            if action != "0":
+                self.services.start()
+        elif action == "search":
+            self.search.show(self.editor.buffer)
+        elif action == "glass":
+            ui.theme.transparency = not ui.theme.transparency
+        elif action == "path":
+            self.focus_on(0)
+            self.path.update("Ctrl+A")
+        elif action == "toggle":
+            self.select_pane(not self.show_term or not self.connected)
+        elif action == "follow":
+            if not self.connected:
+                self.status = "Connect a terminal with F1 first"
+                return
+            self.select_pane(True)
+            self.follow_layout = not self.follow_layout
+            self.server_layout = ""
+            self.pane_notice = "Following server layout"
+            if not self.follow_layout:
+                self.pane_notice = "Layout follow paused"
+        elif action in ["share", "raise", "lower", "dock"]:
+            if not self.connected:
+                self.status = "Connect a terminal with F1 first"
+                return
+            self.select_pane(True)
+            if action == "share":
+                if self.tree.active in self.tree.raised:
+                    self.pane_notice = "This pane is already shared."
+                    return
+                if len(self.tree.raised) > 0:
+                    inset = (len(self.tree.raised) * 9) % 34
+                    self.arrange(f"place {inset},{inset},65,58")
+                else:
+                    self.arrange("place " + self.tree.overlay.coordinates())
+            elif self.tree.active in self.tree.raised:
+                self.arrange(action)
+            else:
+                self.pane_notice = "Choose a shared floating pane first."
+        elif action == "right" or action == "down":
+            if self.tree.active in self.tree.raised:
+                self.pane_notice = "Dock this shared pane before splitting."
+                return
+            if not self.connected:
+                self.status = "Connect a terminal first with F1"
+                return
+            try:
+                previous = int(_studio.request("mux.split", action))
+                self.screens[previous] = self.terminal
+                self.number = _studio.request("mux.number", "")
+                fresh = self.slot()
+                self.tree = ui.PaneTree(self.tree.describe(-1, fresh, action == "down"), fresh)
+                self.terminal = ui.TerminalView()
+                self.terminal.state = "Connecting"
+                self.screens[fresh] = self.terminal
+                self.dimensions = ""
+                self.select_pane(True)
+            except OSError as error:
+                self.status = str(error)
+                self.pane_notice = self.status
+        elif action == "zoom" or action == "switch" or action == "float":
+            if len(self.tree.keys) > 1 or (action == "zoom" and len(self.tree.layers) > 0):
+                self.select_pane(True)
+                if action == "float" and len(self.tree.layers) > 0:
+                    self.pane_notice = "Use Share or Dock for a window with shared panes."
+                    return
+                if action == "zoom" or action == "float":
+                    self.tree.update(action)
+                else:
+                    self.tree.update("F12")
+                    self.switch_terminal()
+            else:
+                self.status = "Split a terminal first using F2"
+        elif action == "sessions":
+            entries: list[ui.Item] = []
+            for line in _studio.request("mux.list", "").split("\n"):
+                parts = line.split("\t")
+                if len(parts) == 3:
+                    entries.append(ui.Item("mux.pick" + parts[0], "Terminal " + str(int(parts[0]) + 1) + "    " + parts[1], parts[2], 0))
+            entries.append(ui.Item("mux.new", "New terminal", "Start a shell", 0))
+            self.picker = ui.CommandPalette(entries)
+            self.picker.show()
+            if self.connected:
+                self.send_term("list")
+        elif action.startswith("restore:"):
+            try:
+                layout = _studio.request("mux.restore", action[8:])
+                if layout != "":
+                    self.number = _studio.request("mux.number", "")
+                    self.tree = ui.PaneTree(layout, self.slot())
+                    self.server_layout = action[8:]
+                    self.follow_layout = True
+                    for index in self.tree.keys:
+                        self.screens[index] = ui.TerminalView()
+                    self.screens[self.tree.active] = self.terminal
+                    self.select_pane(True)
+                else:
+                    self.pane_notice = "Layout changed. Refresh with F4."
+            except OSError as error:
+                self.status = str(error)
+                self.pane_notice = self.status
+        elif action.startswith("mux."):
+            try:
+                result = ""
+                if action.startswith("mux.pick"):
+                    result = _studio.request("mux.select", action[8:])
+                elif action.startswith("mux.join"):
+                    result = _studio.request("mux.attach", action[8:])
+                else:
+                    result = _studio.request(action, "")
+                self.connected = False
+                self.follow_layout = False
+                self.server_layout = ""
+                self.terminal = ui.TerminalView()
+                self.number = _studio.request("mux.number", "")
+                self.tree = ui.PaneTree(str(self.slot()), self.slot())
+                self.screens[self.tree.active] = self.terminal
+                self.select_pane(result != "empty")
+            except OSError as error:
+                self.status = str(error)
+                self.output.set(self.status)
+                self.select_pane(False)
+        elif action == "find":
+            if self.connected:
+                self.select_pane(True)
+                self.focus_on(1)
+                self.finding = True
+                self.finder.focused = True
+                self.finder.update("Ctrl+A")
+                self.send_term("find " + self.finder.text)
+            else:
+                self.status = "Connect a terminal first with F1"
+        else:
+            self.command(action)
+
+    def select_pane(self, terminal):
+        self.stop_find()
+        if self.show_term and not terminal:
+            self.send_term("blur")
+        self.show_term = terminal
+        self.tabs.selected = 0
+        if terminal:
+            self.tabs.selected = 1
+        if terminal and not self.connected:
+            try:
+                _studio.request("mux.open", "")
+                self.screens[self.tree.active] = self.terminal
+                self.terminal.state = "Connecting"
+                self.connected = True
+                self.dimensions = ""
+            except OSError as error:
+                self.terminal.state = "Offline"
+                self.terminal.rows = [str(error), "F1 to retry"]
+        if terminal:
+            self.focus_on(3)
+        else:
+            self.focus_on(1)
+
+    def slot(self):
+        return int(self.number.split("/")[0]) - 1
+
+    def switch_terminal(self):
+        try:
+            _studio.request("mux.select", str(self.tree.active))
+            self.number = _studio.request("mux.number", "")
+            self.terminal = self.screens[self.tree.active]
+            self.dimensions = ""
+            self.focus_on(3)
+        except OSError as error:
+            self.tree.update("blur")
+            self.tree.active = self.slot()
+            self.pane_notice = str(error)
+
+    def remove_terminal(self, removed, switched):
+        # The host compacts its slots. Remap the surviving leaves in one pass.
+        spec = self.tree.describe(removed, -1, False)
+        for i in range(removed, 7):
+            self.screens[i] = self.screens[i + 1]
+        self.screens[7] = ui.TerminalView()
+        self.number = _studio.request("mux.number", "")
+        updated = ""
+        for token in spec.split(" "):
+            if ":" not in token:
+                if int(token) > removed:
+                    token = str(int(token) - 1)
+            updated += " " + token
+        self.tree = ui.PaneTree(updated.strip(), self.slot())
+        self.terminal = self.screens[self.tree.active]
+        self.picker.opened = False
+        self.dimensions = ""
+        if switched:
+            self.stop_find()
+            if self.order.current == 3:
+                self.focus_on(1)
+            self.pane_notice = "Terminal ended. Click a remaining pane to type."
+        else:
+            self.pane_notice = "Other terminal ended. Current terminal kept."
+
+    def arrange(self, operation):
+        if not self.connected:
+            self.status = "Connect a terminal with F1 first"
+            return
+        try:
+            _studio.request("mux.arrange", operation)
+            self.follow_layout = True
+            self.pane_notice = "Waiting for mux layout confirmation"
+        except OSError as error:
+            self.pane_notice = str(error)
+
+    def sync_layout(self):
+        if not self.follow_layout or not self.show_term or self.picker.opened or self.tree.busy():
+            return
+        reply = _studio.request("mux.arranged", "")
+        if reply != "":
+            self.server_layout = ""
+            self.pane_notice = "Server layout updated"
+            if reply != "ok":
+                self.pane_notice = "Layout change unconfirmed. Refresh with F4."
+        raw = _studio.request("mux.sync", self.server_layout)
+        if raw == "refresh":
+            self.pane_notice = "Server layout changed. Use F4 to review new panes."
+        elif raw != "":
+            try:
+                spec = _studio.request("mux.follow", raw)
+                if spec != "":
+                    zoom = self.tree.zoomed
+                    self.tree = ui.PaneTree(spec, self.slot())
+                    self.tree.zoomed = zoom
+                    self.server_layout = raw
+                    self.dimensions = ""
+            except OSError as error:
+                self.pane_notice = str(error)
+
+    def poll_term(self):
+        self.sync_layout()
+        if len(self.tree.keys) > 1:
+            for key in self.tree.keys:
+                if key == self.tree.active:
+                    continue
+                secondary = _studio.request("mux.peek", str(key))
+                if secondary != "":
+                    screen: ui.TerminalView = self.screens[key]
+                    screen.receive(secondary)
+                outcome = _studio.request("mux.collapse", str(key))
+                if outcome == "swap":
+                    self.remove_terminal(self.tree.active, True)
+                    break
+                if outcome == "keep":
+                    self.remove_terminal(key, False)
+                    break
+        if self.picker.opened:
+            directory = _studio.request("mux.directory", "")
+            if directory != "":
+                self.add_blocks(directory)
+        frame = _studio.request("mux.poll", "")
+        if frame != "":
+            self.terminal.receive(frame)
+            state = self.terminal.state
+            if state == "Error" or state == "Disconnected" or state == "Closed":
+                if len(self.tree.keys) > 1:
+                    return
+                self.connected = False
+                if state == "Closed":
+                    _studio.request("mux.closed", "")
+                    self.terminal = ui.TerminalView()
+                    self.tree = ui.PaneTree(str(self.slot()), self.slot())
+                    self.screens[self.tree.active] = self.terminal
+                    self.follow_layout = False
+                    self.terminal.state = "Closed"
+                self.status = "Terminal " + state + "   /   F1 to connect"
+
+    def add_blocks(self, directory):
+        chosen = self.picker.results.current()
+        entries: list[ui.Item] = []
+        for i in range(len(self.picker.commands)):
+            existing: ui.Item = self.picker.commands[i]
+            if not existing.key.startswith("mux.join") and not existing.key.startswith("restore:"):
+                entries.append(existing)
+        layout = _studio.request("mux.layout", "")
+        if ":" in layout or layout == "oversize":
+            entries.append(ui.Item("restore:" + layout, "Restore server layout", "Reopen tiled and floating panes", 0))
+        for line in directory.split("\n"):
+            parts = line.split("\t")
+            if len(parts) == 2:
+                entries.append(ui.Item("mux.join" + parts[0], parts[1], parts[0], 0))
+        self.picker.commands = entries
+        self.picker.filter_commands()
+        self.picker.results.select_key(chosen)
+
+    def dirty(self):
+        return self.editor.dirty()
+
+    def load(self):
+        try:
+            source = _studio.request("open", self.path.text)
+            self.exists = _studio.request("exists", "") == "yes"
+            self.current = self.path.text
+            self.editor = ui.Editor("SOURCE", source)
+            self.markdown = self.current.endswith(".md")
+            self.preview = ui.MarkdownView()
+            self.tabs.labels[0] = "Output"
+            self.actions.buttons.inactive = []
+            self.actions.buttons.primary = 3
+            if self.markdown:
+                self.actions.buttons.inactive = [2, 3, 4]
+                self.actions.buttons.primary = 1
+                self.editor.title = "MARKDOWN"
+                self.editor.buffer.source = False
+                self.tabs.labels[0] = "Preview"
+                self.select_pane(False)
+            self.focus_on(1)
+            self.status = "Ready"
+            self.output.set("Ready to check your program.\n\nF6  Check types\nF5  Run in the interpreter\nF7  Build an executable\n\nSave edits before running.\nCtrl+O focuses the file path.")
+            if not self.exists:
+                self.status = "New file"
+                self.output.set("New document. Type a program and press Ctrl+S to create the file.")
+        except OSError as error:
+            self.status = "Open failed"
+            self.output.set(str(error))
+            self.focus_on(0)
+
+    def continue_open_or_quit(self, action):
+        self.pending = ""
+        if action == "quit":
+            self.finished = True
+        elif action == "open":
+            self.load()
+
+    def stop(self):
+        if self.running != "":
+            try:
+                self.output.set(_studio.request("stop", ""))
+                self.running = ""
+                self.status = "Stopped"
+            except OSError as error:
+                self.status = "Stop failed"
+                self.output.set(str(error))
+
+    def command(self, action):
+        if action == "":
+            return
+        if action == "stop" or action == "quit":
+            self.stop()
+        if action == "stop":
+            return
+        if self.running != "":
+            self.status = "Finish the current command first"
+            return
+        if action == "open" or action == "quit":
+            if self.dirty():
+                self.pending = action
+                self.status = "Unsaved edits"
+                self.output.set("Unsaved edits.\n\nCtrl+S   Save first\nEscape   Cancel\nCtrl+D   Discard edits and continue")
+                return
+            self.continue_open_or_quit(action)
+            return
+        self.pending = ""
+        if self.current == "" or self.current != self.path.text:
+            self.status = "Open the path first"
+            self.output.set("The path has changed. Press Open to load it, or Escape in the path field to restore the current path.")
+            self.focus_on(0)
+            return
+        try:
+            if action == "save":
+                self.status = _studio.request("save", self.editor.buffer.text)
+                self.editor.mark_saved()
+                self.exists = True
+                self.output.set("Saved " + self.current)
+                self.focus_on(1)
+            elif self.markdown:
+                self.status = "Open a .pyr file to check, run or build"
+            elif self.dirty() or not self.exists:
+                self.status = "Save first"
+                self.output.set("Press Ctrl+S to save before using " + action + ".")
+            else:
+                arguments = self.args.text.replace("|", "\n")
+                self.output.set(_studio.request(action, arguments))
+                self.select_pane(False)
+                self.running = action
+                self.status = "Working"
+        except OSError as error:
+            self.output.set(str(error))
+            self.status = "Command failed"
+
+    def poll(self):
+        try:
+            result = _studio.request("poll", "")
+            if result != "":
+                self.running = ""
+                self.output.set(result)
+                self.status = result.split("\n")[0]
+        except OSError as error:
+            self.status = "Command failed"
+            self.output.set(str(error))
+            self.running = ""
+
+    def tracking(self):
+        return self.connected and self.show_term and self.order.current == 3 and self.terminal.mouse_mode > 0 and self.services.pages.selected == 0 and not self.palette.opened and not self.picker.opened and not self.search.opened and not self.finding and self.pending == "" and self.window.width >= 740 and self.window.height >= 440
+
+    def update(self, event):
+        if event.startswith("move ") or event.startswith("WheelUp ") or event.startswith("WheelDown ") or event.startswith("right:") or event.startswith("middle:"):
+            if self.tracking():
+                parts = event.split(" ")
+                if self.terminal.pressed or self.tree.visible_at(int(parts[1]), int(parts[2])):
+                    message = self.terminal.pointer(event)
+                    if message != "":
+                        self.send_term(message)
+            return
+        if self.terminal.pressed:
+            if event.startswith("drag ") or event.startswith("up "):
+                report = self.terminal.pointer(event)
+                if report != "":
+                    self.send_term(report)
+                return
+            if event != "tick":
+                self.send_term(self.terminal.pointer("blur"))
+        if event == "close":
+            self.search.opened = False
+            self.palette.opened = False
+            self.picker.opened = False
+            self.stop_find()
+            self.services.cancel()
+            self.services.pages.selected = 0
+            if self.connected:
+                self.send_term("blur")
+                self.focus_on(1)
+            self.command("quit")
+            if not self.finished:
+                self.window.close()
+                self.window.width = min(4096, max(740, self.window.width))
+                self.window.height = min(4096, max(440, self.window.height))
+                self.window.show()
+            return
+        if event == "resize" or event == "tick":
+            return
+        if self.pending != "":
+            if event == "Ctrl+D":
+                self.continue_open_or_quit(self.pending)
+            elif event == "Ctrl+S":
+                self.command("save")
+            elif event == "Escape":
+                self.pending = ""
+                self.status = "Canceled"
+                self.output.set("Edits kept.")
+            return
+        if self.search.opened:
+            self.search.update(self.editor.buffer, event)
+            return
+        if self.picker.opened:
+            self.dispatch(self.picker.update(event))
+            return
+        if self.palette.opened:
+            choice = self.palette.update(event)
+            if choice != "":
+                self.dispatch(choice)
+            elif not self.palette.opened and self.show_term and self.order.current == 3:
+                if event == "blur":
+                    self.focus_on(1)
+                else:
+                    self.send_term("focus")
+            return
+        if event == "F2" and self.window.width >= 740 and self.window.height >= 440:
+            self.stop_find()
+            if self.show_term and self.order.current == 3:
+                self.send_term("blur")
+            self.palette.show()
+            return
+        if self.finding:
+            if event == "Enter" or event == "F3":
+                self.send_term("find-next")
+            elif event == "BackTab" or event == "Up":
+                self.send_term("find-prev")
+            elif event.startswith("down ") and ui.contains(self.finder.x, self.finder.y, self.finder.width, self.finder.height, int(event.split(" ")[1]), int(event.split(" ")[2])):
+                self.finder.update(event)
+            elif event == "Escape" or event == "blur" or event.startswith("down "):
+                self.stop_find()
+                if event == "Escape":
+                    self.focus_on(3)
+                if event != "Escape":
+                    self.update(event)
+            else:
+                before = self.finder.text
+                self.finder.update(event)
+                if before != self.finder.text:
+                    self.send_term("find " + self.finder.text)
+            return
+        if self.services.pages.selected == 0 and self.split.update(event) and event != "blur":
+            return
+        if event == "F8":
+            self.command("stop")
+            return
+        if self.window.width < 740 or self.window.height < 440:
+            if event == "Ctrl+Q":
+                self.services.cancel()
+                self.services.pages.selected = 0
+                self.command("quit")
+            return
+        target = self.services.pages.update(event)
+        if event == "Ctrl+Q" or (event == "Escape" and self.services.pages.selected != 0):
+            target = 0
+        if event == "Ctrl+PageDown":
+            target = (self.services.pages.selected + 1) % 5
+        elif event == "Ctrl+PageUp":
+            target = (self.services.pages.selected + 4) % 5
+        if target >= 0:
+            self.services.pages.selected = target
+            self.focus_on(1)
+            self.editor.update("blur")
+            if target == 0:
+                self.services.cancel()
+                if event == "Ctrl+Q":
+                    self.command("quit")
+            else:
+                self.services.start()
+            return
+        if self.services.pages.selected != 0:
+            self.services.update(event)
+            return
+        if self.show_term and (len(self.tree.keys) > 1 or len(self.tree.layers) > 0):
+            change = self.tree.update(event)
+            if change == "commit":
+                self.arrange(self.tree.requested)
+                return
+            if change == "layout":
+                return
+            if change == "focus":
+                self.switch_terminal()
+                return
+        if self.show_term and self.order.current == 3 and not event.startswith("down "):
+            response = self.terminal.update(event)
+            if response != "":
+                self.status = response
+                return
+        shortcut = self.palette.shortcut(event)
+        if shortcut != "" and (event.startswith("F") or not self.show_term or self.order.current != 3):
+            self.dispatch(shortcut)
+        elif self.show_term and (self.order.current == 3 or self.order.current == 1) and event == "Ctrl+Tab":
+            if self.order.current == 1:
+                self.focus_on(3)
+            else:
+                self.focus_on(1)
+        elif self.show_term and self.order.current == 3 and event == "Ctrl+Q":
+            self.focus_on(1)
+            self.command("quit")
+        elif self.show_term and self.order.current == 3 and event == "blur":
+            self.focus_on(1)
+        elif self.show_term and self.order.current == 3 and event != "Ctrl+Q" and not event.startswith("down ") and not event.startswith("up ") and not event.startswith("drag "):
+            if self.connected and (self.terminal.state == "Live" or event in ["WheelUp", "WheelDown", "Shift+PageUp", "Shift+PageDown"]):
+                self.send_term(event)
+            else:
+                self.status = "Terminal unavailable or read-only"
+        elif event == "Ctrl+Q":
+            self.command("quit")
+        elif event == "Escape":
+            self.path = ui.TextBox(self.current, False)
+            self.path.select(len(self.current), False)
+            self.focus_on(1)
+        elif event == "BackTab":
+            self.focus_on(self.order.next_target(-1))
+        elif event == "Tab" and self.order.current != 1:
+            self.focus_on(self.order.next_target(1))
+        elif event == "Ctrl+Tab":
+            self.focus_on(self.order.next_target(1))
+        elif event.startswith("down "):
+            parts = event.split(" ")
+            x = int(parts[1])
+            y = int(parts[2])
+            tab = self.tabs.update(event)
+            if tab >= 0:
+                self.select_pane(tab == 1)
+            elif self.actions.buttons.hit(x, y) >= 0:
+                self.focus_on(4)
+                self.actions.update(event)
+            elif ui.contains(self.out_x, self.out_y, self.out_w, self.out_h, x, y):
+                self.focus_on(3)
+                if self.show_term:
+                    press = self.terminal.pointer(event)
+                    if press != "":
+                        self.send_term(press)
+                    else:
+                        self.terminal.update(event)
+            else:
+                self.path.update(event)
+                self.editor.update(event)
+                if not self.show_term and not self.markdown:
+                    self.args.update(event)
+                if self.path.focused:
+                    self.focus_on(0)
+                elif self.args.focused and not self.show_term and not self.markdown:
+                    self.focus_on(2)
+                else:
+                    self.focus_on(1)
+        elif event.startswith("up ") or event == "blur":
+            self.editor.update(event)
+            self.path.update(event)
+            self.args.update(event)
+            action = self.actions.update(event)
+            self.command(action)
+        elif self.order.current == 4:
+            action = self.actions.update(event)
+            self.command(action)
+        elif self.order.current == 0 and event == "Enter":
+            self.command("open")
+        elif self.order.current == 3:
+            if self.markdown:
+                self.preview.update(event)
+            else:
+                self.output.update(event)
+        else:
+            self.path.update(event)
+            self.editor.update(event)
+            self.args.update(event)
+            if self.editor.buffer.notice != "":
+                self.status = self.editor.buffer.notice
+
+    def draw(self):
+        self.draw_content()
+        if self.window.width >= 740 and self.window.height >= 440:
+            self.palette.draw(self.window.width, self.window.height)
+            self.picker.draw(self.window.width, self.window.height)
+            if self.search.opened:
+                self.search.draw(self.window.width, self.window.height)
+
+    def draw_content(self):
+        w = self.window.width
+        h = self.window.height
+        ui.background(w, h)
+        if w < 740 or h < 440:
+            ui.heading(20, 22, w - 40, "PythRust")
+            ui.label(20, 72, w - 40, "Enlarge the window to at least 740 x 440")
+            if self.pending != "":
+                ui.label(20, 106, w - 40, "Unsaved edits. Esc to cancel, Ctrl+D to discard.")
+            return
+        ui.panel(0, 0, w, 68, 1780523)
+        ui.caption(22, 15, 142, 25, 12646296, "PythRust")
+        if w > 994:
+            ui.caption(154, 22, 152, 15, 14478562, "Workbench")
+        self.services.pages.place(0, 68, w)
+        self.services.pages.draw("F2   Commands")
+        if self.services.pages.selected != 0:
+            self.services.draw(w, h)
+            return
+        self.actions.buttons.width = min(108, (w - 224) // 6)
+        self.actions.buttons.x = w - 22 - (self.actions.buttons.width + 8) * 6 + 8
+        self.actions.buttons.disabled = 5
+        if self.running != "":
+            self.actions.buttons.disabled = -1
+        self.actions.draw(self.running)
+        ui.caption(22, 124, 64, 15, 4150350, "File")
+        self.path.place(72, 116, w - 94, 36)
+        self.path.draw()
+        vertical = w < 970
+        minimum = 290
+        if vertical:
+            minimum = 128
+        self.split.place(22, 166, w - 44, h - 206, vertical, minimum)
+        self.split.draw()
+        x, y, width, height = self.split.pane(0)
+        self.editor.place(x, y, width, height)
+        self.editor.draw()
+        x, y, width, height = self.split.pane(1)
+        self.tabs.place(x, y, width)
+        hint = "F1   " + self.terminal.state
+        if self.show_term:
+            hint = self.number + "   " + self.terminal.state
+            if self.terminal.scrollback > 0:
+                hint = hint + f"   -{self.terminal.scrollback}"
+        self.tabs.draw(hint)
+        self.out_x = x
+        self.out_y = y + 36
+        self.out_w = width
+        self.out_h = height - 106
+        if self.show_term:
+            self.out_h = height - 36
+            tx = x
+            ty = y + 36
+            tw = width
+            th = self.out_h
+            overlay = -1
+            if len(self.tree.keys) > 1 or len(self.tree.layers) > 0:
+                self.tree.place(tx, ty, tw, th)
+                if len(self.tree.nodes) == 0:
+                    ui.panel(tx, ty, tw, th, ui.theme.chrome)
+                    for dot_y in range(ty + 14, ty + th - 2, 24):
+                        for dot_x in range(tx + 14, tx + tw - 2, 24):
+                            ui.panel(dot_x, dot_y, 2, 2, ui.theme.subtle)
+                tx, ty, tw, th = self.tree.pane(self.tree.active)
+                if not self.tree.zoomed and not self.tree.compact:
+                    overlay = self.tree.floating
+                for key in self.tree.keys:
+                    if key != self.tree.active and key != overlay and key not in self.tree.raised:
+                        ox, oy, ow, oh = self.tree.pane(key)
+                        if ow > 0 and oh > 0:
+                            screen: ui.TerminalView = self.screens[key]
+                            screen.draw(ox, oy, ow, oh, False)
+            cols = max(2, (tw - 24) // 9)
+            rows = max(1, (th - 20) // 20)
+            dims = f"size {cols} {rows}"
+            if self.connected and self.dimensions != dims:
+                self.send_term(dims)
+                self.dimensions = dims
+            if overlay != self.tree.active and (self.tree.active not in self.tree.raised or self.tree.zoomed or self.tree.compact):
+                self.terminal.draw(tx, ty, tw, th, self.order.current == 3)
+            if len(self.tree.keys) > 1:
+                self.tree.draw()
+            if not self.tree.zoomed and not self.tree.compact:
+                for j in range(len(self.tree.layers)):
+                    layer: ui.FloatingPane = self.tree.layers[j]
+                    layer_screen: ui.TerminalView = self.screens[layer.pane_key]
+                    layer.draw("Shared " + str(layer.pane_key + 1), layer.pane_key == self.tree.active)
+                    bx, by, bw, bh = layer.content()
+                    layer_screen.draw(bx, by, bw, bh, layer.pane_key == self.tree.active and self.order.current == 3)
+            if overlay >= 0:
+                floating: ui.TerminalView = self.screens[overlay]
+                self.tree.overlay.draw("Terminal " + str(overlay + 1), overlay == self.tree.active)
+                fx, fy, fw, fh = self.tree.overlay.content()
+                floating.draw(fx, fy, fw, fh, overlay == self.tree.active and self.order.current == 3)
+        elif self.markdown:
+            self.out_h = height - 36
+            self.preview.draw(x, y + 36, width, self.out_h, self.editor.buffer.text)
+        else:
+            self.output.draw(x, y + 36, width, height - 106)
+            ui.caption(x, y + height - 62, width, 14, 4150350, "Run arguments   /   separate values with |")
+            self.args.place(x, y + height - 36, width, 36)
+            self.args.draw()
+        if self.order.current == 3 and (not self.show_term or (len(self.tree.keys) == 1 and len(self.tree.layers) == 0)):
+            ui.panel(x, y + 36, 3, self.out_h, 3124085)
+        line, col = self.editor.buffer.position()
+        if self.finding:
+            self.finder.place(22, h - 38, w - 500, 36)
+            self.finder.draw()
+            ui.caption(w - 466, h - 31, 116, 14, 1864291, self.terminal.matches)
+        elif self.show_term and self.pane_notice != "":
+            ui.caption(22, h - 31, w - 360, 14, 1864291, self.pane_notice)
+        elif self.tracking():
+            ui.caption(22, h - 31, w - 360, 14, 1864291, "Mouse capture     /     Shift + drag to select     /     Shift + wheel for history")
+        elif self.show_term and len(self.tree.keys) > 1:
+            ui.caption(22, h - 31, w - 360, 14, 1864291, "F12   Next pane     /     F2   Zoom or restore     /     " + self.terminal.block)
+        elif self.show_term and self.connected:
+            ui.caption(22, h - 31, w - 360, 14, 1864291, "Mux   /   " + self.terminal.block)
+        else:
+            ui.caption(22, h - 31, w - 360, 14, 1864291, self.status)
+        if self.pending != "":
+            ui.panel(0, h - 38, w, 38, ui.theme.chrome)
+            ui.caption(22, h - 31, w - 44, 15, ui.theme.paper, "Unsaved edits       Ctrl+S   Save       Esc   Cancel       Ctrl+D   Discard and continue")
+        elif self.finding:
+            ui.caption(w - 346, h - 31, 332, 14, 4150350, "Enter   Next      Up   Previous      Esc   Close")
+        else:
+            ui.caption(w - 346, h - 31, 332, 14, 4150350, f"Ln {line + 1}   Col {col + 1}      Ctrl+Tab   Change focus")
+
+
+def main():
+    path = "untitled.pyr"
+    if len(sys.argv) > 1:
+        path = sys.argv[1]
+    app = Workbench(path)
+    app.window.show()
+    while not app.finished:
+        app.draw()
+        timeout = -1
+        if app.running != "":
+            timeout = 120
+        if app.connected or app.services.busy:
+            timeout = 40
+        app.window.track_pointer = app.tracking()
+        app.window.track_motion = app.window.track_pointer and app.terminal.mouse_mode == 1003
+        app.update(app.window.event(timeout))
+        if app.services.busy:
+            app.services.poll()
+        if app.connected:
+            app.poll_term()
+        if app.running != "":
+            app.poll()
+    app.services.cancel()
+    _studio.request("mux.close", "")
+    app.window.close()
+
+
+main()

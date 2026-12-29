@@ -11,15 +11,20 @@
 use crate::text;
 
 mod builtins;
+mod desktop;
+pub use desktop::Host;
+mod feeds;
 #[path = "../../../pythrust-rt/src/fsum.rs"]
 mod fsum;
 mod methods;
+mod mux;
 mod ops;
 mod python;
 mod release;
 mod rx;
 mod slice;
 mod stdlib;
+mod studio;
 mod table;
 mod tasks;
 mod value;
@@ -87,15 +92,30 @@ pub fn run_status(
     argv: &[String],
     out: &mut (dyn Write + Send),
 ) -> Result<i32> {
-    // Refused before anything runs: no output, then a failure midway.
-    if !module.stubs.is_empty() {
+    run_host(module, types, argv, out, Host::Plain)
+}
+
+/// Only the driver that injected the trusted bundled stubs enables them.
+/// Arbitrary user bindings remain native-build only.
+pub fn run_host(
+    module: &Module,
+    types: &Types,
+    argv: &[String],
+    out: &mut (dyn Write + Send),
+    host: Host,
+) -> Result<i32> {
+    if module
+        .stubs
+        .iter()
+        .any(|stub| !host.accepts(&stub.name.name))
+    {
         return Err(rt_err(module.span, crate::stdlib::RUST_RUN_GAP.to_string()));
     }
     std::thread::scope(|scope| {
         let worker = std::thread::Builder::new()
             .name("pythrust-interp".to_string())
             .stack_size(STACK_BYTES)
-            .spawn_scoped(scope, || run_here(module, types, argv, out))
+            .spawn_scoped(scope, || run_here(module, types, argv, out, host))
             .map_err(|e| {
                 rt_err(
                     module.span,
@@ -114,8 +134,10 @@ fn run_here<'m>(
     types: &'m Types,
     argv: &[String],
     out: &mut dyn Write,
+    host: Host,
 ) -> Result<i32> {
     let mut interp = Interp {
+        host,
         globals: HashMap::new(),
         frames: Vec::new(),
         task_frames: 0,
@@ -235,6 +257,7 @@ fn raised<'m>(kind: ExcKind, message: String, span: Span) -> Unwind<'m> {
 }
 
 struct Interp<'m, 'o> {
+    host: Host,
     globals: HashMap<&'m str, Value<'m>>,
     types: &'m Types,
     /// The Python stubs' functions, by dotted name (D283).
@@ -1019,6 +1042,13 @@ impl<'m> Interp<'m, '_> {
                 return self.python_import(args, span)
             }
             ExprKind::Name(n) => {
+                if self.host.accepts(n) {
+                    let values = args
+                        .iter()
+                        .map(|arg| self.eval(&arg.value))
+                        .collect::<Exec<'m, Vec<_>>>()?;
+                    return desktop::call(n, &values, span);
+                }
                 if let Some(stub) = self.stubbed.get(n.as_str()).copied() {
                     let site = self.pinned.get(&func.span.start).copied();
                     return self.python_call(stub, args, site, span);

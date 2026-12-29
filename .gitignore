@@ -1,3 +1,4 @@
 /target
 .pythrust/
 __pycache__/
+/.enjoy-logs/

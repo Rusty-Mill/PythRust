@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PythRust · Native UI workshop</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f5ef;color:#202820;font:15px/1.5 "Segoe UI",system-ui,sans-serif}main,header{max-width:1360px;margin:auto;padding:0 5vw}header,.bar,nav,.line,.tools,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{height:76px;border-bottom:1px solid #d5d8ce;font-weight:650;font-size:18px}header svg{width:35px}small,.tag,footer,.file{font:12px/1.6 Consolas,monospace;letter-spacing:.04em}.tag{color:#516452;text-transform:uppercase;letter-spacing:.12em;font-weight:bold}.push,header small{margin-left:auto}a{color:inherit;text-decoration:none}h1,h2,h3,p{margin:0}h1{font-size:clamp(36px,5vw,70px);letter-spacing:-.06em;font-weight:600;line-height:1.1;margin:12px 0 18px}h2{font-size:29px;letter-spacing:-.04em;font-weight:600}p{color:#596257;max-width:70ch}.intro{padding:clamp(32px,5vw,74px) 0 35px}.intro p{font-size:18px}.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}.card{min-width:0;background:#fffefa;border:1px solid #d4d8cc;border-radius:18px;overflow:hidden;display:flex;flex-direction:column}.card:hover{border-color:#40694b;box-shadow:0 5px 18px #23432514}.copy{padding:22px;display:flex;flex-direction:column;flex:1;gap:12px}.copy p{flex:1}.go{border-top:1px solid #e1e3da;padding-top:14px;margin-top:8px;color:#245f41;font-weight:600}.num{font:600 15px Consolas,monospace;background:#e5eddf;color:#315b3a;border-radius:7px;padding:7px}.mini{container-type:inline-size;aspect-ratio:1.54;background:radial-gradient(#465d5026 .8px,transparent 1px) 0 0/12px 12px,#cee0d3;overflow:hidden;position:relative}.card:nth-child(2) .mini{background-color:#d4deeb}.card:nth-child(3) .mini{background-color:#efdbc5}.tiny{position:absolute;width:900px;left:6%;top:12%;transform-origin:0 0;transform:scale(calc(88cqw / 900px));pointer-events:none}
+footer{margin:30px 0;color:#566253;justify-content:space-between}nav{padding:22px 0}nav a,button,select,input{font:inherit;color:inherit;border:1px solid #ccd2c8;background:#fffefa;border-radius:7px;padding:7px 12px;cursor:pointer}button:hover,nav a:hover{background:#e6efdf}:focus-visible{outline:3px solid #ea8a34;outline-offset:3px}h2:focus,h1:focus{outline:none}.stage{margin:22px 0 16px;background:#dae5db;padding:clamp(10px,2vw,28px);border-radius:18px}.window{background:#fafbf9;color:#1b2927;border-radius:11px;overflow:hidden;box-shadow:0 10px 25px #18342b20,0 0 0 1px #21362e26;font-size:14px}.bar{background:#1b2a2a;color:white;padding:12px 18px}.bar button{color:white;background:#344544;border-color:#526564;padding:5px 12px}.bar button:hover{background:#47635d}.bar .run,.primary{background:#226647;color:#fff;border-color:#226647}.bar .run{background:#aff0b2;color:#123527}.bar .run:hover{background:#c9ffca}.primary:hover{background:#14472e}.body{display:grid;grid-template-columns:38% minmax(0,1fr);min-height:405px}.source{background:#222f32;color:#dbeae7;min-width:0}.file{padding:13px 18px;border-bottom:1px solid #ffffff25;color:#bfcfcf}pre{font:14px/1.82 Consolas,monospace;margin:0;padding:18px;overflow:auto;tab-size:2}pre b{color:#ffbb89;font-weight:400}pre i{color:#ace9c3;font-style:normal}.app{padding:22px;min-width:0}.app h3{font-size:23px;letter-spacing:-.04em}.tools{margin:20px 0;gap:8px}label{display:grid;gap:4px;color:#52645f;font-size:13px}.tools{align-items:end}select,input{height:36px;background:white;color:#1e302b}input{cursor:text;width:100%;min-width:0}.table{overflow:auto;border:1px solid #dde2dc;border-radius:8px}table{border-collapse:collapse;width:100%;background:white;text-align:right;font-variant-numeric:tabular-nums}td,th{padding:10px 11px;white-space:nowrap;border-bottom:1px solid #edf0eb}th{font-weight:600;background:#eef2ed;color:#55645c}td:first-child,th:first-child{text-align:left}td:last-child{background:linear-gradient(90deg,#d7efdf var(--w),transparent 0)}.meta{margin-top:12px;color:#55685e}.status{padding:10px 16px;background:#e8eee7;font:13px/1.5 Consolas,monospace}.two{grid-template-columns:minmax(0,1fr) 230px}.inspect{background:#eef2ee;border-left:1px solid #d8dfd8;padding:20px}.inspect label,.inspect button{margin-top:16px;width:100%}.three{display:block;background:#d4deda;padding:22px}.three .app{max-width:680px;margin:auto;background:white;border-radius:10px;box-shadow:0 5px 20px #18342b20}.three .tools{background:#f0f4ef;padding:12px;border-radius:8px}.below{padding:12px 0 32px;display:grid;grid-template-columns:1fr 1fr;gap:25px}.below h3{margin-bottom:6px}.below p{font-size:14px}.tiny .body{min-height:430px}.tiny .window{font-size:16px}.tiny .app{padding:18px}.tiny pre{font-size:15px}.tiny .three{padding:16px}.tiny .bar{padding:12px 18px}
+@media(max-width:950px){.cards{grid-template-columns:1fr}.card{display:grid;grid-template-columns:47% 1fr}.mini{aspect-ratio:auto;min-height:220px}.body:not(.tiny *){display:flex;flex-direction:column}.two:not(.tiny *) .inspect{order:-1}.source:not(.tiny *) pre{max-height:245px}.inspect:not(.tiny *){display:flex;gap:12px;align-items:end;flex-wrap:wrap}.inspect:not(.tiny *)>*{width:auto;margin:0}.inspect:not(.tiny *) label{max-width:180px}}
+@media(max-width:620px){.card{display:flex}.mini{aspect-ratio:1.54;min-height:0}.below{grid-template-columns:1fr}header small{font-size:10px}.stage{margin-inline:-3vw}.stage .app,.stage .three,.stage .inspect{padding:12px}.bar{gap:6px}.stage .bar button{padding:5px 8px}nav{gap:6px}nav a,nav button{padding:6px 8px;font-size:13px}.stage td,.stage th{padding:8px 6px;font-size:12px}}
+.neutral{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:10px}.neutral pre{font-size:12px}.app h3{overflow-wrap:anywhere}.tiny{transform:scale(var(--scale,.35))}</style>
+<header><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#1b3e30"/><path d="M8 26V10H20a5 5 0 0 1 0 10H13m6 0 8 7" fill="none" stroke="#c1f69c" stroke-width="3.5"/></svg>PythRust<small>DESIGN WORKSHOP</small></header>
+<main></main>
+<script>
+const sizeMini=new ResizeObserver(entries=>entries.forEach(e=>e.target.style.setProperty('--scale',e.contentRect.width*.88/900)));const options=[
+['Live split','Immediate mode','See each edit beside its output, at the cost of a narrower app window.','A draw function reads the controls on each frame. Cache the summary when inputs change so drawing never rereads the file.'],
+['Inspector','Declarative components','Tune properties without writing code, but switch views to inspect the generated source.','A shared model binds the inspector and the app. The same controls travel with the window when it runs independently.'],
+['Detached window','Event handlers','Test the app at full width, with an extra step to trace a result back to its handler.','A click calls a named function. The app keeps its last result until you explicitly submit the new settings.']
+];
+const fresh=()=>({filter:'',key:'service',value:'ms',title:'Logsum',source:false,status:'Ready',applied:'service',metric:'ms'});
+const states=options.map(fresh),main=document.querySelector('main');
+const csv=`service, status, ms, note
+api, 200, 12, ok
+api, 200, 30, ok
+api, 500, 450, "boom"
+Zürich, 200, 7, grüezi
+東京, 200, 9, こんにちは
+東京, 404, 21, missing
+db, 200, 88, ok
+db, 200, n/a, bad number
+db, 200
+Zürich, 200, 15, again
+
+api, 200, 18, ok
+`.trim().split('\n').slice(1).filter(x=>x.trim()).map(x=>x.split(',').map(v=>v.trim()));
+const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+let n=0;
+function results(s){
+ const groups=new Map();let skipped=0;
+ for(const row of csv){const key=row[s.applied==='service'?0:1],raw=row[s.metric==='ms'?2:1];if(!key||!/^[-+]?\d+$/.test(raw)){skipped++;continue}
+ if(!groups.has(key))groups.set(key,[]);groups.get(key).push(Number(raw))}
+ const rows=[...groups.keys()].filter(k=>k.toLowerCase().includes(s.filter.toLowerCase())).sort().map(k=>{let a=groups.get(k),sum=a.reduce((x,y)=>x+y,0);return [k,a.length,sum,Math.min(...a),Math.max(...a),sum/a.length]});
+ const max=Math.max(...rows.map(r=>r[5]));
+ return '<div class="table"><table><thead><tr>'+[s.applied,'Rows','Sum','Min','Max','Mean'].map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+(rows.length?'':'<tr><td colspan=6>No matching groups</td></tr>')+rows.map(r=>'<tr>'+r.map((x,i)=>i===5?'<td style="--w:'+100*x/max+'%">'+x.toFixed(2)+'</td>':'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></div><div class="meta">'+(csv.length-skipped)+' rows · '+skipped+' skipped · '+s.metric+'</div>'
+}
+function code(i,s){
+ const title=JSON.stringify(s.title||'Logsum'), k='"'+s.key+'"', v='"'+s.value+'"';
+ const body=[`def draw(view):
+    key = view.choice(keys, ${k})
+    val = view.choice(values, ${v})
+    rows = summary(key, val)
+    view.table(rows)
+
+ui.open(${title}, draw)`,`key = ui.state(${k})
+val = ui.state(${v})
+
+ui.window(${title}, [
+    ui.select(keys, key),
+    ui.select(values, val),
+    ui.table(summary, key, val)
+]).show()`,`win = ui.Window(${title})
+key = win.select(keys, ${k})
+val = win.select(values, ${v})
+table = win.table()
+
+def submit():
+    table.rows = summary(
+        key.value, val.value)
+
+win.button("Summarize", submit)
+win.show()`][i];
+ return esc('from pythrust import ui\nfrom report import summary\n\nkeys = ["service", "status"]\nvalues = ["ms", "status"]\n\n'+body).replace(/(&quot;.*?&quot;)|\b(from|import|def)\b/g,(m,a)=>a?'<i>'+m+'</i>':'<b>'+m+'</b>')
+}
+function select(s,id,label,values){return '<label>'+label+'<select data-field="'+id+'">'+values.map(x=>'<option '+(s[id]===x?'selected':'')+'>'+x+'</option>').join('')+'</select></label>'}
+function product(i,s){
+ const controls=select(s,'key','Group by',['service','status'])+select(s,'value','Measure',['ms','status']);
+ const source='<section class="source"><div class="file">main.pyr　 /　 proposed API</div><pre tabindex="0">'+code(i,s)+'</pre></section>';
+ const app='<section class="app"><div class="line"><h3>'+esc(s.title||'Logsum')+'</h3><small class="push">requests.csv</small><input aria-label="Filter groups" placeholder="Filter groups" style="width:128px" data-field="filter" value="'+esc(s.filter)+'"></div>'+(i===1?'':'<div class="tools">'+controls+(i===2?'<button class="primary" data-act="apply">Summarize</button>':'')+'</div>')+'<div class="result" aria-live="polite">'+results(s)+'</div></section>';
+ return '<div class="window"><div class="bar"><strong>◈　PythRust</strong><small>logsum</small><span class="push"></span>'+(i?'<button data-act="source" aria-expanded="'+s.source+'">'+(s.source?'Hide source':'Source')+'</button>':'')+'<button data-act="check">Check</button><button class="run" data-act="run">▷ Run</button><button data-act="build">Build</button></div><div class="body '+['one','two','three'][i]+'">'+(i===0?source:'')+app+(i===1?'<aside class="inspect"><strong>Properties</strong><label>Window title<input maxlength="28" data-field="title" value="'+esc(s.title)+'"></label>'+controls+'</aside>':'')+'</div>'+(i&&s.source?source:'')+'<div class="status" role="status">'+s.status+'</div></div>'
+}
+let neutral=false;
+function render(){
+ sizeMini.disconnect();n=Number(location.hash.slice(1));if(![1,2,3].includes(n))n=0;
+ if(!n){main.innerHTML='<div class="intro"><div class="tag">01 — 03　 /　 Desktop studies</div><h1>Native UI for PythRust</h1><p>Three ways to build the same Logsum app. Explore how a built-in UI library could connect your code, the workbench and the finished window.</p></div><div class="cards">'+options.map(([name,type,desc],i)=>'<a class="card" href="#'+(i+1)+'"><div class="mini" inert aria-hidden="true"><div class="tiny">'+product(i,states[i])+'</div></div><div class="copy"><div class="line"><span class="num">0'+(i+1)+'</span><span class="tag">'+type+'</span></div><h2>'+name+'</h2><p>'+desc+'</p><div class="go line">Explore design <span class="push">↗</span></div></div></a>').join('')+'</div><footer><span>Interactive prototypes · Simulated compiler</span><span>apps/logsum/fixtures/requests.csv</span></footer>';main.querySelectorAll('.mini').forEach(el=>sizeMini.observe(el));return}
+ const [name,type,desc,model]=options[n-1];
+ main.innerHTML='<nav><a href="#overview">← Overview</a><button data-act="reset">Reset</button><button data-act="compare" aria-pressed="'+neutral+'">'+(neutral?'Show workbench':'Compare APIs')+'</button><a class="push" href="#'+(n===1?3:n-1)+'">‹ Previous</a><a href="#'+(n%3+1)+'">Next ›</a></nav><div class="tag">0'+n+' / 03　 '+type+'</div><h2 tabindex="-1">'+name+'</h2><p>'+desc+'</p><div class="stage '+(neutral?'neutral':'')+'">'+(neutral?options.map(([label],i)=>'<section class="source"><div class="file">0'+(i+1)+' · '+label+'</div><pre tabindex="0">'+code(i,states[n-1])+'</pre></section>').join(''):product(n-1,states[n-1]))+'</div><div class="below"><div><h3>Try it</h3><p>Group by status'+(n===3?' and press Summarize':'')+'. The 500 group should show 450 ms. '+(n===2?'Rename the window and open Source to see the binding.':n===3?'Open Source to inspect the submit handler.':'Watch the proposed source update as you change the controls.')+'</p></div><div><h3>How it would work</h3><p>'+model+'</p></div></div><footer>Browser simulation · API excerpts omit filtering and the report adapter. Native latency and Windows/Linux parity are untested. · Check, Run and Build are mocked. No files are written.</footer>'
+}
+main.oninput=e=>{
+ const f=e.target.dataset.field;if(!f)return;const s=states[n-1];s[f]=e.target.value;
+ if(f==='filter'){main.querySelector('.result').innerHTML=results(s);return} if(n!==3){s.applied=s.key;s.metric=s.value;main.querySelector('.result').innerHTML=results(s)}
+ main.querySelector('h3').textContent=s.title||'Logsum';const pre=main.querySelector('pre');if(pre)pre.innerHTML=code(n-1,s);
+ s.status=n===3?'Settings changed · Summarize to refresh':'Preview updated';main.querySelector('.status').textContent=s.status;
+}
+main.onclick=e=>{
+ const a=e.target.closest('button')?.dataset.act;if(!a||!n)return;
+ const s=states[n-1];
+ if(a==='compare')neutral=!neutral;else if(a==='reset')states[n-1]=fresh();
+ else if(a==='source')s.source=!s.source;
+ else {if(['run','apply'].includes(a)){s.applied=s.key;s.metric=s.value}
+ s.status={apply:'Summary updated',run:'Mock run · Logsum refreshed',check:'Mock check · No diagnostics',build:'Mock build · Native target · No executable written'}[a]}
+ render();main.querySelector('[data-act="'+a+'"]').focus({preventScroll:true})
+}
+window.onhashchange=e=>{neutral=false;render();window.scrollTo(0,0);(n?main.querySelector('h2'):main.querySelector('a[href="#'+new URL(e.oldURL).hash.slice(1)+'"]'))?.focus({preventScroll:true})};render();
+</script></html>

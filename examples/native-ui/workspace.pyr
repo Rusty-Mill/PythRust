@@ -1,0 +1,127 @@
+# A standalone consumer of import ui. All edits live in memory.
+import ui
+
+
+def main():
+    window = ui.Window("PythRust  /  Workspace", 1030, 648)
+    tabs: ui.Tabs = ui.Tabs(["Explorer", "Inbox", "Board", "Portfolio"], 114)
+    order: ui.FocusRing = ui.FocusRing(3)
+    order.select(1)
+    split: ui.Split = ui.Split(325)
+    views: list[ui.ItemView] = [
+        ui.ItemView([
+            ui.Item("src", "src", "2 files", 0),
+            ui.Item("counter", "counter.pyr", "Application", 1),
+            ui.Item("model", "model.pyr", "State and actions", 1),
+            ui.Item("readme", "README.md", "Getting started", 0),
+        ]),
+        ui.ItemView([
+            ui.Item("review", "Review shortcuts", "Decision requested", 0),
+            ui.Item("release", "Release notes", "Draft requested", 0),
+        ]),
+        ui.ItemView([
+            ui.Item("todo", "Planned", "1 card", 0),
+            ui.Item("import", "Import shortcuts", "UI  /  18", 1),
+            ui.Item("doing", "In progress", "1 card", 0),
+            ui.Item("resize", "Resize preview", "UI  /  12", 1),
+        ]),
+        ui.ItemView([
+            ui.Item("desktop", "Desktop", "2 projects", 0),
+            ui.Item("pilot", "Editor pilot", "In review", 1),
+            ui.Item("logs", "Log viewer", "Active", 1),
+        ]),
+    ]
+    keys = ["counter", "model", "readme", "review", "release", "import", "resize", "pilot", "logs"]
+    documents: list[ui.Editor] = [
+        ui.Editor("counter.pyr", "# A small counter\nfrom model import increment\n\ndef main():\n    count = 0\n    for i in range(3):\n        count = increment(count)\n    print(count)\n\nmain()\n"),
+        ui.Editor("model.pyr", "def increment(count):\n    return count + 1\n"),
+        ui.Editor("README.md", "Counter\n\nRun counter.pyr to print the final count.\n"),
+        ui.Editor("Review shortcuts", "Should Ctrl+Tab move between panes?\n\nReply draft\n"),
+        ui.Editor("Release notes", "Added keyboard navigation to the explorer.\n"),
+        ui.Editor("UI  /  18", "Import shortcuts\n\nMap key names to application commands.\n"),
+        ui.Editor("UI  /  12", "Resize preview\n\nVerify the preview at narrow widths.\n"),
+        ui.Editor("Editor pilot", "In review\n\nNext milestone: review navigation feedback.\n"),
+        ui.Editor("Log viewer", "Active\n\nNext milestone: add a chart of request latency.\n"),
+    ]
+    for i in range(2, len(documents)):
+        documents[i].buffer.source = False
+        documents[i].numbered = False
+    opened = [0, 3, 5, 7]
+    for i in range(len(views)):
+        initial: ui.ItemView = views[i]
+        initial.select_key(keys[opened[i]])
+    window.show()
+    while True:
+        w = window.width
+        h = window.height
+        ui.background(w, h)
+        if w < 650 or h < 360:
+            ui.label(20, 20, w - 40, "Enlarge the window to 650 x 360")
+            small = window.event(-1)
+            if small == "close" or small == "Ctrl+Q":
+                break
+            continue
+        view: ui.ItemView = views[tabs.selected]
+        editor: ui.Editor = documents[opened[tabs.selected]]
+        tabs.focused = order.current == 0
+        view.focused = order.current == 1
+        editor.buffer.focused = order.current == 2
+        ui.panel(0, 0, w, 70, 1780523)
+        ui.caption(22, 15, 144, 25, ui.theme.signal, "PythRust")
+        ui.caption(160, 22, 190, 16, ui.theme.chrome_text, "Workspace")
+        ui.caption(w - 207, 23, 192, 14, ui.theme.chrome_text, "Local sample   /   In memory")
+        tabs.place(20, 88, w - 40)
+        tabs.draw("Ctrl+Tab   Focus")
+        split.place(20, 138, w - 40, h - 184, False, 230)
+        split.draw()
+        vx, vy, vw, vh = split.pane(0)
+        view.place(vx, vy, vw, vh)
+        view.draw()
+        ex, ey, ew, eh = split.pane(1)
+        editor.place(ex, ey, ew, eh)
+        editor.draw()
+        ui.caption(20, h - 34, w - 40, 14, ui.theme.subtle, "Arrows   Navigate      Enter   Open      Ctrl+Tab   Change focus      Ctrl+Q   Close")
+        event = window.event(-1)
+        if event == "close" or event == "Ctrl+Q":
+            break
+        if event == "blur":
+            split.update(event)
+            editor.update(event)
+            continue
+        if split.update(event):
+            continue
+        if event == "Ctrl+Tab" or event == "BackTab":
+            editor.update("blur")
+            step = 1
+            if event == "BackTab":
+                step = -1
+            order.select(order.next_target(step))
+            continue
+        if tabs.update(event) >= 0:
+            editor.update("blur")
+            if event.startswith("down ") or event == "Enter" or event == "Space":
+                order.select(1)
+            continue
+        if event.startswith("down "):
+            parts = event.split(" ")
+            px = int(parts[1])
+            py = int(parts[2])
+            if ui.contains(vx, vy, vw, vh, px, py):
+                order.select(1)
+            elif ui.contains(ex, ey, ew, eh, px, py):
+                order.select(2)
+            else:
+                continue
+            editor.buffer.focused = order.current == 2
+        if order.current == 1:
+            key = view.update(event)
+            for i in range(len(keys)):
+                if keys[i] == key:
+                    opened[tabs.selected] = i
+                    order.select(2)
+        elif order.current == 2:
+            editor.update(event)
+    window.close()
+
+
+main()

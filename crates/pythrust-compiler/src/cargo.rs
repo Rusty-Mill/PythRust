@@ -45,6 +45,14 @@ pub(crate) struct Binding {
 }
 
 impl Binding {
+    pub(crate) fn surface(runtime: &Path) -> Result<Self, String> {
+        Ok(Self {
+            name: crate::ui::SURFACE.into(),
+            package: "pythrust-surface".into(),
+            dir: utf8(&runtime.join("ui-surface"))?,
+        })
+    }
+
     fn dep(&self) -> gen::Dep<'_> {
         gen::Dep {
             name: &self.name,
@@ -61,21 +69,42 @@ pub(crate) fn build(
     shims: &str,
     crates: &[Crate],
     out: &Path,
-    project: &Found,
+    project: Option<&Found>,
+    ui: bool,
 ) -> Result<Runtime, String> {
     // The project lock first, then the build lock: never the other way.
-    let (runtime, held_project) = rt::extract(project.dir(), &rt::selected()?)?;
+    let root = project.map_or_else(|| crate::output_dir(out), Found::dir);
+    let mut files = rt::selected()?;
+    if ui {
+        crate::ui::add_surface(&mut files)?;
+    }
+    let (runtime, held_project) = rt::extract(root, &files)?;
     let runtime = crate::absolute(&runtime)?;
-    let bindings = crates.iter().map(binding).collect::<Result<Vec<_>, _>>()?;
-    let locked = lockfile::read(project)?;
-    let dir = crate_dir(out, project)?;
+    let mut bindings = crates.iter().map(binding).collect::<Result<Vec<_>, _>>()?;
+    if ui {
+        bindings.push(Binding::surface(&runtime)?);
+    }
+    let hint = |err: String| {
+        if ui && !crates.is_empty() {
+            err.replace("pythrust lock`", "pythrust lock --ui`")
+        } else {
+            err
+        }
+    };
+    let locked = if ui && crates.is_empty() {
+        lockfile::ui()?
+    } else {
+        lockfile::read(project.ok_or("pythrust: Rust bindings require a manifest\n")?)
+            .map_err(hint)?
+    };
+    let dir = crate_dir(out, root)?;
     let held_build = lockfile::hold_build(&dir)?;
     write(&dir, "Cargo.toml", &manifest(&runtime, &bindings)?)?;
     write(&dir, "lib.rs", shims)?;
     // Resolved from the lock first: a program importing only some
     // bindings needs only part of it, which `--locked` alone refuses.
     let resolved = lockfile::resolve_in(&dir, Some(&locked.text))?;
-    lockfile::check_covered(&locked, &resolved, &dir.join("Cargo.lock"))?;
+    lockfile::check_covered(&locked, &resolved, &dir.join("Cargo.lock")).map_err(hint)?;
     let output = run(cargo_rustc(&dir))?;
     if !output.status.success() {
         return Err(failure(&output, shims, &bindings));
@@ -253,7 +282,7 @@ fn same(a: &Path, b: &Path) -> Result<bool, String> {
 /// executable extension, and `<hash>` covers its path from the project's
 /// directory, so `a/main.pyr` and `b/main.pyr` never share one. Created
 /// if missing.
-fn crate_dir(out: &Path, project: &Found) -> Result<PathBuf, String> {
+fn crate_dir(out: &Path, project: &Path) -> Result<PathBuf, String> {
     let name = match std::env::consts::EXE_EXTENSION {
         "" => out.file_name(),
         _ => out.file_stem(),
@@ -268,12 +297,12 @@ fn crate_dir(out: &Path, project: &Found) -> Result<PathBuf, String> {
             .map_err(|e| format!("pythrust: cannot resolve {}: {e}\n", p.display()))
     };
     let out = canonical(crate::output_dir(out))?.join(out.file_name().unwrap_or_default());
-    let root = canonical(project.dir())?;
+    let root = canonical(project)?;
     let from_root = out.strip_prefix(&root).unwrap_or(&out);
     let key = runtime::digest(from_root.to_string_lossy().as_bytes());
     // The directory itself as the project names it: a canonical path is
     // verbatim (`\\?\`) on Windows, which the toolchain need not take.
-    let dir = crate::absolute(project.dir())?
+    let dir = crate::absolute(project)?
         .join(".pythrust")
         .join("build")
         .join(format!("{name}-{key}"));

@@ -2645,6 +2645,11 @@ fn apps_stay_tempered() -> Res<()> {
     let mut checked = Vec::new();
     for dir in fs::read_dir(&apps).map_err(|e| e.to_string())? {
         let dir = dir.map_err(|e| e.to_string())?.path();
+        // Only apps/*/*.pyr are tempered CLI apps. The root also holds the
+        // desktop manifest, Workbench and UI examples checked by interop.
+        if !dir.metadata().map_err(|e| e.to_string())?.is_dir() {
+            continue;
+        }
         for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
             let source = entry.map_err(|e| e.to_string())?.path();
             if source.extension().is_none_or(|e| e != "pyr") {

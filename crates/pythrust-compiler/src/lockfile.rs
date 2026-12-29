@@ -114,6 +114,13 @@ pub(crate) fn check_covered(locked: &Locked, text: &str, path: &Path) -> Result<
     ))
 }
 
+/// UI-only builds use the same pinned graph as the desktop examples.
+pub(crate) fn ui() -> Result<Locked, String> {
+    let text = lock::strip_header(include_str!("../../../apps/pythrust.lock")).to_owned();
+    let lock = parsed(Path::new("<bundled ui lock>"), &text)?;
+    Ok(Locked { text, lock })
+}
+
 /// Reads the lock of `project`. Missing, it is the named error.
 pub(crate) fn read(project: &Found) -> Result<Locked, String> {
     let path = project.dir().join(FILE);
@@ -146,11 +153,11 @@ fn parsed(path: &Path, text: &str) -> Result<Lock, String> {
 /// `pythrust lock`: resolves every binding of `project` from its current
 /// lock, keeping each pin that still fits, and replaces the lock with
 /// the result. A failure leaves the old lock as it was. Gives its path.
-pub(crate) fn lock(project: &Found) -> Result<PathBuf, String> {
+pub(crate) fn lock(project: &Found, ui: bool) -> Result<PathBuf, String> {
     let _held = hold(project.dir(), Hold::Exclusive)?;
     let path = project.dir().join(FILE);
     let old = seed(&path)?;
-    let text = fresh(project, old.as_deref())?;
+    let text = fresh(project, old.as_deref(), ui)?;
     parsed(&path, &text)?;
     let tmp = project.dir().join(format!(".{FILE}.tmp"));
     let written = std::fs::write(&tmp, lock::with_header(&text))
@@ -166,11 +173,11 @@ pub(crate) fn lock(project: &Found) -> Result<PathBuf, String> {
 /// `pythrust lock --check`: whether `pythrust lock` would leave the lock
 /// of `project` as it is. Otherwise the error names each entry that
 /// differs. Never touches `pythrust.lock`; gives its path.
-pub(crate) fn check(project: &Found) -> Result<PathBuf, String> {
+pub(crate) fn check(project: &Found, ui: bool) -> Result<PathBuf, String> {
     let _held = hold(project.dir(), Hold::Exclusive)?;
     let locked = read(project)?;
     let path = project.dir().join(FILE);
-    let text = fresh(project, Some(&locked.text))?;
+    let text = fresh(project, Some(&locked.text), ui)?;
     if text == locked.text {
         return Ok(path);
     }
@@ -188,9 +195,16 @@ pub(crate) fn check(project: &Found) -> Result<PathBuf, String> {
 
 /// The lock cargo resolves for every binding of `project`, starting from
 /// `seed` (none: from nothing).
-fn fresh(project: &Found, seed: Option<&str>) -> Result<String, String> {
-    let runtime = crate::absolute(&rt::ensure(project.dir(), &rt::selected()?)?)?;
-    let bindings = all_bindings(project)?;
+fn fresh(project: &Found, seed: Option<&str>, ui: bool) -> Result<String, String> {
+    let mut files = rt::selected()?;
+    if ui {
+        crate::ui::add_surface(&mut files)?;
+    }
+    let runtime = crate::absolute(&rt::ensure(project.dir(), &files)?)?;
+    let mut bindings = all_bindings(project)?;
+    if ui {
+        bindings.push(Binding::surface(&runtime)?);
+    }
     let dir = project.dir().join(DOT).join("lock");
     resolve(&dir, &runtime, &bindings, seed)
 }
