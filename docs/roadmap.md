@@ -304,3 +304,13 @@ Placed beside Nano's post-M6 steps 2-7 (D229); independent of them.
 - [x] *`sys.stdout`/`sys.stderr` and `print(file=)` (#1915 A, D229, D232).*
 - [x] *`SystemExit` and `sys.exit` (#1915 B, D230, D231).*
 - [x] *`sys.stdin` (#1915 C, D233).* A text reader in `check`, `run` and `build`: `read()`, `readline()` and `for line in sys.stdin`, with newlines as CPython's per platform (as written off Windows, universal on Windows). Corpus `sys_stdin_read`, `sys_stdin_readline`, `sys_stdin_lines`, `sys_stdin_empty`, `sys_stdin_bad_utf8`, `sys_stdin_alias_close`, `sys_stdin_close_imported`, `sys_stdin_close_argument`, `sys_stream_close_alias`, named errors `sys_stdin_buffer_unsupported`, `sys_stdin_close`, `sys_stdin_assign`, `sys_stdin_task`; the harness gains `# stdin:` and `sys_stdin_newlines_match_cpython` compares the newline handling on each platform.
+
+## Post-M6 step 7: generators
+
+Nano's post-M6 order (2026-11-03), step 7: generators, after ownership has a rule for suspended frames ([research/generators.md](research/generators.md), D297-D301). Never eager (Q8).
+
+- [x] *Design note (#1278, D297-D301):* the suspended-frame ownership rule, `Iterator[T]`, the refused forms, tasks and `pause`, the native plan. Docs only.
+- [ ] *Generator functions in `run` (#1279):* `yield` in a def, `Iterator[T]`, `yield from` as a statement; consumers are `for`, `list(g)` and the reducers; the D297-D301 named errors and the D301 construction-time ownership, argument-error and terminal-release rules beside accepted neighbours; tempered signatures; ownership at the call. Exit: CPython-checked corpus, diagnostics fixtures, SPEC.md's "generators" line moved out of "Out / later".
+- [ ] *Native generators (#1280):* the state-machine transform over the CFG IR, frame object, descriptor arm, `rc::elide` off (D300, D301). Exit: the 7-2 corpus in `NATIVE`, valgrind-clean; a generator held in a cycle is collected.
+- [ ] *Iterators as values (#1281):* `enumerate`, `zip`, `map`, `filter` and `(e for ...)` become `Iterator[T]`, lifting D51, D58, D121 and D123's computed-start limit; `os.walk` with no eager-list deviation. Exit: the "is not a value yet" fixtures become accepted programs.
+- [ ] *`next`, `iter`, `StopIteration` (Q41):* undecided; the interim is D298's named error.
