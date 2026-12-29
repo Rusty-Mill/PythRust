@@ -182,6 +182,7 @@ fn takes(value: &Rvalue, p: LocalId) -> bool {
         | Rvalue::NewObj
         | Rvalue::Std(..)
         | Rvalue::Rust(..)
+        | Rvalue::Python(..)
         | Rvalue::Submit { .. }
         | Rvalue::TaskResult(_)
         | Rvalue::NextResult(_)

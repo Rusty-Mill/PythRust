@@ -1,0 +1,11 @@
+# A Python package beside the program is imported through Python (D291),
+# after the local module it may not precede (D290).
+import tools
+import shapes
+import shapes.solid
+from shapes import flat
+
+print(tools.greet())
+area: int = shapes.flat.square(3)
+volume: int = shapes.solid.cube(2)
+print(area, volume, flat.square(4), shapes.name)

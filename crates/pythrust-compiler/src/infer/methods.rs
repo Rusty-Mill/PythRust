@@ -258,6 +258,9 @@ impl Checker {
     ) -> Result<Type> {
         let name = attr.name.as_str();
         let receiver = self.expr(value)?;
+        if self.python_object(&receiver)? {
+            return self.python_method(args);
+        }
         // An element read is still pending here: it may be a `dyn`.
         if self.has_dyn && matches!(self.subst.resolve(&receiver), Type::Var(_)) {
             self.settle()?;
@@ -574,6 +577,32 @@ impl Checker {
         let what = "appended value does not match the list";
         self.expect(arg.value.span, &elem, &item, what)?;
         Ok(Type::None)
+    }
+
+    /// Whether `receiver` is a `dyn` in a program importing from Python,
+    /// so its attributes and methods are the object's (D285).
+    pub(super) fn python_object(&mut self, receiver: &Type) -> Result<bool> {
+        if !self.python {
+            return Ok(false);
+        }
+        // An element read may still be pending: it may be a `dyn`.
+        if matches!(self.subst.resolve(receiver), Type::Var(_)) {
+            self.settle()?;
+        }
+        Ok(self.subst.resolve(receiver) == Type::Dyn)
+    }
+
+    /// A method of a Python object gives a `dyn`. What the arguments may
+    /// be is checked once they are known (`dynamic`).
+    fn python_method(&mut self, args: &[Arg]) -> Result<Type> {
+        for arg in args {
+            if let Some(name) = &arg.name {
+                let msg = "keyword arguments to a Python method are not supported yet";
+                return Err(error(name.span, msg.to_string()));
+            }
+            self.expr(&arg.value)?;
+        }
+        Ok(Type::Dyn)
     }
 
     /// `d.get(k)` is `V | None`; `d.get(k, default)` is `V`.

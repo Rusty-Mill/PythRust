@@ -1,0 +1,7 @@
+# expect-exit: 1
+# expect-error: `tools` runs a local module after a Python import, which is not supported yet
+# deviation: a local module imported after a Python module is refused (D290)
+import py_side
+import tools
+
+print(tools.greet())

@@ -155,6 +155,9 @@ impl Checker {
             let msg = "`sys.stdin.buffer` is not supported yet".to_string();
             return Err(error(attr.span, msg));
         }
+        if self.python_object(&receiver)? {
+            return Ok(Type::Dyn);
+        }
         let readable = |r: &Record| r.field(&attr.name).is_some() || r.props.contains(&attr.name);
         let record = self.owner(&receiver, attr, readable)?;
         let is_prop = self

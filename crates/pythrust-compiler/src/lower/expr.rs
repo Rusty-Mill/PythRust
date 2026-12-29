@@ -1,11 +1,14 @@
 //! Expressions: each lowers to an operand, emitting what it needs first.
 
 use crate::ast::{
-    self, unqualified, Arg, BinOp, Expr, ExprKind, FuncDef, LogicalOp, StubDef, UnaryOp,
+    self, pinned_name, unqualified, Arg, BinOp, Expr, ExprKind, FuncDef, LogicalOp, StubDef,
+    UnaryOp,
 };
 use crate::diag::{Diagnostic, Result};
 use crate::infer::Type;
-use crate::ir::{CmpOp, FloatOp, FuncId, Inst, IntOp, LocalId, Operand, Rvalue, Term, Ty, View};
+use crate::ir::{
+    CmpOp, FloatOp, FuncId, Inst, IntOp, LocalId, Operand, PyOp, Rvalue, Term, Ty, View,
+};
 use crate::span::Span;
 use crate::stdlib::StdFn;
 
@@ -58,6 +61,9 @@ impl<'a> FnBuilder<'_, 'a> {
                 [start.as_deref(), stop.as_deref(), step.as_deref()],
                 e.span,
             ),
+            ExprKind::Attr { value, attr } if self.cx.types.at(value.span) == Some(&Type::Dyn) => {
+                self.python(PyOp::Attr(attr.name.clone()), Some(value), &[], e.span)
+            }
             ExprKind::Attr { value, attr } => self.record_field(value, &attr.name, e.span),
             ExprKind::Comp { gather, clauses } => self.comp(gather, clauses, e.span),
         }
@@ -626,7 +632,14 @@ impl<'a> FnBuilder<'_, 'a> {
             ExprKind::Name(name) if name == crate::ast::CELL => {
                 return self.cell_arg(args, span);
             }
+            ExprKind::Name(name) if name == crate::ast::PY_IMPORT => {
+                return self.python(PyOp::Import, None, args, span);
+            }
             ExprKind::Name(name) => name,
+            ExprKind::Attr { value, attr } if self.cx.types.at(value.span) == Some(&Type::Dyn) => {
+                let method = PyOp::Method(attr.name.clone());
+                return self.python(method, Some(value), args, span);
+            }
             ExprKind::Attr { value, attr } => {
                 if matches!(self.cx.types.at(func.span), Some(Type::Func(..))) {
                     return self.call_value(func, args, span);
@@ -643,6 +656,12 @@ impl<'a> FnBuilder<'_, 'a> {
         };
         if self.names.contains_key(name.as_str()) || self.scope.contains(name.as_str()) {
             return self.call_value(func, args, span);
+        }
+        if self.cx.python.contains(name.as_str()) {
+            if let Some(stub) = self.cx.stubs.get(name.as_str()).copied() {
+                let site = self.cx.pinned.get(&func.span.start).copied();
+                return self.stubbed(stub, args, site, span);
+            }
         }
         if self.cx.seqs.declared(name).is_some() {
             return self.construct(name, args, span);
@@ -1274,28 +1293,83 @@ impl<'a> FnBuilder<'_, 'a> {
         ops: Vec<Operand>,
         span: Span,
     ) -> Result<Operand> {
-        let mut slots: Vec<Option<Operand>> = vec![None; stub.params.len()];
-        for (i, (a, op)) in args.iter().zip(ops).enumerate() {
-            let slot = match &a.name {
-                Some(kw) => stub.params.iter().position(|p| p.name.name == kw.name),
-                None => Some(i),
-            };
-            let Some(slot) = slot.and_then(|k| slots.get_mut(k)) else {
-                return Err(super::internal(
-                    a.span,
-                    "an argument inference did not bind",
-                ));
-            };
-            *slot = Some(op);
-        }
-        let ops: Option<Vec<Operand>> = slots.into_iter().collect();
-        let ops = ops.ok_or_else(|| super::internal(span, "a parameter inference left unbound"))?;
+        let ops = in_parameter_order(stub, args, ops, span)?;
         let name = &stub.name.name;
         let ty = self.ty_at(span)?;
         let v = self.temp(ty, Rvalue::Rust(name.clone(), ops), span);
         if self.may_raise(name) {
             self.check_raised(span)?;
         }
+        Ok(v)
+    }
+
+    /// A call of the Python function `stub` declares, which is found
+    /// before its arguments run, as CPython finds it.
+    fn stubbed(
+        &mut self,
+        stub: &StubDef,
+        args: &[Arg],
+        pinned: Option<usize>,
+        span: Span,
+    ) -> Result<Operand> {
+        let name = &stub.name.name;
+        let raises = !stub.raises.is_empty();
+        let found = pinned.map(|site| pinned_name(name, site));
+        let find = PyOp::Function {
+            name: found.unwrap_or_else(|| name.clone()),
+            raises,
+        };
+        let function = self.temp(Ty::Dyn, Rvalue::Python(find, Vec::new()), span);
+        if raises {
+            self.check_raised(span)?;
+        }
+        let mut ops = Vec::new();
+        for a in args {
+            ops.push(self.expr(&a.value)?);
+        }
+        let mut ops = in_parameter_order(stub, args, ops, span)?;
+        ops.insert(0, function);
+        let ty = self.ty_at(span)?;
+        let call = PyOp::Call {
+            name: name.clone(),
+            raises,
+        };
+        let v = self.temp(ty, Rvalue::Python(call, ops), span);
+        if raises {
+            self.check_raised(span)?;
+        }
+        Ok(v)
+    }
+
+    /// A step into Python that no stub declares: the object, then
+    /// arguments it only reads.
+    fn python(
+        &mut self,
+        what: PyOp,
+        object: Option<&Expr>,
+        args: &[Arg],
+        span: Span,
+    ) -> Result<Operand> {
+        let mut what = what;
+        let mut ops = Vec::new();
+        if let Some(object) = object {
+            let mut object = self.expr(object)?;
+            // CPython looks the method up before evaluating arguments.
+            if let (PyOp::Method(name), false) = (&what, args.is_empty()) {
+                let bind = Rvalue::Python(PyOp::Bind(name.clone()), vec![object]);
+                object = self.temp(Ty::Dyn, bind, span);
+                self.check_raised(span)?;
+                // An empty name calls the object itself.
+                what = PyOp::Method(String::new());
+            }
+            ops.push(object);
+        }
+        for a in args {
+            ops.push(self.expr(&a.value)?);
+        }
+        let ty = self.ty_at(span)?;
+        let v = self.temp(ty, Rvalue::Python(what, ops), span);
+        self.check_raised(span)?;
         Ok(v)
     }
 
@@ -1573,4 +1647,30 @@ fn int_op(op: BinOp, span: Span) -> Result<IntOp> {
         BinOp::Mod => Ok(IntOp::Mod),
         BinOp::Div | BinOp::Pow => Err(super::internal(span, "`/` or `**` as an int operation")),
     }
+}
+
+/// `ops`, the values of `args`, in the order of `stub`'s parameters, as
+/// inference bound them.
+fn in_parameter_order(
+    stub: &StubDef,
+    args: &[Arg],
+    ops: Vec<Operand>,
+    span: Span,
+) -> Result<Vec<Operand>> {
+    let mut slots: Vec<Option<Operand>> = vec![None; stub.params.len()];
+    for (i, (a, op)) in args.iter().zip(ops).enumerate() {
+        let slot = match &a.name {
+            Some(kw) => stub.params.iter().position(|p| p.name.name == kw.name),
+            None => Some(i),
+        };
+        let Some(slot) = slot.and_then(|k| slots.get_mut(k)) else {
+            return Err(super::internal(
+                a.span,
+                "an argument inference did not bind",
+            ));
+        };
+        *slot = Some(op);
+    }
+    let ops: Option<Vec<Operand>> = slots.into_iter().collect();
+    ops.ok_or_else(|| super::internal(span, "a parameter inference left unbound"))
 }

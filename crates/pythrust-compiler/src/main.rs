@@ -174,13 +174,20 @@ fn main() -> ExitCode {
     if let (Some(found), Command::Check | Command::Build) = (&project.manifest, inv.command) {
         eprintln!("pythrust: using {}", found.path.display());
     }
-    let rust = match bindings::load(&project.crates, &mut sources) {
+    let mut rust = match bindings::load(&project.crates, &mut sources) {
         Ok(rust) => rust,
         Err(message) => {
             eprint!("{message}");
             return ExitCode::FAILURE;
         }
     };
+    match python_bindings(&graph, &project.python) {
+        Ok(python) => rust.extend(python),
+        Err(diag) => {
+            eprint!("{}", sources.render(&diag));
+            return ExitCode::FAILURE;
+        }
+    }
     let (module, types) = match front(&graph, &rust) {
         Ok(checked) => checked,
         Err(diag) => {
@@ -297,6 +304,23 @@ fn parse_args(args: &[String]) -> Result<Request<'_>, String> {
         path: path.as_str(),
         rest,
     }))
+}
+
+/// What the program imports from Python: each stub's functions (D283),
+/// and each module without one, a `dyn` (D243).
+fn python_bindings(graph: &Graph, unstubbed: &[String]) -> pythrust_compiler::Result<Vec<Binding>> {
+    let stubbed = graph
+        .python
+        .iter()
+        .map(|m| parser::parse_python_stub(&m.tokens, &m.name));
+    let unstubbed = unstubbed.iter().map(|name| {
+        Ok(Binding {
+            name: name.clone(),
+            python: true,
+            funcs: Vec::new(),
+        })
+    });
+    stubbed.chain(unstubbed).collect()
 }
 
 /// The checks `run`, `check` and `build` share: parse every module as
@@ -800,9 +824,11 @@ mod tests {
     fn front_one(src: &str) -> pythrust_compiler::Result<(Module, Types)> {
         let graph = Graph {
             locals: Vec::new(),
+            python: Vec::new(),
             main: lexer::lex(src)?,
             foreign: Vec::new(),
             packages: Vec::new(),
+            reorders: Vec::new(),
         };
         front(&graph, &[])
     }

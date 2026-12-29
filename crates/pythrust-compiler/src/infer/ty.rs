@@ -218,6 +218,17 @@ impl Type {
         }
     }
 
+    /// Whether a value of this type crosses into Python (D244).
+    pub(crate) fn crosses_to_python(&self) -> bool {
+        match self {
+            Type::Int | Type::Float | Type::Bool | Type::None | Type::Str => true,
+            Type::Bytes | Type::Dyn => true,
+            Type::List(item) | Type::Optional(item) => item.crosses_to_python(),
+            Type::Dict(k, v) => k.crosses_to_python() && v.crosses_to_python(),
+            _ => false,
+        }
+    }
+
     /// Whether a `dyn` is this type or a part of it.
     pub(crate) fn holds_dyn(&self) -> bool {
         match self {

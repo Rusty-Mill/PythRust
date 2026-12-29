@@ -18,14 +18,17 @@ const PARAM_TYPES: &[&str] = &["int", "float", "bool", "str", "bytes"];
 /// The classes a stub may raise: a Rust `io::Error` is an `OSError`.
 const RAISES: &[&str] = &["OSError", "Exception"];
 
+/// The classes a Python stub may raise (D284).
+const PY_RAISES: &[&str] = &["PythonError", "Exception"];
+
 const ONLY: &str = "a stub holds only `temper def` signatures whose bodies are `...`";
 
 impl<'a> Parser<'a> {
-    /// The whole stub of binding `name`.
-    pub(super) fn stub(&mut self, name: &str) -> Result<Binding> {
+    /// The whole stub of binding `name`, a Rust one or a Python one.
+    pub(super) fn stub(&mut self, name: &str, python: bool) -> Result<Binding> {
         let mut funcs: Vec<StubDef> = Vec::new();
         while !self.at(&TokenKind::EndMarker) {
-            let f = self.stub_def(name)?;
+            let f = self.stub_def(name, python)?;
             if funcs.iter().any(|g| g.name.name == f.name.name) {
                 let msg = format!("`{}` is defined twice", f.name.name);
                 return Err(error(f.name.span, msg));
@@ -39,13 +42,14 @@ impl<'a> Parser<'a> {
         }
         Ok(Binding {
             name: name.to_string(),
+            python,
             funcs,
         })
     }
 
     /// `'temper' 'def' NAME '(' [params] ')' '->' type [raises] ':' '...'`,
     /// the `...` on the `def` line or the next.
-    fn stub_def(&mut self, binding: &str) -> Result<StubDef> {
+    fn stub_def(&mut self, binding: &str, python: bool) -> Result<StubDef> {
         let start = self.tok(0).span;
         if !self.eat(&TokenKind::Temper) {
             return Err(error(start, ONLY));
@@ -59,15 +63,21 @@ impl<'a> Parser<'a> {
         };
         self.expect(&TokenKind::RParen)?;
         check_params(&params)?;
-        let params = params.into_iter().map(stub_param).collect::<Result<_>>()?;
+        let params = params
+            .into_iter()
+            .map(|p| stub_param(p, python))
+            .collect::<Result<_>>()?;
         if !self.eat(&TokenKind::Arrow) {
             let msg = format!("stub `{}` must annotate its return type", name.name);
             return Err(error(name.span, msg));
         }
         let returns = self.type_expr()?;
-        crossing(&returns, "a stub result", true)?;
+        match python {
+            true => py_crossing(&returns, "a stub result", true)?,
+            false => crossing(&returns, "a stub result", true)?,
+        }
         let raises = self.raises()?;
-        stub_raises(&raises)?;
+        stub_raises(&raises, python)?;
         self.expect(&TokenKind::Colon)?;
         self.stub_body()?;
         Ok(StubDef {
@@ -106,12 +116,18 @@ impl<'a> Parser<'a> {
         let Some(binding) = self.bindings.iter().find(|b| b.name == name.name) else {
             return Ok(None);
         };
-        if binding.funcs.is_empty() {
+        if binding.funcs.is_empty() && !binding.python {
             return Err(error(name.span, no_functions(&name.name)));
         }
         if !self.imported_bindings.iter().any(|b| b.name == name.name) {
             self.imported_bindings.push(binding);
-            self.stubs.extend(binding.funcs.iter().cloned());
+            match binding.python {
+                true => self.py_stubs.extend(binding.funcs.iter().cloned()),
+                false => self.stubs.extend(binding.funcs.iter().cloned()),
+            }
+        }
+        if binding.python {
+            self.python = self.python.or(Some(name.span));
         }
         Ok(Some(binding))
     }
@@ -124,8 +140,12 @@ impl<'a> Parser<'a> {
             names.join(", ")
         };
         if !self.eat(&TokenKind::Dot) {
+            let kind = match binding.python {
+                true => "Python stub",
+                false => "Rust binding",
+            };
             let msg = format!(
-                "`{}` is a Rust binding, not a value; use one of its functions: {}",
+                "`{}` is a {kind}, not a value; use one of its functions: {}",
                 binding.name,
                 names()
             );
@@ -155,7 +175,7 @@ fn no_functions(binding: &str) -> String {
 }
 
 /// A stub parameter: annotated with a crossing type, no mode, no default.
-fn stub_param(p: Param) -> Result<StubParam> {
+fn stub_param(p: Param, python: bool) -> Result<StubParam> {
     let name = &p.name.name;
     if p.mode != ParamMode::Read {
         let msg =
@@ -170,7 +190,10 @@ fn stub_param(p: Param) -> Result<StubParam> {
         let msg = format!("stub parameter `{name}` must be annotated");
         return Err(error(p.name.span, msg));
     };
-    crossing(&annotation, "a stub parameter", false)?;
+    match python {
+        true => py_crossing(&annotation, "a stub parameter", false)?,
+        false => crossing(&annotation, "a stub parameter", false)?,
+    }
     Ok(StubParam {
         name: p.name,
         annotation,
@@ -193,6 +216,35 @@ fn crossing(t: &TypeExpr, what: &str, result: bool) -> Result<()> {
     Err(error(t.span, msg))
 }
 
+/// Checks that `t` is a type that crosses into Python (D244): a scalar,
+/// `str`, `bytes`, `dyn`, or a `list` or `dict` of those, or `T | None`;
+/// a result may also be `None`.
+fn py_crossing(t: &TypeExpr, what: &str, result: bool) -> Result<()> {
+    let name = t.name.name.as_str();
+    let crosses = match (name, t.args.as_slice()) {
+        ("None", []) => result,
+        ("dyn", []) => !t.optional,
+        (_, []) => PARAM_TYPES.contains(&name),
+        ("list", [item]) => return py_crossing(item, what, true),
+        ("dict", [key, value]) => {
+            let key_name = key.name.name.as_str();
+            if key.optional || !["int", "bool", "str"].contains(&key_name) {
+                let msg = format!(
+                    "{what}: a `dict` crossing into Python has `int`, `bool` or `str` keys"
+                );
+                return Err(error(key.span, msg));
+            }
+            return py_crossing(value, what, true);
+        }
+        _ => false,
+    };
+    if crosses {
+        return Ok(());
+    }
+    let msg = format!("{what}: `{name}` does not cross into Python");
+    Err(error(t.span, msg))
+}
+
 /// Whether `t` is `list[str]`, the one container that crosses.
 fn is_str_list(t: &TypeExpr) -> bool {
     let [elem] = t.args.as_slice() else {
@@ -202,9 +254,16 @@ fn is_str_list(t: &TypeExpr) -> bool {
 }
 
 /// A stub's `raises` lists `OSError` or `Exception`, each at most once.
-fn stub_raises(raises: &[Ident]) -> Result<()> {
+fn stub_raises(raises: &[Ident], python: bool) -> Result<()> {
     for (i, r) in raises.iter().enumerate() {
-        if !RAISES.contains(&r.name.as_str()) {
+        if python && !PY_RAISES.contains(&r.name.as_str()) {
+            let msg = format!(
+                "a Python stub raises only `PythonError` or `Exception`, not `{}`",
+                r.name
+            );
+            return Err(error(r.span, msg));
+        }
+        if !python && !RAISES.contains(&r.name.as_str()) {
             let msg = format!(
                 "a stub raises only `OSError` or `Exception` (a Rust `io::Error`), not `{}`",
                 r.name

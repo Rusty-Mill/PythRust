@@ -293,6 +293,11 @@ impl Checker {
     /// A top-level def read as a value (D190): its `Callable` type, or
     /// the named error for a def that cannot be one (D189, D191).
     fn function_value(&mut self, name: &str, span: Span) -> Result<Option<Type>> {
+        if self.python_stubs.contains(name) {
+            let msg =
+                format!("`{name}` is a Python function, not a function value yet; call it instead");
+            return Err(error(span, msg));
+        }
         let Some(ty) = self.signature_value(name, span, 0)? else {
             return Ok(None);
         };
@@ -551,6 +556,12 @@ impl Checker {
     }
 
     fn call_name(&mut self, name: &str, at: Span, args: &[Arg], span: Span) -> Result<Type> {
+        if name == crate::ast::PY_IMPORT {
+            for arg in args {
+                self.expr(&arg.value)?;
+            }
+            return Ok(Type::Dyn);
+        }
         if name == crate::ast::CLOSURE {
             return self.closure(args, span);
         }

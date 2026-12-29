@@ -105,6 +105,7 @@ fn runs_unseen(value: &Rvalue) -> bool {
         Rvalue::Call(..)
         | Rvalue::CallValue(..)
         | Rvalue::Rust(..)
+        | Rvalue::Python(..)
         | Rvalue::Submit { .. }
         | Rvalue::TaskResult(_)
         | Rvalue::NextResult(_) => true,

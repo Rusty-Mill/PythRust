@@ -36,7 +36,9 @@ mod tests;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::mem;
 
-use crate::ast::{Block, FuncDef, Module, ParamMode, StmtKind, StubDef, TypeExpr};
+use crate::ast::{
+    Block, ExprKind, FuncDef, Module, ParamMode, Stmt, StmtKind, StubDef, TargetKind, TypeExpr,
+};
 use crate::diag::{DiagKind, Diagnostic, Result, Warning};
 use crate::exc::Classes;
 use crate::span::Span;
@@ -101,6 +103,21 @@ impl Types {
     }
 }
 
+/// The variable `s` binds to a Python module, if it is one's import.
+fn python_module(s: &Stmt) -> Option<&str> {
+    let StmtKind::Assign { target, value } = &s.kind else {
+        return None;
+    };
+    let ExprKind::Call { func, .. } = &value.kind else {
+        return None;
+    };
+    let import = matches!(&func.kind, ExprKind::Name(n) if n == crate::ast::PY_IMPORT);
+    match &target.kind {
+        TargetKind::Name(name) if import => Some(name),
+        _ => None,
+    }
+}
+
 /// Infers types for `module`, or returns the first type error.
 pub fn infer(module: &Module) -> Result<Types> {
     infer_in(module, false)
@@ -133,12 +150,20 @@ fn infer_in(module: &Module, lifted: bool) -> Result<Types> {
     let defs = top_level_defs(module)?;
     let mut c = Checker {
         lifted,
+        python: module.python.is_some(),
+        has_dyn: module.python.is_some(),
         ..Checker::default()
     };
     c.declare_records(module)?;
     c.declare_globals(module, &defs)?;
     c.declare_classes(module, &defs)?;
     c.declare_stubs(&module.stubs, &defs)?;
+    c.declare_stubs(&module.py_stubs, &defs)?;
+    c.python_stubs = module
+        .py_stubs
+        .iter()
+        .map(|f| f.name.name.clone())
+        .collect();
     c.declare_by_ref(&defs);
     for group in scope::groups(&defs, &module.methods()) {
         c.infer_group(&group)?;
@@ -259,6 +284,8 @@ struct Checker {
     /// functions are dotted too (`a.f`, D76), so the dot alone does not
     /// tell a binding.
     stubs: HashSet<String>,
+    /// Those of `stubs` that are Python's (D283).
+    python_stubs: HashSet<String>,
     /// The `enumerate(...)` or `zip(...)` call being checked where it is
     /// consumed directly (D51): anywhere else it is not a value yet.
     consumed: Option<Span>,
@@ -273,6 +300,9 @@ struct Checker {
     written_globals: HashSet<String>,
     /// Whether any annotation writes `dyn`, without which none exists.
     has_dyn: bool,
+    /// Whether the program imports from Python, so that a `dyn` may
+    /// hold a Python object, with attributes and methods (D285).
+    python: bool,
     /// Where a `dyn` converts to a written type (D281).
     checks: HashMap<Span, Type>,
 }
@@ -282,6 +312,13 @@ impl Checker {
         for name in scope::assigned(&module.body) {
             let ty = self.subst.fresh();
             self.globals.insert(name, ty);
+        }
+        // A Python module is a `dyn` from the start, so a function body,
+        // inferred before the import runs, sees its methods.
+        for s in &module.body {
+            if let Some(name) = python_module(s) {
+                self.globals.insert(name.to_string(), Type::Dyn);
+            }
         }
         let annotated = scope::annotated(&module.body);
         self.written_globals = annotated.iter().map(|(n, _)| n.to_string()).collect();
