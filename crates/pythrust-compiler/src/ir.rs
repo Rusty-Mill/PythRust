@@ -166,6 +166,8 @@ pub enum PyOp {
     Import,
     /// The named attribute of the object in the first operand, a `dyn`.
     Attr(String),
+    /// As `Attr`, but kept in Python whatever it is, to be called.
+    Bind(String),
     /// The named method of the first operand's object, on the rest.
     Method(String),
     /// The stubbed function `name` (`module.func`); `raises` when its stub

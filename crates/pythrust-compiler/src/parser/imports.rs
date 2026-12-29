@@ -342,6 +342,10 @@ impl<'a> Parser<'a> {
             span: path.span(),
         };
         if let Some(binding) = self.import_binding(&whole)? {
+            // Python runs a stubbed module at its `import`, as any other.
+            if binding.python && !binding.funcs.is_empty() {
+                stmts.push(import_only(&text, path.span()));
+            }
             return Ok(match binding.funcs.is_empty() {
                 true => Module::Dyn(text),
                 false => Module::Binding(binding),
@@ -444,8 +448,14 @@ impl<'a> Parser<'a> {
                 name.span,
             )]);
         };
+        // A stubbed module found as a package's member runs here too.
+        let runs = matches!(&imported, Imported::Module(Module::Binding(b)) if b.python);
+        let runs = runs && matches!(module, Module::Package(_));
         self.bind_name(&alias.name, imported);
-        Ok(Vec::new())
+        Ok(runs
+            .then(|| import_only(&path, name.span))
+            .into_iter()
+            .collect())
     }
 
     /// `path`, a module or package in the package `p`.
@@ -748,6 +758,12 @@ fn assign(var: &str, value: Expr, span: Span) -> Stmt {
 }
 
 /// The call an unstubbed Python import evaluates (D243).
+/// The statement that imports the Python module `what`, binding nothing.
+fn import_only(what: &str, span: Span) -> Stmt {
+    let kind = StmtKind::Expr(python_import(what, span));
+    Stmt { kind, span }
+}
+
 fn python_import(what: &str, span: Span) -> Expr {
     let expr = |kind| Expr { kind, span };
     let what = Arg {

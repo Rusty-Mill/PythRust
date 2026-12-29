@@ -159,6 +159,11 @@ fn infer_in(module: &Module, lifted: bool) -> Result<Types> {
     c.declare_classes(module, &defs)?;
     c.declare_stubs(&module.stubs, &defs)?;
     c.declare_stubs(&module.py_stubs, &defs)?;
+    c.python_stubs = module
+        .py_stubs
+        .iter()
+        .map(|f| f.name.name.clone())
+        .collect();
     c.declare_by_ref(&defs);
     for group in scope::groups(&defs, &module.methods()) {
         c.infer_group(&group)?;
@@ -279,6 +284,8 @@ struct Checker {
     /// functions are dotted too (`a.f`, D76), so the dot alone does not
     /// tell a binding.
     stubs: HashSet<String>,
+    /// Those of `stubs` that are Python's (D283).
+    python_stubs: HashSet<String>,
     /// The `enumerate(...)` or `zip(...)` call being checked where it is
     /// consumed directly (D51): anywhere else it is not a value yet.
     consumed: Option<Span>,

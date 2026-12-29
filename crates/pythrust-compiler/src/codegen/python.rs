@@ -26,11 +26,13 @@ impl FnGen<'_, '_, '_> {
                 let site = self.site(span)?;
                 self.call_rt_value(Rt::PyImport, &[[module].as_slice(), &site].concat())
             }
-            (PyOp::Attr(name), [object]) => {
+            (PyOp::Attr(name) | PyOp::Bind(name), [object]) => {
                 let object = self.operand(*object);
                 let (name, len) = self.data(name.clone())?;
+                let bind = i64::from(matches!(op, PyOp::Bind(_)));
+                let bind = self.b.ins().iconst(types::I8, bind);
                 let site = self.site(span)?;
-                let args = [[object, name, len].as_slice(), &site].concat();
+                let args = [[object, name, len, bind].as_slice(), &site].concat();
                 self.call_rt_value(Rt::PyAttr, &args)
             }
             (PyOp::Method(name), [object, rest @ ..]) => {

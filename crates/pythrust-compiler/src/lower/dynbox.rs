@@ -99,25 +99,6 @@ impl FnBuilder<'_, '_> {
         Operand::Local(dest)
     }
 
-    /// Faults unless the box `v` holds a Python object, the only kind a
-    /// `dyn` has members of (D280, D285).
-    pub(super) fn require_object(&mut self, v: Operand, member: &str, span: Span) {
-        let tag = self.temp(Ty::Int, Rvalue::Field(v, 1), span);
-        let (object, mut other) = self.tagged(tag, PY_TAG, span);
-        for (ty, name) in DYN_TYPES {
-            self.switch_to(other);
-            let (hit, miss) = self.tagged(tag, dyn_tag(ty).unwrap_or_default(), span);
-            let msg =
-                format!("AttributeError: `.{member}` of a `dyn` holding {name} is not supported");
-            self.switch_to(hit);
-            self.terminate(Term::Fail(runtime(span, &msg)));
-            other = miss;
-        }
-        self.switch_to(other);
-        self.terminate(Term::Fail(runtime(span, "a `dyn` of no known type")));
-        self.switch_to(object);
-    }
-
     /// Branches on `tag == at`, giving the block for each outcome.
     fn tagged(&mut self, tag: Operand, at: i64, span: Span) -> (BlockId, BlockId) {
         let is = self.temp(

@@ -136,9 +136,13 @@ class Helper:
         if op == b"G":
             value = self.handles[request.number("<Q")]
             return self.encode(getattr(value, request.text()), "v")[0]
+        if op == b"B":
+            value = self.handles[request.number("<Q")]
+            return self.handle(getattr(value, request.text()))
         if op == b"M":
             value = self.handles[request.number("<Q")]
-            method = getattr(value, request.text())
+            name = request.text()
+            method = getattr(value, name) if name else value
             return self.encode(method(*self.args(request)), "v")[0]
         if op == b"F":
             module = importlib.import_module(request.text())

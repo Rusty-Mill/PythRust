@@ -1328,12 +1328,17 @@ impl<'a> FnBuilder<'_, 'a> {
         args: &[Arg],
         span: Span,
     ) -> Result<Operand> {
+        let mut what = what;
         let mut ops = Vec::new();
         if let Some(object) = object {
-            let object = self.expr(object)?;
+            let mut object = self.expr(object)?;
             // CPython looks the method up before evaluating arguments.
-            if let PyOp::Method(name) = &what {
-                self.require_object(object, name, span);
+            if let (PyOp::Method(name), false) = (&what, args.is_empty()) {
+                let bind = Rvalue::Python(PyOp::Bind(name.clone()), vec![object]);
+                object = self.temp(Ty::Dyn, bind, span);
+                self.check_raised(span)?;
+                // An empty name calls the object itself.
+                what = PyOp::Method(String::new());
             }
             ops.push(object);
         }

@@ -419,7 +419,8 @@ pub unsafe extern "C" fn pt_py_import(
     dynamic(&Request::Import(module.text()), site)
 }
 
-/// `x.name` of the object in the `dyn` `target` (D285).
+/// `x.name` of the object in the `dyn` `target` (D285); with `bind`, kept
+/// in the helper to be called, whatever it is.
 ///
 /// # Safety
 ///
@@ -429,6 +430,7 @@ pub unsafe extern "C" fn pt_py_attr(
     target: *const PtSeq,
     member: *const u8,
     member_len: usize,
+    bind: u8,
     head: *const u8,
     head_len: usize,
     tail: *const u8,
@@ -440,7 +442,11 @@ pub unsafe extern "C" fn pt_py_attr(
         let member = name(member, member_len);
         (site, member, object(target, member, site))
     };
-    dynamic(&Request::Attr(target.id(), member), site)
+    let request = match bind {
+        0 => Request::Attr(target.id(), member),
+        _ => Request::Bind(target.id(), member),
+    };
+    dynamic(&request, site)
 }
 
 /// `x.name(*args)` of the object in the `dyn` `target` (D285).

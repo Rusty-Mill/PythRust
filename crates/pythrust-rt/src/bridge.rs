@@ -34,6 +34,9 @@ pub enum Wire {
 pub enum Request<'a> {
     Import(&'a str),
     Attr(u64, &'a str),
+    /// As `Attr`, but the result is kept in the helper whatever it is,
+    /// so that it can be called.
+    Bind(u64, &'a str),
     Method(u64, &'a str, &'a [Wire]),
     /// A stubbed function: its module, its name, the description of the
     /// result it must give, and its arguments.
@@ -144,6 +147,11 @@ fn encode(request: &Request<'_>) -> Vec<u8> {
         }
         Request::Attr(handle, name) => {
             out.push(b'G');
+            out.extend(handle.to_le_bytes());
+            blob(&mut out, name.as_bytes());
+        }
+        Request::Bind(handle, name) => {
+            out.push(b'B');
             out.extend(handle.to_le_bytes());
             blob(&mut out, name.as_bytes());
         }

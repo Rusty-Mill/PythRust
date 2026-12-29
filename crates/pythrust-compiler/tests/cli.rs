@@ -1010,6 +1010,7 @@ fn python_crossing_faults_are_not_caught() {
 
 /// `build` of `src`, run, ends as `run` did: same status and streams.
 fn assert_same_built(dir: &Path, name: &str, src: &str, ran: &Output) {
+    build_runtime(Path::new(env!("CARGO_BIN_EXE_pythrust")));
     let built = pythrust("build", dir, name, src);
     assert!(built.status.success(), "{built:?}");
     let exe = dir
@@ -1077,7 +1078,10 @@ fn python_stubs_are_checked() {
 /// Where the built program once differed from `run`: a flush of stdout
 /// keeps the helper, an uncaught exception still shows the object it
 /// holds, arguments are sent as the call finds them, and a scalar `dyn`
-/// has no method before its arguments run.
+/// has no method before its arguments run. And what both must do as
+/// CPython does: a stubbed module runs at its `import`, keywords bind by
+/// name, an object made for a call lives until it, and a method is found
+/// before its arguments run.
 #[test]
 fn a_built_program_uses_python_as_run_does() {
     let tmp = scratch("a_built_program_uses_python_as_run_does");
@@ -1090,6 +1094,9 @@ fn a_built_program_uses_python_as_run_does() {
         "        return f'Made({self.n})'\n",
         "    def two(self, a, b):\n",
         "        return f'{a} {b}'\n",
+        "    def take(self, other):\n",
+        "        return other.n\n",
+        "print('imported')\n",
         "def make(n):\n",
         "    return Made(n)\n",
     );
@@ -1117,11 +1124,36 @@ fn a_built_program_uses_python_as_run_does() {
             "d: dyn = 5\n",
             "d.foo(side())\n",
         ),
+        "print('after')\n",
+        concat!(
+            "o = helpers.make(n=1)\n",
+            "m: int = o.take(helpers.make(2))\n",
+            "print(m)\n",
+        ),
+        concat!(
+            "def side() -> int:\n",
+            "    print('side')\n",
+            "    return 1\n",
+            "o = helpers.make(1)\n",
+            "o.missing(side())\n",
+        ),
     ];
     for (i, body) in cases.iter().enumerate() {
         let name = format!("same{i}");
         let src = format!("import helpers\n{body}");
         let ran = pythrust("run", &dir, &name, &src);
+        assert!(text(&ran.stdout).starts_with("imported\n"), "{ran:?}");
+        assert!(!text(&ran.stderr).contains("KeyError"), "{ran:?}");
         assert_same_built(&dir, &name, &src, &ran);
     }
+}
+
+/// A stubbed function is called, not passed around.
+#[test]
+fn a_python_function_is_not_a_value_yet() {
+    let tmp = scratch("a_python_function_is_not_a_value_yet");
+    let dir = python_project(&tmp, "stubbed", "temper def half(n: int) -> int: ...\n");
+    let out = pythrust("check", &dir, "main", "import helpers\nf = helpers.half\n");
+    let err = text(&out.stderr);
+    assert!(err.contains("`helpers.half` is a Python function"), "{err}");
 }

@@ -719,7 +719,7 @@ impl Rt {
             Rt::FmtStr => (vec![ptr, ptr], Some(ptr)),
             Rt::StrOrd => (vec![ptr], Some(I64)),
             Rt::PyImport => (vec![ptr; 5], Some(ptr)),
-            Rt::PyAttr => (vec![ptr; 7], Some(ptr)),
+            Rt::PyAttr => (vec![ptr, ptr, ptr, I8, ptr, ptr, ptr, ptr], Some(ptr)),
             Rt::PyMethod => (vec![ptr; 8], Some(ptr)),
             Rt::PyCall => (
                 vec![ptr, ptr, ptr, ptr, ptr, I8, ptr, ptr, ptr, ptr],

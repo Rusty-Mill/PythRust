@@ -196,7 +196,21 @@ impl<'m> Interp<'m, '_> {
         args: &'m [Arg],
         span: Span,
     ) -> Exec<'m, Value<'m>> {
-        let args = self.crossing(args)?;
+        // `held` keeps the objects passed alive until Python has them.
+        let held = self.evaluated(args)?;
+        let mut slots: Vec<Option<&(Value<'m>, Span)>> = vec![None; stub.params.len()];
+        for (i, (a, v)) in args.iter().zip(&held).enumerate() {
+            let slot = match &a.name {
+                Some(kw) => stub.params.iter().position(|p| p.name.name == kw.name),
+                None => Some(i),
+            };
+            let Some(slot) = slot.and_then(|k| slots.get_mut(k)) else {
+                let msg = "an argument inference did not bind".to_string();
+                return Err(rt_err(a.value.span, msg).into());
+            };
+            *slot = Some(v);
+        }
+        let args = wired(slots.into_iter().flatten())?;
         let full = stub.name.name.as_str();
         let (module, name) = full.rsplit_once('.').unwrap_or(("builtins", full));
         let returns = match self.types.func(full) {
@@ -240,23 +254,33 @@ impl<'m> Interp<'m, '_> {
             );
             return Err(rt_err(span, msg).into());
         };
-        match args {
-            None => self.dynamic(&Request::Attr(object.id, &name.name), span),
-            Some(args) => {
-                let args = self.crossing(args)?;
-                self.dynamic(&Request::Method(object.id, &name.name, &args), span)
-            }
+        let Some(args) = args else {
+            return self.dynamic(&Request::Attr(object.id, &name.name), span);
+        };
+        if args.is_empty() {
+            return self.dynamic(&Request::Method(object.id, &name.name, &[]), span);
         }
+        // CPython looks the method up before evaluating arguments.
+        let bound = self.dynamic(&Request::Bind(object.id, &name.name), span)?;
+        let Value::PyObj(bound) = &bound else {
+            return Err(rt_err(span, "Python bound no method".to_string()).into());
+        };
+        let held = self.evaluated(args)?;
+        let args = wired(&held)?;
+        self.dynamic(&Request::Method(bound.id, "", &args), span)
     }
 
-    /// Every argument, evaluated and then encoded.
-    fn crossing(&mut self, args: &'m [Arg]) -> Exec<'m, Vec<Wire>> {
-        let mut values = Vec::new();
+    /// Every argument, evaluated in order. They are encoded after the
+    /// last, which may change an earlier list.
+    fn evaluated(&mut self, args: &'m [Arg]) -> Exec<'m, Vec<(Value<'m>, Span)>> {
+        let mut out = Vec::new();
         for arg in args {
-            values.push((self.eval(&arg.value)?, arg.value.span));
+            out.push((self.eval(&arg.value)?, arg.value.span));
         }
-        // Encoded last: a later argument may change an earlier list.
-        let wired = values.iter().map(|(v, span)| wire(v, *span));
-        Ok(wired.collect::<Result<_>>()?)
+        Ok(out)
     }
+}
+
+fn wired<'v, 'm: 'v>(values: impl IntoIterator<Item = &'v (Value<'m>, Span)>) -> Result<Vec<Wire>> {
+    values.into_iter().map(|(v, span)| wire(v, *span)).collect()
 }
