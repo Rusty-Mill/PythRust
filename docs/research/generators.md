@@ -1,6 +1,6 @@
 # Step 7-1: generators
 
-**Status: design note, approved by project-expert as defaults (D297-D300); one question open (Q41, `next`).** Docs only: nothing here is built. Cards 7-2 (#1279), 7-3 (#1280) and 7-4 (#1281) build it. Q8 holds: iterators are never eager lists.
+**Status: design note, approved by project-expert as defaults (D297-D301); one question open (Q41, `next`).** Docs only: nothing here is built. Cards 7-2 (#1279), 7-3 (#1280) and 7-4 (#1281) build it. Q8 holds: iterators are never eager lists.
 
 ## Objective
 
@@ -16,7 +16,7 @@ Spelling: `from collections.abc import Iterator`, the `from` form only, `as` all
 
 The gap list's rule: a suspended frame holds references across `yield`, as a pause point does, so ownership treats it like a task that lives until exhausted. Concretely, with no new mode:
 
-- **At the call.** The body is deferred, so the frame holds every heap parameter the body uses at all, and every captured heap value, from construction: a parameter read only before the first `yield` (`n = len(xs); yield n`) is retained for that first advance just as one read after it. Each is `owned` (A8: kept past the call), so a caller that still uses the list is D3/D4's aliasing question at the call, not a new one, and A8 and the tempered alias checks never treat these as call-scoped reads. A value-type parameter is copied into the frame. (This widens D297's "kept across a `yield`"; the expert records it as an amendment.)
+- **At the call.** The body is deferred, so the frame holds every heap parameter the body uses at all, and every captured heap value, from construction: a parameter read only before the first `yield` (`n = len(xs); yield n`) is retained for that first advance just as one read after it. Each is `owned` (A8: kept past the call), so a caller that still uses the list is the aliasing question grammar.md's D3/D4 (ownership.md) already answer, at the call, not a new one, and A8 and the tempered alias checks never treat these as call-scoped reads. A value-type parameter is copied into the frame. (This widens D297's "kept across a `yield`"; the expert records it as an amendment.)
 - **Changes by the consumer.** Take `for x in xs: yield x` and a consumer that appends to `xs` between steps. Loose code keeps Python's meaning: the generator iterates by index and sees the change, as CPython. Tempered code refuses it, with D4's fix-it `list(xs)` ("tempering never changes meaning": tempered only refuses). Natively the frame holds the list and an index, and each resume takes a `Slot` borrow for one read; no borrow is held across a `yield`, so nothing can be left borrowed by a suspended frame.
 - **Returns.** A generator yields owned items; D3 applies to a yielded parameter alias as to a returned one.
 - **`raises`.** Only the body is deferred. Evaluating the arguments still happens at the call: in `g = gen(int("bad"))` the `ValueError` is raised there, no iterator is constructed, and it counts in the enclosing function's `raises`. Constructing the iterator raises nothing. The def's `raises` is what its body can raise, counted at the consumer's step (`for`, `list(g)`, a reducer) that runs it: a body that yields once and then raises reports the exception at the later advance that reaches the raise, not at construction or at the first successful advance.

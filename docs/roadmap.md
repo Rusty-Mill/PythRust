@@ -307,9 +307,9 @@ Placed beside Nano's post-M6 steps 2-7 (D229); independent of them.
 
 ## Post-M6 step 7: generators
 
-Nano's post-M6 order (2026-11-03), step 7: generators, after ownership has a rule for suspended frames ([research/generators.md](research/generators.md), D297-D300). Never eager (Q8).
+Nano's post-M6 order (2026-11-03), step 7: generators, after ownership has a rule for suspended frames ([research/generators.md](research/generators.md), D297-D301). Never eager (Q8).
 
-- [x] *Design note (#1278, D297-D300):* the suspended-frame ownership rule, `Iterator[T]`, the refused forms, tasks and `pause`, the native plan. Docs only.
+- [x] *Design note (#1278, D297-D301):* the suspended-frame ownership rule, `Iterator[T]`, the refused forms, tasks and `pause`, the native plan. Docs only.
 - [ ] *Generator functions in `run` (#1279):* `yield` in a def, `Iterator[T]`, `yield from` as a statement; consumers are `for`, `list(g)` and the reducers; the D297-D299 named errors beside accepted neighbours; tempered signatures; ownership at the call. Exit: CPython-checked corpus, diagnostics fixtures, SPEC.md's "generators" line moved out of "Out / later".
 - [ ] *Native generators (#1280):* the state-machine transform over the CFG IR, frame object, descriptor arm, `rc::elide` off (D300). Exit: the 7-2 corpus in `NATIVE`, valgrind-clean; a generator held in a cycle is collected.
 - [ ] *Iterators as values (#1281):* `enumerate`, `zip`, `map`, `filter` and `(e for ...)` become `Iterator[T]`, lifting D51, D58, D121 and D123's computed-start limit; `os.walk` with no eager-list deviation. Exit: the "is not a value yet" fixtures become accepted programs.
