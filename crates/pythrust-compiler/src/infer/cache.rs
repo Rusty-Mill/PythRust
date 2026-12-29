@@ -163,7 +163,7 @@ fn implied(
         }
     }
     out.extend(
-        body_uses(f)
+        body_uses(f, 0)
             .into_iter()
             .map(|(n, span)| (format!("{n}.__init__"), span)),
     );
@@ -171,17 +171,20 @@ fn implied(
     out
 }
 
-/// The names `f`'s body reads. A default ran where the `def` stands, so a
+/// The names `f`'s body reads, and those of the defaults of its parameters
+/// from the `supplied`-th on: a default ran where the `def` stands, so a
 /// callee in one is no task edge, but a function value in one (`h=g`) is
-/// called by the task that uses it.
-fn body_uses(f: &FuncDef) -> Vec<(String, Span)> {
+/// called by a task that does not pass that parameter. A function reached
+/// by a call no one counts (`supplied` 0) may use any default.
+fn body_uses(f: &FuncDef, supplied: usize) -> Vec<(String, Span)> {
     let mut bare = f.clone();
     bare.params.iter_mut().for_each(|p| p.default = None);
     let mut out: Vec<(String, Span)> = scope::name_uses(&bare)
         .into_iter()
         .map(|(n, s)| (n.to_string(), s))
         .collect();
-    let defaults = f.params.iter().filter_map(|p| p.default.as_ref());
+    let omitted = f.params.iter().skip(supplied);
+    let defaults = omitted.filter_map(|p| p.default.as_ref());
     out.extend(defaults.flat_map(values));
     out
 }
@@ -289,7 +292,7 @@ fn renders(func: &crate::ast::Expr, own: &HashMap<&str, &FuncDef>) -> bool {
 /// The names an executor's `submit` or `map` call hands to a task: every
 /// name in its arguments but a callee, so a function passed on as a value (`job(g, 1)`)
 /// is reached too. Only a receiver typed as an executor starts a task.
-fn started(e: &Expr, types: &Types) -> Vec<(String, Span)> {
+fn started(e: &Expr, types: &Types) -> Vec<(String, Span, usize)> {
     let ExprKind::Call { func, args } = &e.kind else {
         return Vec::new();
     };
@@ -300,10 +303,17 @@ fn started(e: &Expr, types: &Types) -> Vec<(String, Span)> {
     if !executor || !matches!(attr.name.as_str(), "submit" | "map") {
         return Vec::new();
     }
-    args.iter()
-        .flat_map(|a| values(&a.value))
-        .map(|(n, _)| (n, e.span))
-        .collect()
+    // The task's own function gets the positional arguments after it; any
+    // other function value is called with arguments no one counts here.
+    let supplied = args.iter().skip(1).filter(|a| a.name.is_none()).count();
+    let mut out = Vec::new();
+    for (i, a) in args.iter().enumerate() {
+        match (&a.value.kind, i) {
+            (ExprKind::Name(n), 0) => out.push((n.clone(), e.span, supplied)),
+            _ => out.extend(values(&a.value).into_iter().map(|(n, _)| (n, e.span, 0))),
+        }
+    }
+    out
 }
 
 /// No function a task runs, or reaches by name, calls a cached one.
@@ -316,24 +326,26 @@ fn in_tasks(
 ) -> Result<()> {
     let by_name: HashMap<&str, &FuncDef> =
         defs.iter().map(|f| (f.name.name.as_str(), *f)).collect();
-    let mut todo: Vec<(String, Span)> = defs
+    let mut todo: Vec<(String, Span, usize)> = defs
         .iter()
         .flat_map(|f| scope::exprs(&f.body))
         .flat_map(|e| started(e, types))
         .collect();
     let mut seen = BTreeSet::new();
-    while let Some((name, at)) = todo.pop() {
+    while let Some((name, at, supplied)) = todo.pop() {
         if cached.contains(&name) {
             return Err(error(at, TASK.to_string()));
         }
         let Some(f) = by_name
             .get(name.as_str())
-            .filter(|_| seen.insert(name.clone()))
+            .filter(|_| seen.insert((name.clone(), supplied)))
         else {
             continue;
         };
-        todo.extend(body_uses(f));
-        todo.extend(implied(f, methods, types, &by_name, shown));
+        let uses = body_uses(f, supplied).into_iter();
+        todo.extend(uses.map(|(n, s)| (n, s, 0)));
+        let more = implied(f, methods, types, &by_name, shown);
+        todo.extend(more.into_iter().map(|(n, s)| (n, s, 0)));
     }
     Ok(())
 }
