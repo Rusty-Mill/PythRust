@@ -1,0 +1,12 @@
+# deviation: D269, D20: a float argument is refused; CPython runs it.
+# expect-error: `@cache` arguments must be hashable key types (D20): `x` is `float`
+# expect-exit: 1
+from functools import cache
+
+
+@cache
+def half(x: float) -> float:
+    return x / 2
+
+
+print(half(3.0))

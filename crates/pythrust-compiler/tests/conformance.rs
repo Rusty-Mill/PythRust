@@ -561,6 +561,7 @@ fn run_pythrust(source: &Path) -> Res<Run> {
 const NATIVE: &[&str] = &[
     "static_method",
     "property",
+    "cache",
     "static_method_frozen_mut",
     "listcomp",
     "listcomp_narrow",

@@ -1,0 +1,12 @@
+# deviation: D269: a default on a cached function; CPython runs it.
+# expect-error: a cached function takes only plain positional parameters
+# expect-exit: 1
+from functools import cache
+
+
+@cache
+def add(a: int, b: int = 1) -> int:
+    return a + b
+
+
+print(add(1))

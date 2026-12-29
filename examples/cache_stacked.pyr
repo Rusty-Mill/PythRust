@@ -1,0 +1,13 @@
+# deviation: D269: @cache stacked with another decorator; CPython runs it.
+# expect-error: `@cache` applies only to a top-level function
+# expect-exit: 1
+from functools import cache
+
+
+@cache
+@cache
+def sq(n: int) -> int:
+    return n * n
+
+
+print(sq(3))

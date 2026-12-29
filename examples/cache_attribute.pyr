@@ -1,0 +1,15 @@
+# deviation: D269: function attributes are not supported yet; CPython runs cache_clear.
+# expect-error: `cache_clear` is not supported yet; a function has no attributes
+# expect-exit: 1
+from functools import cache
+
+
+@cache
+def fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+
+print(fib(5))
+fib.cache_clear()

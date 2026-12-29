@@ -14,6 +14,7 @@
 //! of those nodes share a span.
 
 mod builtins;
+mod cache;
 mod classes;
 mod expr;
 mod methods;
@@ -103,6 +104,7 @@ pub fn infer(module: &Module) -> Result<Types> {
 /// the types a first pass found, and inferred again. Every later stage
 /// then sees ordinary calls.
 pub fn infer_program(module: &mut Module) -> Result<Types> {
+    cache::guard(module)?;
     let types = infer(module)?;
     if module.props().is_empty() {
         return Ok(types);

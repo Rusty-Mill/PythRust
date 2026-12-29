@@ -1,0 +1,12 @@
+# deviation: D269: lru_cache is not supported yet; CPython runs it.
+# expect-error: `functools.lru_cache` is not supported yet; use `@cache`
+# expect-exit: 1
+from functools import lru_cache
+
+
+@lru_cache(maxsize=None)
+def fib(n: int) -> int:
+    return n
+
+
+print(fib(3))

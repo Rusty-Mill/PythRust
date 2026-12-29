@@ -1,0 +1,15 @@
+# deviation: D269: @cache() with parentheses is a named error; CPython runs it.
+# expect-error: write `@cache` without parentheses
+# expect-exit: 1
+from functools import cache
+
+
+print("before")
+
+
+@cache()
+def sq(n: int) -> int:
+    return n * n
+
+
+print(sq(3))

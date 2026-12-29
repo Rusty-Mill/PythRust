@@ -124,6 +124,9 @@ impl Parser<'_> {
             return Ok(Deco::Plain);
         }
         let at = self.tok(0).span;
+        if self.cache_at() {
+            return Err(error(at, super::cache::TOP_LEVEL_ONLY));
+        }
         let deco = match &self.tok(1).kind {
             TokenKind::Name(n) if n == "staticmethod" => Some(Deco::Static),
             TokenKind::Name(n) if n == "property" => Some(Deco::Property),

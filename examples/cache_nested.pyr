@@ -1,0 +1,15 @@
+# deviation: D269: @cache on a nested def; CPython runs it.
+# expect-error: `@cache` applies only to a top-level function
+# expect-exit: 1
+from functools import cache
+
+
+def outer(n: int) -> int:
+    @cache
+    def inner(k: int) -> int:
+        return k + 1
+
+    return inner(n)
+
+
+print(outer(2))

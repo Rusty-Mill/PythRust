@@ -1,0 +1,16 @@
+# deviation: D269: @cache on a method; CPython runs it.
+# expect-error: `@cache` applies only to a top-level function
+# expect-exit: 1
+from functools import cache
+
+
+class P:
+    def __init__(self, n: int):
+        self.n = n
+
+    @cache
+    def twice(self, k: int) -> int:
+        return self.n * k
+
+
+print(P(2).twice(3))

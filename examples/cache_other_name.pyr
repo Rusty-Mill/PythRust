@@ -1,0 +1,7 @@
+# deviation: D269: only functools.cache is supported; CPython runs the rest.
+# expect-error: `functools.wraps` is not supported yet
+# expect-exit: 1
+from functools import wraps
+
+
+print(wraps)
