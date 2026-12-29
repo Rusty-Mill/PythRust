@@ -160,6 +160,12 @@ impl<'a> Parser<'a> {
             if let Some(inner) = imported.find(|b| b.python && b.name == path) {
                 return self.binding_func(inner, span);
             }
+            // Or a package on the way to one.
+            let prefix = format!("{path}.");
+            let mut imported = self.imported_bindings.iter();
+            if imported.any(|b| b.python && b.name.starts_with(&prefix)) {
+                return self.package_name(path, span);
+            }
             let msg = format!(
                 "the stub for `{}` has no `{}`; its functions are: {}",
                 binding.name,

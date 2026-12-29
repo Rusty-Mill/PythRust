@@ -701,7 +701,7 @@ impl<'a> Parser<'a> {
 
     /// After a package's name (already consumed at `first`), the path to
     /// a module imported here, then one of its names: `a.b.f`.
-    fn package_name(&mut self, mut path: String, first: Span) -> Result<Expr> {
+    pub(super) fn package_name(&mut self, mut path: String, first: Span) -> Result<Expr> {
         let mut span = first;
         loop {
             if !self.eat(&TokenKind::Dot) {

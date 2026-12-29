@@ -285,7 +285,9 @@ impl Loader<'_> {
         for i in 0..parts.len() {
             let prefix = &parts[..=i];
             let own = self.root.join(format!("{}.pyr", path_of(prefix)));
-            if own.is_file() && !stub_file(&own)? {
+            let init = self.root.join(path_of(prefix)).join("__init__.pyr");
+            // Either is refused below, on the way down.
+            if (own.is_file() && !stub_file(&own)?) || init.exists() {
                 break;
             }
             if !self.python_package(prefix)? {

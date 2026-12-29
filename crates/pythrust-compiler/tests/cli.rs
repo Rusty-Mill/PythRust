@@ -1076,6 +1076,24 @@ fn stubs_in_a_python_package_refuse_what_they_cannot_keep() {
     let out = pythrust("run", &tmp, "aliased", aliased);
     assert_eq!(text(&out.stdout), "1\n", "{out:?}");
 
+    // Through a package on the way to a stubbed module, in either order.
+    fs::create_dir_all(tmp.join("p/sub")).unwrap();
+    fs::write(tmp.join("p/sub/t.py"), "def f() -> int:\n    return 2\n").unwrap();
+    fs::write(tmp.join("p/sub/t.pyr"), "temper def f() -> int: ...\n").unwrap();
+    fs::write(tmp.join("p.pyr"), "temper def g() -> int: ...\n").unwrap();
+    let deep = "import p.sub.t\nimport p\nprint(p.sub.t.f())\n";
+    let out = pythrust("run", &tmp, "deep", deep);
+    assert_eq!(text(&out.stdout), "2\n", "{out:?}");
+    fs::remove_file(tmp.join("p.pyr")).unwrap();
+
+    // An `__init__.pyr` above a deeper package is refused too.
+    fs::create_dir_all(tmp.join("ns/q")).unwrap();
+    fs::write(tmp.join("ns/q/__init__.py"), "").unwrap();
+    fs::write(tmp.join("ns/__init__.pyr"), "temper def g() -> int: ...\n").unwrap();
+    let out = pythrust("check", &tmp, "above", "import ns.q\n");
+    let want = "`__init__.pyr` are not supported yet";
+    assert!(text(&out.stderr).contains(want), "{out:?}");
+
     // A `None` attribute hides the submodule as any other does.
     fs::write(tmp.join("p/__init__.py"), "s = None\n").unwrap();
     let out = pythrust("run", &tmp, "none", "from p import s\n");
