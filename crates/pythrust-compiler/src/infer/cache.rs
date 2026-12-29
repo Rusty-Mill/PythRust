@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use super::scope;
 use super::{error, Type, Types};
 use crate::ast::{
-    cache_body, method_name, Expr, ExprKind, FuncDef, Module, RecordKind, StmtKind, FORMAT,
+    cache_body, method_name, Expr, ExprKind, FuncDef, Module, RecordKind, Stmt, StmtKind, FORMAT,
 };
 use crate::diag::Result;
 use crate::span::Span;
@@ -112,7 +112,14 @@ fn check(module: &Module, defs: &[&FuncDef], types: &Types) -> Result<()> {
             return Err(error(span, msg));
         }
     }
-    in_tasks(defs, &cached, &module.methods(), types, &shown(module))
+    in_tasks(
+        module,
+        defs,
+        &cached,
+        &module.methods(),
+        types,
+        &shown(module),
+    )
 }
 
 /// The record names a value of type `t` holds, itself included.
@@ -247,6 +254,17 @@ fn shown(module: &Module) -> Shown {
     out
 }
 
+/// Whether a type a container holds is one no call site fixes here.
+fn unresolved(t: &Type) -> bool {
+    match t {
+        Type::Var(_) | Type::Dyn => true,
+        Type::Optional(i) | Type::List(i) | Type::Set(i) | Type::View(_, i) => unresolved(i),
+        Type::Dict(k, v) => unresolved(k) || unresolved(v),
+        Type::Tuple(items) => items.iter().any(unresolved),
+        _ => false,
+    }
+}
+
 /// `r` and every record its `repr` reaches through fields.
 fn reached(r: &str, shown: &Shown, out: &mut BTreeSet<String>) {
     if !out.insert(r.to_string()) {
@@ -282,6 +300,10 @@ fn rendered(t: &Type, repr: bool, methods: &BTreeSet<String>, shown: &Shown) -> 
             let mut held = Vec::new();
             records(t, &mut held);
             held.iter().for_each(|r| reached(r, shown, &mut reprs));
+            if unresolved(t) {
+                let reprs = methods.iter().filter(|m| m.ends_with(".__repr__"));
+                out.extend(reprs.cloned());
+            }
         }
     }
     out.extend(reprs.iter().map(|r| method_name(r, "__repr__")));
@@ -299,7 +321,12 @@ fn renders(func: &crate::ast::Expr, own: &HashMap<&str, &FuncDef>) -> bool {
 /// The names an executor's `submit` or `map` call hands to a task: every
 /// name in its arguments but a callee, so a function passed on as a value (`job(g, 1)`)
 /// is reached too. Only a receiver typed as an executor starts a task.
-fn started(e: &Expr, types: &Types) -> Vec<(String, Span, usize)> {
+fn started(
+    e: &Expr,
+    types: &Types,
+    defined: &HashMap<&str, &FuncDef>,
+    valued: &[String],
+) -> Vec<(String, Span, usize)> {
     let ExprKind::Call { func, args } = &e.kind else {
         return Vec::new();
     };
@@ -315,20 +342,49 @@ fn started(e: &Expr, types: &Types) -> Vec<(String, Span, usize)> {
     let supplied = args.iter().skip(1).filter(|a| a.name.is_none()).count();
     let mut out = Vec::new();
     for (i, a) in args.iter().enumerate() {
-        match (&a.value.kind, i) {
-            (ExprKind::Name(n), 0) => out.push((n.clone(), e.span, supplied)),
-            _ => out.extend(
-                values(&a.value, types)
-                    .into_iter()
-                    .map(|(n, _)| (n, e.span, 0)),
-            ),
+        let count = if i == 0 { supplied } else { 0 };
+        for (n, at) in values(&a.value, types) {
+            if defined.contains_key(n.as_str()) {
+                out.push((n, e.span, count));
+            } else if unresolved_function(types.at(at)) {
+                // A local or parameter holding a function: any function the
+                // program uses as a value may be it.
+                out.extend(valued.iter().map(|v| (v.clone(), e.span, 0)));
+            }
         }
     }
     out
 }
 
+/// Whether a name of this type may hold a function no def names here.
+fn unresolved_function(t: Option<&Type>) -> bool {
+    matches!(t, Some(Type::Func(..) | Type::Var(_) | Type::Dyn))
+}
+
+/// The top-level functions `body` uses as values, never called by name.
+fn valued_functions(body: &[Stmt], defined: &HashMap<&str, &FuncDef>) -> Vec<String> {
+    let mut parts = Vec::new();
+    scope::exprs(body).into_iter().for_each(|e| parts.push(e));
+    let callees: HashSet<Span> = parts
+        .iter()
+        .filter_map(|p| match &p.kind {
+            ExprKind::Call { func, .. } => Some(func.span),
+            _ => None,
+        })
+        .collect();
+    parts
+        .into_iter()
+        .filter(|p| !callees.contains(&p.span))
+        .filter_map(|p| match &p.kind {
+            ExprKind::Name(n) if defined.contains_key(n.as_str()) => Some(n.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// No function a task runs, or reaches by name, calls a cached one.
 fn in_tasks(
+    module: &Module,
     defs: &[&FuncDef],
     cached: &BTreeSet<String>,
     methods: &BTreeSet<String>,
@@ -337,10 +393,13 @@ fn in_tasks(
 ) -> Result<()> {
     let by_name: HashMap<&str, &FuncDef> =
         defs.iter().map(|f| (f.name.name.as_str(), *f)).collect();
+    let mut valued = valued_functions(&module.body, &by_name);
+    defs.iter()
+        .for_each(|f| valued.extend(valued_functions(&f.body, &by_name)));
     let mut todo: Vec<(String, Span, usize)> = defs
         .iter()
         .flat_map(|f| scope::exprs(&f.body))
-        .flat_map(|e| started(e, types))
+        .flat_map(|e| started(e, types, &by_name, &valued))
         .collect();
     let mut seen = BTreeSet::new();
     while let Some((name, at, supplied)) = todo.pop() {
