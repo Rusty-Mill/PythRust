@@ -135,7 +135,12 @@ fn records(t: &Type, out: &mut Vec<String>) {
 /// field that holds a record `P` runs `P.__str__` and `P.__repr__`. A
 /// field read, a member of another record of the same name, or a record
 /// merely held is no edge.
-fn implied(f: &FuncDef, methods: &BTreeSet<String>, types: &Types) -> Vec<(String, Span)> {
+fn implied(
+    f: &FuncDef,
+    methods: &BTreeSet<String>,
+    types: &Types,
+    own: &HashMap<&str, &FuncDef>,
+) -> Vec<(String, Span)> {
     let mut out = Vec::new();
     for e in scope::exprs(&f.body) {
         match &e.kind {
@@ -144,7 +149,7 @@ fn implied(f: &FuncDef, methods: &BTreeSet<String>, types: &Types) -> Vec<(Strin
                     out.push((method_name(r, &attr.name), e.span));
                 }
             }
-            ExprKind::Call { func, args } if renders(func) => {
+            ExprKind::Call { func, args } if renders(func, own) => {
                 let mut held = Vec::new();
                 let held_types = args.iter().filter_map(|a| types.at(a.value.span));
                 held_types.for_each(|t| records(t, &mut held));
@@ -176,9 +181,12 @@ fn body_uses(f: &FuncDef) -> Vec<(String, Span)> {
         .collect()
 }
 
-/// Whether `func` names a builtin that renders its arguments.
-fn renders(func: &crate::ast::Expr) -> bool {
-    matches!(&func.kind, ExprKind::Name(n) if matches!(n.as_str(), "print" | "str" | "repr") || n == FORMAT)
+/// Whether `func` names a builtin that renders its arguments; a function
+/// the module defines under that name wins, as in `call_name`.
+fn renders(func: &crate::ast::Expr, own: &HashMap<&str, &FuncDef>) -> bool {
+    matches!(&func.kind, ExprKind::Name(n)
+        if (matches!(n.as_str(), "print" | "str" | "repr") && !own.contains_key(n.as_str()))
+            || n == FORMAT)
 }
 
 /// No function a task runs, or reaches by name, calls a cached one.
@@ -207,7 +215,7 @@ fn in_tasks(
             continue;
         };
         todo.extend(body_uses(f));
-        todo.extend(implied(f, methods, types));
+        todo.extend(implied(f, methods, types, &by_name));
     }
     Ok(())
 }

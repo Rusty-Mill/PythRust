@@ -563,6 +563,7 @@ const NATIVE: &[&str] = &[
     "property",
     "cache",
     "cache_task_field",
+    "cache_task_shadow",
     "static_method_frozen_mut",
     "listcomp",
     "listcomp_narrow",
