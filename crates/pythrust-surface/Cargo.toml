@@ -1,0 +1,12 @@
+[package]
+name = "pythrust-surface"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+arboard = { version = "3", default-features = false }
+minifb = "0.28"
+fontdue = "0.9"
+
+[workspace]

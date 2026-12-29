@@ -1306,3 +1306,117 @@ fn a_module_in_a_binding_directory_is_refused() {
     let fine = "import digits\n\nprint(digits.digits(123))\n";
     assert_eq!(stdout(build(&dir, fine, &[("digits", &digits)])), "3\n");
 }
+
+#[test]
+fn bundled_ui_checks_without_cargo_and_respects_local_modules() {
+    let dir = scratch("bundled-ui");
+    let main = dir.join("main.pyr");
+    fs::write(
+        &main,
+        "from ui import Button\nprint(Button(\"Run\", \"run\").message)\n",
+    )
+    .unwrap();
+    let check = pythrust()
+        .arg("check")
+        .arg(&main)
+        .env("CARGO", dir.join("missing"))
+        .output()
+        .unwrap();
+    assert!(check.status.success(), "{}", text(&check.stderr));
+    assert!(!dir.join(".pythrust").exists());
+    fs::write(dir.join("ui.pyr"), "def local():\n    return 42\n").unwrap();
+    fs::write(&main, "import ui\nprint(ui.local())\n").unwrap();
+    let run = pythrust().arg("run").arg(&main).output().unwrap();
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert_eq!(text(&run.stdout), "42\n");
+}
+
+#[test]
+fn bundled_ui_rejects_private_surface_collision() {
+    let dir = scratch("ui-conflict");
+    let main = dir.join("main.pyr");
+    fs::write(&main, "import ui\nimport _pythrust_surface\n").unwrap();
+    let check = pythrust().arg("check").arg(&main).output().unwrap();
+    assert!(!check.status.success());
+    assert!(text(&check.stderr).contains("private to the bundled ui"));
+}
+
+#[test]
+fn ui_with_a_project_binding_uses_the_mixed_lock() {
+    let dir = scratch("mixed-ui-lock");
+    let digits = binding(&dir, "digits", "", false);
+    fs::write(
+        dir.join("pythrust.toml"),
+        manifest(&dir, &[("digits", &digits)]),
+    )
+    .unwrap();
+    fs::write(dir.join("main.pyr"),"import ui\nimport digits\nprint(ui.Button(\"Save\", \"save\").message, digits.digits(124))\n").unwrap();
+    let before = build_only(&dir, "main.pyr");
+    assert!(failed(&before).contains("pythrust lock --ui"));
+    for args in [&["lock", "--ui"][..], &["lock", "--ui", "--check"][..]] {
+        let out = pythrust().current_dir(&*dir).args(args).output().unwrap();
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    }
+    let build = build_only(&dir, "main.pyr");
+    assert!(build.status.success(), "{}", text(&build.stderr));
+    let ran = Command::new(
+        dir.join("main")
+            .with_extension(std::env::consts::EXE_EXTENSION),
+    )
+    .output()
+    .unwrap();
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(text(&ran.stdout), "save 3\n");
+}
+
+#[test]
+fn ui_state_runs_without_a_display_or_cargo() {
+    let dir = scratch("ui-state");
+    let main = dir.join("main.pyr");
+    fs::write(&main,"from ui import TextBox\nbox = TextBox(\"test\", False)\nbox.focused = True\nbox.update(\"Ctrl+A\")\nbox.update(\"text:ok\")\nprint(box.text)\n").unwrap();
+    let out = pythrust()
+        .arg("run")
+        .arg(&main)
+        .env("CARGO", dir.join("missing"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "ok\n");
+    assert!(!dir.join(".pythrust").exists());
+}
+
+#[test]
+fn bundled_ui_examples_and_headless_regressions() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for file in [
+        "apps/logsum/desktop.pyr",
+        "examples/native-ui/counter.pyr",
+        "examples/native-ui/controls.pyr",
+        "examples/native-ui/workspace.pyr",
+    ] {
+        let out = pythrust()
+            .current_dir(&root)
+            .args(["check", file])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{file}: {}", text(&out.stderr));
+    }
+    let out = pythrust()
+        .current_dir(root)
+        .args(["run", "apps/ui_test.pyr"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "UI tests passed\n");
+}
+
+#[test]
+fn ui_start_reports_invalid_sizes_as_catchable_errors() {
+    let dir = scratch("ui-size");
+    let main = dir.join("main.pyr");
+    let src = "import ui\ntry:\n    ui.open_window(\"Too small\", 0, 100)\nexcept OSError:\n    print(\"caught\")\n";
+    fs::write(&main, src).unwrap();
+    let out = pythrust().arg("run").arg(main).output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "caught\n");
+}

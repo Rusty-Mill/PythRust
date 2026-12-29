@@ -89,4 +89,5 @@ temper def main() -> None raises OSError, UnicodeDecodeError:
     print(f"skipped {skipped}")
 
 
-main()
+if __name__ == "__main__":
+    main()

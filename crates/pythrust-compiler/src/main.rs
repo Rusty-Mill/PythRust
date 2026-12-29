@@ -19,6 +19,7 @@ mod modules;
 mod project;
 mod rt;
 mod sources;
+mod ui;
 
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -35,7 +36,7 @@ use pythrust_compiler::{
 use sources::Sources;
 
 const USAGE: &str =
-    "usage: pythrust <check|build> <file> | pythrust run <file> [arg ...] | pythrust lock [--check]";
+    "usage: pythrust <check|build> <file> | pythrust run <file> [arg ...] | pythrust lock [--ui] [--check] | pythrust workbench [file.pyr|file.md]";
 
 /// The runtime library every native program links against. Found next
 /// to this executable, where `cargo build` puts it, unless overridden.
@@ -115,7 +116,7 @@ enum Command {
 enum Request<'a> {
     /// `pythrust lock`: resolve the project's Rust dependencies into
     /// `pythrust.lock`; with `--check`, only say whether it matches.
-    Lock { check: bool },
+    Lock { check: bool, ui: bool },
     /// A command over one program.
     Program(Invocation<'a>),
 }
@@ -142,9 +143,15 @@ fn main() -> ExitCode {
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
+    if args.first().is_some_and(|arg| arg == "workbench") {
+        return ui::workbench(&args[1..]).unwrap_or_else(|message| {
+            eprintln!("{message}");
+            ExitCode::FAILURE
+        });
+    }
     let inv = match parse_args(&args) {
         Ok(Request::Program(inv)) => inv,
-        Ok(Request::Lock { check }) => return lock(check),
+        Ok(Request::Lock { check, ui }) => return lock(check, ui),
         Err(message) => {
             eprintln!("{message}\n{USAGE}");
             return ExitCode::from(2);
@@ -164,7 +171,7 @@ fn main() -> ExitCode {
         let project = project::bindings(&root, &graph, &sources)?;
         Ok((graph, project))
     });
-    let (graph, project) = match loaded {
+    let (mut graph, project) = match loaded {
         Ok(loaded) => loaded,
         Err(message) => {
             eprint!("{message}");
@@ -181,6 +188,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(import) = &project.ui {
+        if let Err(message) = ui::include(&mut graph, import, &mut sources, &mut rust) {
+            eprint!("{message}");
+            return ExitCode::FAILURE;
+        }
+    }
     match python_bindings(&graph, &project.python) {
         Ok(python) => rust.extend(python),
         Err(diag) => {
@@ -201,7 +214,9 @@ fn main() -> ExitCode {
     match inv.command {
         Command::Check => ExitCode::SUCCESS,
         Command::Build => build(&sources, &module, &types, &project),
-        Command::Run if !module.stubs.is_empty() => {
+        Command::Run
+            if !module.stubs.is_empty() && (project.ui.is_none() || !project.crates.is_empty()) =>
+        {
             eprintln!("pythrust: {}", stdlib::RUST_RUN_GAP);
             ExitCode::FAILURE
         }
@@ -209,20 +224,30 @@ fn main() -> ExitCode {
             let argv: Vec<String> = std::iter::once(path.to_string())
                 .chain(inv.rest.iter().cloned())
                 .collect();
-            run(&sources, &module, &types, &argv)
+            run(
+                &sources,
+                &module,
+                &types,
+                &argv,
+                if project.ui.is_some() {
+                    interp::Host::Ui
+                } else {
+                    interp::Host::Plain
+                },
+            )
         }
     }
 }
 
 /// `pythrust lock`: writes the lock of the project above the current
 /// directory, or with `check` says whether it matches.
-fn lock(check: bool) -> ExitCode {
+fn lock(check: bool, ui: bool) -> ExitCode {
     let locked = project::here().and_then(|found| {
         eprintln!("pythrust: using {}", found.path.display());
         if check {
-            lockfile::check(&found)
+            lockfile::check(&found, ui)
         } else {
-            lockfile::lock(&found)
+            lockfile::lock(&found, ui)
         }
     });
     match locked {
@@ -243,11 +268,17 @@ fn lock(check: bool) -> ExitCode {
 
 /// `pythrust run`: interprets the checked `module` with `argv` as
 /// `sys.argv`.
-fn run(sources: &Sources, module: &Module, types: &Types, argv: &[String]) -> ExitCode {
+fn run(
+    sources: &Sources,
+    module: &Module,
+    types: &Types,
+    argv: &[String],
+    host: interp::Host,
+) -> ExitCode {
     // Buffered for speed; flushed before any diagnostic so output already
     // printed precedes the error, as in CPython.
     let mut out = BufWriter::new(std::io::stdout());
-    let result = interp::run_status(module, types, argv, &mut out)
+    let result = interp::run_host(module, types, argv, &mut out, host)
         .and_then(|status| flush(&mut out).map(|()| status));
     match result {
         // The whole status goes to the OS (Windows keeps more than 8 bits,
@@ -264,13 +295,17 @@ fn run(sources: &Sources, module: &Module, types: &Types, argv: &[String]) -> Ex
     }
 }
 
-/// The arguments after `lock`: none, or `--check`.
+/// The UI flag adds the compiler's bundled surface to a mixed project.
 fn lock_args(more: &[String]) -> Result<Request<'_>, String> {
-    match more {
-        [] => Ok(Request::Lock { check: false }),
-        [flag] if flag == "--check" => Ok(Request::Lock { check: true }),
-        _ => Err("`lock` takes only `--check`".to_string()),
+    let (mut check, mut ui) = (false, false);
+    for flag in more {
+        match flag.as_str() {
+            "--ui" if !ui => ui = true,
+            "--check" if !check => check = true,
+            _ => return Err("`lock` takes `--ui` and `--check` at most once".to_string()),
+        }
     }
+    Ok(Request::Lock { check, ui })
 }
 
 /// Parses `lock [--check]`, `<check|build> <file>` or `run <file> [arg ...]`: the
@@ -395,14 +430,15 @@ fn native(
         }
     };
     let object = compile(sources, module, types).map_err(|d| render(&d))?;
-    let runtime = match (shims, &project.manifest) {
-        (None, _) => plain_runtime()?,
-        (Some(lib), Some(found)) => {
-            cargo::build(&lib, &called(module, &project.crates)?, &out, found)?
-        }
-        (Some(_), None) => {
-            return Err("pythrust: internal error: Rust bindings without a manifest\n".to_string())
-        }
+    let runtime = match shims {
+        None => plain_runtime()?,
+        Some(lib) => cargo::build(
+            &lib,
+            &called(module, &project.crates)?,
+            &out,
+            project.manifest.as_ref(),
+            project.ui.is_some(),
+        )?,
     };
     link(&out, &object, &runtime)
 }
@@ -754,16 +790,22 @@ mod tests {
     fn parse_args_takes_lock_alone() {
         assert_eq!(
             parse_args(&args(&["lock"])),
-            Ok(Request::Lock { check: false })
+            Ok(Request::Lock {
+                check: false,
+                ui: false
+            })
         );
         assert_eq!(
             parse_args(&args(&["lock", "--check"])),
-            Ok(Request::Lock { check: true })
+            Ok(Request::Lock {
+                check: true,
+                ui: false
+            })
         );
         for bad in [&["lock", "a.pyr"][..], &["lock", "--check", "--check"]] {
             assert_eq!(
                 parse_args(&args(bad)),
-                Err("`lock` takes only `--check`".to_string())
+                Err("`lock` takes `--ui` and `--check` at most once".to_string())
             );
         }
     }

@@ -1,0 +1,163 @@
+import sys
+import ui
+from logsum.logsum import summarize
+
+
+def report(path, key, measure="ms"):
+    count: dict[str, int] = {}
+    total: dict[str, int] = {}
+    low: dict[str, int] = {}
+    high: dict[str, int] = {}
+    skipped = summarize(path, key, measure, count, total, low, high)
+    rows: list[list[str]] = []
+    for name in sorted(count):
+        mean = total[name] / count[name]
+        rows.append([name, str(count[name]), str(total[name]), str(low[name]), str(high[name]), f"{mean:.2f}"])
+    return rows, skipped
+
+
+class Report:
+    def __init__(self, path: str):
+        self.path = path
+        self.key = "service"
+        self.measure = "ms"
+        self.rows: list[list[str]] = []
+        self.skipped = 0
+        self.error = ""
+        self.update("reload")
+
+    def update(self, message):
+        if message != "reload":
+            if message == self.key or message not in ["service", "status"]:
+                return False
+            self.key = message
+        self.error = ""
+        self.rows = []
+        self.skipped = 0
+        try:
+            rows, skipped = report(self.path, self.key, self.measure)
+            self.rows = rows
+            self.skipped = skipped
+            if skipped < 0:
+                self.error = f"Missing {self.key} or {self.measure} column"
+            elif len(rows) == 0:
+                self.error = "No valid rows"
+        except OSError:
+            self.error = "Cannot read file. Check the path and reload."
+        except UnicodeDecodeError:
+            self.error = "Cannot decode file. Save as UTF-8 and reload."
+        return True
+
+
+def filtered(rows: list[list[str]], query: str):
+    if query.strip() == "":
+        return rows
+    needle = query.strip().lower()
+    return [entry for entry in rows if needle in entry[0].lower()]
+
+
+def main():
+    path = "apps/logsum/fixtures/requests.csv"
+    if len(sys.argv) > 1:
+        path = sys.argv[1]
+    model = Report(path)
+    actions = ui.Actions(24, 108, 112, [
+        ui.Button("Service", "service"),
+        ui.Button("Status", "status"),
+        ui.Button("Reload", "reload"),
+    ])
+    search = ui.TextBox("", False)
+    measure = ui.CheckBox("Measure status codes", False)
+    table = ui.Table(24, 174, [220, 90, 100, 90, 90, 112], 7)
+    window = ui.Window("Logsum  /  PythRust", 922, 580)
+    window.show()
+    focus = 0
+    rows = model.rows
+    while True:
+        w = window.width
+        h = window.height
+        ui.background(w, h)
+        if w < 720 or h < 356:
+            ui.label(16, 24, w - 32, "Enlarge this window to at least 720 x 356")
+            small = window.event(-1)
+            if small == "close" or small == "Escape":
+                break
+            continue
+        ui.panel(0, 0, w, 64, 1780523)
+        ui.caption(24, 12, 140, 25, 12646296, "Logsum")
+        ui.caption(160, 22, w - 188, 15, 14478562, path)
+        actions.buttons.focused = focus < 3
+        if focus < 3:
+            actions.buttons.focus = focus
+        search.focused = focus == 3
+        measure.focused = focus == 4
+        ui.caption(24, 78, 304, 14, 4150350, "GROUP BY")
+        actions.draw(model.key)
+        ui.caption(396, 78, 200, 14, 4150350, "FILTER GROUPS")
+        search.place(396, 108, w - 420, 36)
+        search.draw()
+        table.visible = max(1, (h - 296) // 38)
+        table.widths = [w - 530, 84, 110, 92, 92, 104]
+        ui.panel(24, 166, w - 48, 36, 14346461)
+        table.draw([model.key, "Rows", "Sum", "Min", "Max", "Mean"], rows)
+        count = len(rows)
+        if model.error != "":
+            ui.label(34, 216, w - 68, model.error)
+        elif count == 0:
+            ui.label(34, 216, w - 68, "No matching groups. Clear the filter to see all rows.")
+        else:
+            end = min(table.offset + table.visible, count)
+            ui.label(24, h - 80, w - 262, f"Groups {table.offset + 1}–{end} of {count}    /    {model.skipped} skipped    /    {model.measure}")
+        measure.draw(w - 222, h - 78, 198)
+        ui.caption(24, h - 37, w - 48, 14, 4150350, "Tab   Focus      Enter   Select      Ctrl+F   Filter      Up / Down   Scroll      Esc   Clear or exit")
+        event = window.event(-1)
+        if event == "close":
+            break
+        if event == "Escape":
+            if search.text == "":
+                break
+            search = ui.TextBox("", False)
+            rows = model.rows
+            table.offset = 0
+            continue
+        if event == "Tab":
+            focus = (focus + 1) % 5
+            continue
+        if event == "BackTab":
+            focus = (focus + 4) % 5
+            continue
+        if event == "Ctrl+F":
+            focus = 3
+            search.anchor = 0
+            search.select(len(search.text), True)
+            continue
+        pointer = event.startswith("down ") or event.startswith("up ") or event == "blur"
+        message = ""
+        before = search.text
+        if pointer or focus < 3:
+            message = actions.update(event)
+            if focus < 3 or actions.buttons.pressed >= 0:
+                focus = actions.buttons.focus
+        if pointer or focus == 3:
+            search.update(event)
+            if search.focused:
+                focus = 3
+        if pointer or focus == 4:
+            changed = measure.update(event)
+            if measure.focused:
+                focus = 4
+            if changed:
+                model.measure = "ms"
+                if measure.checked:
+                    model.measure = "status"
+                message = "reload"
+        if model.update(message) or search.text != before:
+            rows = filtered(model.rows, search.text)
+            table.offset = 0
+        elif focus != 3 or event.startswith("Wheel"):
+            table.update(event, len(rows))
+    window.close()
+
+
+if __name__ == "__main__":
+    main()

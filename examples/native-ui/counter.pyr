@@ -1,0 +1,33 @@
+# A standalone window with no project manifest.
+import ui
+
+
+def main():
+    actions = ui.Actions(24, 104, 104, [
+        ui.Button("Subtract", "less"),
+        ui.Button("Reset", "reset"),
+        ui.Button("Add", "more"),
+    ])
+    count = 0
+    window = ui.Window("Counter  /  PythRust", 376, 200)
+    window.show()
+    while True:
+        ui.background(window.width, window.height)
+        ui.label(24, 12, 328, "PythRust   /   Counter")
+        ui.heading(24, 44, 328, f"Count: {count}")
+        actions.draw("")
+        ui.label(24, 156, 328, "Tab to focus    Enter to select    Esc to exit")
+        event = window.event(-1)
+        if event == "Escape" or event == "close":
+            break
+        message = actions.update(event)
+        if message == "less":
+            count -= 1
+        elif message == "more":
+            count += 1
+        elif message == "reset":
+            count = 0
+    window.close()
+
+
+main()

@@ -1,0 +1,495 @@
+# Run through either backend. No window or display is required.
+import ui
+from logsum.desktop import report, Report, filtered
+
+
+def expect(actual, expected):
+    if actual != expected:
+        raise ValueError(f"expected {expected}, got {actual}")
+
+
+def test():
+    buttons = ui.Buttons(10, 20, 80, ["One", "Two"])
+    expect(buttons.hit(9, 20), -1)
+    expect(buttons.hit(10, 20), 0)
+    expect(buttons.hit(89, 55), 0)
+    expect(buttons.hit(90, 55), -1)
+    expect(buttons.hit(98, 20), 1)
+    expect(buttons.hit(98, 56), -1)
+    expect(buttons.update("BackTab"), -1)
+    expect(buttons.update("Enter"), 1)
+    expect(buttons.update("Tab"), -1)
+    expect(buttons.update("Space"), 0)
+    expect(buttons.update("down 99 22"), -1)
+    expect(buttons.update("up 12 22"), -1)
+    expect(buttons.update("up 99 22"), -1)
+    expect(buttons.update("down 99 22"), -1)
+    expect(buttons.update("up 99 22"), 1)
+    rows, skipped = report("apps/logsum/fixtures/requests.csv", "status")
+    expect(skipped, 2)
+    expect(len(rows), 3)
+    if rows[2][0] != "500" or rows[2][5] != "450.00":
+        raise ValueError("incorrect status summary")
+    actions = ui.Actions(10, 20, 80, [ui.Button("By status", "status"), ui.Button("Read again", "reload")])
+    if actions.update("Tab") != "" or actions.update("Space") != "reload":
+        raise ValueError("keyboard action")
+    actions.update("down 15 25")
+    if actions.update("up 15 25") != "status":
+        raise ValueError("pointer action")
+    if actions.update("Enter") != "status":
+        raise ValueError("focus lost")
+    table = ui.Table(0, 0, [100], 3)
+    table.update("Up", 8)
+    expect(table.offset, 0)
+    table.update("PageDown", 8)
+    expect(table.offset, 3)
+    table.update("End", 8)
+    expect(table.offset, 5)
+    table.update("Down", 8)
+    expect(table.offset, 5)
+    table.update("PageUp", 8)
+    expect(table.offset, 2)
+    table.update("", 1)
+    expect(table.offset, 0)
+    model = Report("apps/logsum/fixtures/requests.csv")
+    expect(len(model.rows), 4)
+    if model.update("") or model.update("service"):
+        raise ValueError("unexpected reload")
+    model.update("status")
+    expect(len(model.rows), 3)
+    model.path = "apps/logsum/fixtures/missing-file.csv"
+    model.update("reload")
+    expect(len(model.rows), 0)
+    if model.error == "":
+        raise ValueError("missing file should show an error")
+    model.path = "apps/logsum/fixtures/requests.csv"
+    model.update("reload")
+    if model.error != "" or model.key != "status":
+        raise ValueError("reload should recover without changing grouping")
+    expect(len(model.rows), 3)
+    expect(len(filtered(model.rows, "50")), 1)
+    model.update("service")
+    expect(len(filtered(model.rows, "API")), 1)
+    model.measure = "status"
+    model.update("reload")
+    expect(model.skipped, 0)
+    edit = ui.TextBox("ab\n東京", True)
+    edit.focused = True
+    edit.update("End")
+    edit.update("text:c")
+    edit.update("Down")
+    edit.update("Shift+Left")
+    edit.update("text:X")
+    if edit.text != "abc\n東X":
+        raise ValueError("Unicode selection replacement")
+    edit.update("Ctrl+Z")
+    if edit.text != "abc\n東京":
+        raise ValueError("undo")
+    edit.update("Ctrl+Y")
+    if edit.text != "abc\n東X":
+        raise ValueError("redo")
+    edit.update("Ctrl+A")
+    edit.update("Backspace")
+    edit.update("text:Z")
+    edit.update("Enter")
+    edit.update("Tab")
+    if edit.text != "Z\n    ":
+        raise ValueError("editor indentation")
+    edit.update("Ctrl+Home")
+    edit.update("Delete")
+    edit.update("Ctrl+End")
+    edit.update("Backspace")
+    if edit.text != "\n   ":
+        raise ValueError("editor deletion")
+    field = ui.TextBox("", False)
+    field.place(0, 0, 120, 36)
+    field.update("down 10 10")
+    field.replace("a\r\nb")
+    field.update("Enter")
+    if field.text != "a b":
+        raise ValueError("single-line input")
+    check = ui.CheckBox("Status", False)
+    check.focused = True
+    if not check.update("Space") or not check.checked:
+        raise ValueError("checkbox")
+    check.update("down 2 2")
+    check.update("blur")
+    if check.update("up 2 2"):
+        raise ValueError("blur should cancel click")
+    layout = ui.Stack(10, 20, 96, 200, 8, False)
+    x, y, w, h = layout.take(32)
+    expect(x, 10)
+    expect(layout.x, 50)
+    expect(layout.width, 56)
+    view = ui.LogView("ready")
+    view.count = 100
+    view.rows = 9
+    view.update("End")
+    expect(view.offset, 91)
+    selector = ui.Choice(["One", "Two"], 0)
+    selector.focused = True
+    selector.update("Enter")
+    selector.update("Down")
+    selector.update("Escape")
+    expect(selector.selected, 0)
+    selector.update("Down")
+    expect(selector.selected, 1)
+    slider = ui.Slider(10, 3)
+    slider.update("down 8 4")
+    slider.update("drag 200 4")
+    slider.update("up 200 4")
+    expect(slider.value, 10)
+    slider.update("Left")
+    expect(slider.value, 9)
+    slider.update("Home")
+    expect(slider.value, 0)
+    field.update("down 10 10")
+    field.update("drag 30 10")
+    field.update("up 30 10")
+    expect(field.cursor, 2)
+    expect(field.anchor, 0)
+    buttons.disabled = 1
+    expect(buttons.update("Enter"), -1)
+    expect(buttons.update("down 99 22"), -1)
+    expect(buttons.update("up 99 22"), -1)
+    # With no surface open, clipboard reads and writes must fail safely.
+    edit.update("Ctrl+A")
+    before = edit.text
+    for shortcut in ["Ctrl+X", "Ctrl+V", "Ctrl+C"]:
+        edit.update(shortcut)
+        if edit.text != before or edit.notice != "Clipboard unavailable":
+            raise ValueError("clipboard failure changed selection")
+    chunk = "0123456789abcde\n"
+    for i in range(12):
+        chunk = chunk + chunk
+    edit.replace(chunk)
+    edit.place(0, 0, 300, 212)
+    expect(edit.top, 4087)
+    edit.update("WheelUp")
+    expect(edit.top, 4084)
+    edit.update("PageUp")
+    expect(edit.cursor, 4086 * 16)
+    edit.update("Ctrl+End")
+    edit.place(0, 0, 600, 412)
+    expect(edit.top, 4077)
+    edit.update("Ctrl+Z")
+    if edit.text != before:
+        raise ValueError("large undo")
+    edit.update("Ctrl+Y")
+    if edit.text != chunk:
+        raise ValueError("large redo")
+    huge = chunk
+    for i in range(4):
+        huge = huge + huge
+    edit.update("Ctrl+A")
+    edit.replace(huge + "x")
+    if edit.text != chunk or edit.notice != "Text limit reached":
+        raise ValueError("oversized paste overwrote selection")
+    split = ui.Split(500)
+    split.place(10, 20, 616, 400, False, 120)
+    expect(split.first, 300)
+    split.update("down 318 50")
+    split.update("drag 700 50")
+    expect(split.first, 480)
+    split.update("blur")
+    split.update("drag 120 50")
+    expect(split.first, 480)
+    split.place(10, 20, 616, 416, True, 100)
+    expect(split.first, 300)
+    split.update("down 90 327")
+    split.update("drag 90 32")
+    expect(split.first, 100)
+    split.update("up 90 32")
+    sx, sy, sw, sh = split.pane(1)
+    expect(sx, 10)
+    expect(sy, 136)
+    expect(sw, 616)
+    expect(sh, 300)
+    pair: ui.PanePair = ui.PanePair(False)
+    pair.place(20, 50, 616, 240)
+    px, py, pw, ph = pair.pane(1)
+    if px != 336 or py != 50 or pw != 300 or ph != 240:
+        raise ValueError("terminal pair geometry")
+    if pair.update("down 22 80") != "focus" or pair.active != 0:
+        raise ValueError("click did not focus first pane")
+    if pair.update("down 325 100") != "layout" or pair.update("drag 405 100") != "layout":
+        raise ValueError("pair divider capture")
+    pair.update("up 405 100")
+    ratio = pair.divider.ratio
+    pair.update("zoom")
+    if pair.visible(1) or not pair.visible(0):
+        raise ValueError("zoom should hide the secondary pane")
+    pair.update("F12")
+    pair.update("zoom")
+    pair.place(20, 50, 210, 128)
+    if pair.visible(0) or not pair.visible(1):
+        raise ValueError("compact layout dropped the active pane")
+    pair.stacked = True
+    pair.place(20, 50, 210, 316)
+    if not pair.visible(0) or pair.divider.ratio != ratio or pair.divider.dragging:
+        raise ValueError("stacked pair lost its divider")
+    term = ui.TerminalView()
+    tiled: ui.PaneTree = ui.PaneTree("0 1 2 cols:500 rows:500", 2)
+    tiled.place(10, 20, 616, 416)
+    lx, ly, lw, lh = tiled.pane(2)
+    if lx != 326 or ly != 236 or lw != 300 or lh != 200:
+        raise ValueError("nested layout")
+    if tiled.update("F12") != "focus" or tiled.active != 0:
+        raise ValueError("nested focus order")
+    if tiled.update("down 15 250") != "focus" or tiled.active != 1:
+        raise ValueError("nested hit test")
+    if tiled.describe(2, -1, False) != "0 1 rows:500":
+        raise ValueError("remove leaf and collapse split")
+    if tiled.describe(-1, 3, True) != "0 1 3 rows:500 2 cols:500 rows:500":
+        raise ValueError("split current leaf")
+    tiled.update("down 314 260")
+    tiled.update("drag 360 260")
+    tiled.update("up 360 260")
+    if tiled.describe(-1, -1, False) != "0 1 2 cols:570 rows:500":
+        raise ValueError("inner divider changed parent")
+    tiled.place(5, 6, 200, 120)
+    lx, ly, lw, lh = tiled.pane(1)
+    if not tiled.compact or lw != 200 or lh != 120:
+        raise ValueError("active pane compact fallback")
+    tiled.update("zoom")
+    tiled.place(0, 0, 800, 600)
+    lx, ly, lw, lh = tiled.pane(2)
+    if lw != 0 or lh != 0:
+        raise ValueError("zoom left other panes visible")
+    tiled.update("float")
+    tiled.place(0, 0, 800, 600)
+    if tiled.floating != 1 or tiled.zoomed:
+        raise ValueError("float should exit zoom")
+    lx, ly, lw, lh = tiled.pane(2)
+    if lw != 800:
+        raise ValueError("sibling should occupy the vacated space")
+    tiled.update("down 250 220")
+    tiled.update("drag 30 40")
+    tiled.update("up 30 40")
+    if tiled.overlay.x > 25 or tiled.overlay.y > 35:
+        raise ValueError("float did not move")
+    before_width = tiled.overlay.width
+    tiled.update("down " + str(tiled.overlay.x + before_width - 4) + " " + str(tiled.overlay.y + tiled.overlay.height - 4))
+    tiled.update("drag 360 240")
+    tiled.update("up 360 240")
+    if tiled.overlay.width >= before_width:
+        raise ValueError("floating resize failed")
+    tiled.update("down " + str(tiled.overlay.x + tiled.overlay.width - 20) + " " + str(tiled.overlay.y + 10))
+    if tiled.floating != -1 or tiled.describe(-1, -1, False) != "0 1 2 cols:570 rows:500":
+        raise ValueError("dock must preserve original divider positions")
+    spec = "0 1 float:10,10,60,60 2 float:20,20,50,50"
+    layers: ui.PaneTree = ui.PaneTree(spec, 0)
+    layers.place(0, 0, 800, 600)
+    if layers.describe(-1, -1, False) != spec or len(layers.raised) != 2:
+        raise ValueError("floating stack round trip")
+    if layers.update("down 240 200") != "focus" or layers.active != 2:
+        raise ValueError("the front pane must receive overlapping clicks")
+    if layers.update("down 170 130") != "layout" or not layers.busy():
+        raise ValueError("shared title bar drag")
+    layers.update("drag 90 70")
+    if layers.update("up 90 70") != "commit" or layers.requested != "place 10,10,50,50" or layers.busy():
+        raise ValueError("commit floating coordinates only on release")
+    if layers.update("down 460 72") != "commit" or layers.requested != "dock":
+        raise ValueError("dock shared pane")
+    if layers.describe(1, -1, False) != "0 2 float:10,10,50,50":
+        raise ValueError("remove a background float")
+    free = layers.describe(0, -1, False)
+    if free != "1 float:10,10,60,60 2 float:10,10,50,50":
+        raise ValueError("removing the last tile must preserve every float")
+    floating_only: ui.PaneTree = ui.PaneTree(free, 2)
+    floating_only.place(0, 0, 800, 600)
+    if floating_only.update("down 5 5") != "layout" or floating_only.update("down 801 5") != "":
+        raise ValueError("consume only clicks inside the empty background")
+    if floating_only.describe(-1, -1, False) != free or floating_only.update("down 200 150") != "":
+        raise ValueError("floating window lost stacking order")
+    floating_only.update("F12")
+    if floating_only.visible_at(200, 150):
+        raise ValueError("obscured pane accepted motion")
+    if floating_only.active != 1:
+        raise ValueError("cycle focus without a tiled root")
+    alone: ui.PaneTree = ui.PaneTree(floating_only.describe(2, -1, False), 1)
+    alone.place(0, 0, 800, 600)
+    lx, ly, lw, lh = alone.pane(1)
+    if lx != 82 or ly != 86 or lw != 476 or lh != 328:
+        raise ValueError("last floating pane lost its bounds")
+    alone.update("zoom")
+    alone.place(0, 0, 800, 600)
+    lx, ly, lw, lh = alone.pane(1)
+    if lw != 800 or lh != 600:
+        raise ValueError("zoom a single floating pane")
+    alone.update("zoom")
+    alone.place(0, 0, 800, 600)
+    if alone.update("down 530 75") != "commit" or alone.requested != "dock":
+        raise ValueError("dock a single floating pane")
+    finder: ui.FindReplace = ui.FindReplace()
+    draft: ui.TextBox = ui.TextBox("one two one", True)
+    finder.show(draft)
+    finder.update(draft, "text:one")
+    finder.update(draft, "Enter")
+    finder.update(draft, "Tab")
+    finder.update(draft, "text:three")
+    finder.update(draft, "Enter")
+    if draft.text != "three two one" or draft.cursor != 13:
+        raise ValueError("replace then find")
+    finder.update(draft, "Down")
+    if draft.anchor != 10:
+        raise ValueError("wrap search")
+    finder.update(draft, "Escape")
+    draft.focused = True
+    draft.update("Ctrl+Z")
+    if draft.text != "one two one" or finder.opened:
+        raise ValueError("replace undo")
+    preview: ui.MarkdownView = ui.MarkdownView()
+    preview.layout("# Title\n> note\n```pyr\n# raw\n```\n- done", 32)
+    if preview.kinds[0] != "heading" or preview.kinds[1] != "quote" or preview.kinds[3] != "code" or preview.kinds[5] != "list":
+        raise ValueError("Markdown block rendering")
+    preview.layout("abcdef", 3)
+    if preview.scroll.count != 2 or preview.scroll.wrapped[1] != "def":
+        raise ValueError("Markdown reflow")
+    term.receive("Live\tblock\t4\t1\t\tdata")
+    expect(term.cx, 4)
+    expect(term.cy, 1)
+    if term.rows[1] != "data" or term.state != "Live":
+        raise ValueError("terminal frame")
+    term.receive("Disconnected\tblock\t0\t0")
+    if term.rows[1] != "data":
+        raise ValueError("disconnect lost terminal contents")
+    term.receive("Live|3|1|2;0,0,2,1,2,4\tblock\t0\t-1\thi")
+    if term.matches != "1/2" or term.scrollback != 3 or len(term.styles) != 1 or term.cy != -1:
+        raise ValueError("terminal search and style metadata")
+    term.receive("Live\tblock\t0\t0\tok")
+    if len(term.styles) != 0 or term.scrollback != 0:
+        raise ValueError("terminal stale style")
+    term.receive("Live\tblock\t0\t0\tabcd\tefgh")
+    term.columns = 4
+    term.lines = 2
+    if term.pointer("down 18 20") != "":
+        raise ValueError("ordinary terminal captured a press")
+    term.receive("Live|0|0|0|1002\tblock\t0\t0\tabcd\tefgh")
+    term.origin_x = 12
+    term.origin_y = 10
+    if term.pointer("down 11 10") != "" or term.pointer("down 12 10") != "mouse down 0 0":
+        raise ValueError("mouse origin")
+    if term.pointer("drag 21 30") != "mouse drag 9 20" or term.pointer("up 500 500") != "mouse up 35 39":
+        raise ValueError("mouse capture")
+    if term.pointer("move 12 10") != "" or term.pointer("down 12 10 local") != "":
+        raise ValueError("local selection override")
+    term.receive("Live|0|0|0|1003\tblock\t0\t0\tabcd\tefgh")
+    if term.pointer("move 13 10") != "mouse move 1 0" or term.pointer("WheelUp 12 10") != "mouse WheelUp 0 0":
+        raise ValueError("motion and wheel")
+    term.pointer("down 12 10")
+    if term.pointer("blur") != "mouse up 0 0" or term.pointer("up 12 10") != "":
+        raise ValueError("release on blur")
+    if term.pointer("right:down 14 14") != "mouse right:down 2 4" or term.pointer("blur") != "mouse right:up 2 4":
+        raise ValueError("right-button capture")
+    term.pointer("middle:down 14 14")
+    if term.pointer("up 14 14") != "" or term.pointer("middle:up 14 14") != "mouse middle:up 2 4":
+        raise ValueError("mixed mouse buttons")
+    term.receive("View only|0|0|0|1003\tblock\t0\t0\tabcd\tefgh")
+    if term.pointer("down 12 10") != "":
+        raise ValueError("view-only mouse input")
+    term.origin_x = 0
+    term.origin_y = 0
+    term.receive("Live\tblock\t0\t0\tabcd\tefgh")
+    term.update("down 18 20")
+    term.update("drag 9 0")
+    term.update("up 9 0")
+    if term.selected_text() != "bcd\nef" or term.dragging:
+        raise ValueError("backwards multiline terminal selection")
+    term.receive("Live\tblock\t0\t0\tchanged")
+    if term.selected_text() != "":
+        raise ValueError("stale terminal selection")
+    palette: ui.CommandPalette = ui.CommandPalette([ui.Item("a", "New terminal", "F9", 0), ui.Item("b", "Next terminal", "F11", 0)])
+    palette.show()
+    palette.update("text:term next")
+    if palette.update("Enter") != "b" or palette.opened:
+        raise ValueError("command filtering")
+    palette.show()
+    if palette.query.text != "" or palette.update("Escape") != "" or palette.opened:
+        raise ValueError("command reset")
+    if not palette.bind("a", "F11") or palette.shortcut("F11") != "a" or palette.shortcut("F9") != "":
+        raise ValueError("shortcut rebind")
+    order: ui.FocusRing = ui.FocusRing(4)
+    order.hidden = 1
+    expect(order.next_target(1), 2)
+    expect(order.current, 0)
+    order.select(2)
+    expect(order.next_target(-1), 0)
+    order.select(0)
+    expect(order.next_target(-1), 3)
+    tabs: ui.Tabs = ui.Tabs(["Editor", "Board", "Inbox"], 100)
+    tabs.place(20, 10, 360)
+    expect(tabs.update("down 120 18"), 1)
+    expect(tabs.update("down 325 18"), -1)
+    expect(tabs.update("Left"), -1)
+    tabs.focused = True
+    expect(tabs.update("End"), 2)
+    expect(tabs.update("Right"), 0)
+    tabs.place(20, 10, 150)
+    expect(tabs.hit(169, 20), 2)
+    doc: ui.Editor = ui.Editor("draft", "abc")
+    other: ui.Editor = ui.Editor("draft", "abc")
+    doc.place(0, 0, 400, 200)
+    doc.buffer.focused = True
+    doc.update("text:X")
+    if not doc.dirty() or other.dirty() or other.buffer.text != "abc":
+        raise ValueError("document state leaked")
+    doc.mark_saved()
+    doc.update("Ctrl+Z")
+    if not doc.dirty():
+        raise ValueError("undo did not compare against saved contents")
+    doc.update("Ctrl+Y")
+    if doc.dirty():
+        raise ValueError("redo did not restore saved state")
+    tree: ui.ItemView = ui.ItemView([ui.Item("src", "Source", "", 0), ui.Item("sub", "Folder", "", 1), ui.Item("file", "File", "", 2), ui.Item("end", "Last", "", 0)])
+    tree.place(10, 20, 180, 104)
+    tree.focused = True
+    tree.update("Right")
+    tree.update("Right")
+    expect(tree.offset, 1)
+    if tree.update("Enter") != "file":
+        raise ValueError("leaf activation")
+    tree.update("Left")
+    tree.update("Left")
+    expect(len(tree.visible), 3)
+    tree.update("Home")
+    tree.update("Space")
+    expect(len(tree.visible), 2)
+    if tree.update("down 16 77") != "end":
+        raise ValueError("collapsed pointer selection")
+    tree.update("Home")
+    tree.update("Right")
+    expect(len(tree.visible), 3)
+    tree.update("End")
+    expect(tree.offset, 1)
+    tree.place(10, 20, 180, 260)
+    expect(tree.offset, 0)
+    tree.refresh([ui.Item("new", "New", "", 0), ui.Item("end", "Last", "", 0)])
+    if tree.current() != "end":
+        raise ValueError("refresh changed selection")
+    tree.refresh([])
+    if tree.current() != "" or tree.update("Enter") != "":
+        raise ValueError("empty view activated an item")
+    records: ui.RecordView = ui.RecordView()
+    records.replace([ui.Item("a", "Alpha", "Ready", 0), ui.Item("b", "Beta", "Done", 0)], ["Choose", "Finished"])
+    records.update("Down")
+    if records.selected_key != "b":
+        raise ValueError("record navigation")
+    records.update("Ctrl+F")
+    records.update("text:CHOOSE")
+    if records.selected_key != "a" or len(records.listing.visible) != 1:
+        raise ValueError("record body search")
+    records.update("text:x")
+    if records.selected_key != "" or records.detail.message != "":
+        raise ValueError("empty search left stale detail")
+    records.update("Ctrl+A")
+    records.update("Backspace")
+    records.update("Enter")
+    records.update("End")
+    records.replace([ui.Item("b", "Updated", "Ready", 0)], ["Current"])
+    if records.selected_key != "b" or "Current" not in records.detail.message:
+        raise ValueError("refresh failed to update record body")
+    print("UI tests passed")
+
+
+test()
