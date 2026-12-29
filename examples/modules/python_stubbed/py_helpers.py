@@ -55,3 +55,14 @@ def half(n: int):
 
 def scaled(table: dict, by) -> dict:
     return {k: [x * (by or 1.0) for x in v] for k, v in table.items()}
+
+
+def target(n: int) -> int:
+    return n
+
+
+def change() -> int:
+    """Replaces `target`, which a call already looking it up keeps."""
+    global target
+    target = lambda n: -n
+    return 5

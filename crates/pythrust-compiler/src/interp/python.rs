@@ -196,6 +196,14 @@ impl<'m> Interp<'m, '_> {
         args: &'m [Arg],
         span: Span,
     ) -> Exec<'m, Value<'m>> {
+        let full = stub.name.name.as_str();
+        let (module, name) = full.rsplit_once('.').unwrap_or(("builtins", full));
+        // Found before the arguments run, as CPython finds it.
+        let found = self.ask(&Request::Function(module, name), span)?;
+        let function = self.stubbed(found, stub, span)?;
+        let Value::PyObj(function) = &function else {
+            return Err(rt_err(span, "Python bound no function".to_string()).into());
+        };
         // `held` keeps the objects passed alive until Python has them.
         let held = self.evaluated(args)?;
         let mut slots: Vec<Option<&(Value<'m>, Span)>> = vec![None; stub.params.len()];
@@ -211,15 +219,25 @@ impl<'m> Interp<'m, '_> {
             *slot = Some(v);
         }
         let args = wired(slots.into_iter().flatten())?;
-        let full = stub.name.name.as_str();
-        let (module, name) = full.rsplit_once('.').unwrap_or(("builtins", full));
         let returns = match self.types.func(full) {
             Some(sig) => sig.ret.clone(),
             None => return Err(rt_err(span, format!("`{full}` has no signature")).into()),
         };
         let mut want = String::new();
         description(&returns, &mut want);
-        match self.ask(&Request::Call(module, name, &want, &args), span)? {
+        match self.ask(&Request::Call(function.id, &want, &args), span)? {
+            Reply::Mismatch(got) => {
+                let msg = format!("TypeError: {full}: result: expected {returns}, got {got}");
+                Err(rt_err(span, msg).into())
+            }
+            reply => self.stubbed(reply, stub, span),
+        }
+    }
+
+    /// How a request made for `stub`'s function ended.
+    fn stubbed(&mut self, reply: Reply, stub: &StubDef, span: Span) -> Exec<'m, Value<'m>> {
+        let full = &stub.name.name;
+        match reply {
             Reply::Value(w) => Ok(value(w, &self.bridge(span)?, span)?),
             // Declared, it can be caught; not, the stub is wrong (D286).
             Reply::Raised(m) if !stub.raises.is_empty() => Err(raised(ExcKind::Python, m, span)),
@@ -230,7 +248,7 @@ impl<'m> Interp<'m, '_> {
                 Err(rt_err(span, msg).into())
             }
             Reply::Mismatch(got) => {
-                let msg = format!("TypeError: {full}: result: expected {returns}, got {got}");
+                let msg = format!("TypeError: cannot take {got} from Python");
                 Err(rt_err(span, msg).into())
             }
         }

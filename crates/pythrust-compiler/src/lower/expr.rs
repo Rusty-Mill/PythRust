@@ -656,6 +656,11 @@ impl<'a> FnBuilder<'_, 'a> {
         if self.names.contains_key(name.as_str()) || self.scope.contains(name.as_str()) {
             return self.call_value(func, args, span);
         }
+        if self.cx.python.contains(name.as_str()) {
+            if let Some(stub) = self.cx.stubs.get(name.as_str()).copied() {
+                return self.stubbed(stub, args, span);
+            }
+        }
         if self.cx.seqs.declared(name).is_some() {
             return self.construct(name, args, span);
         }
@@ -1286,34 +1291,42 @@ impl<'a> FnBuilder<'_, 'a> {
         ops: Vec<Operand>,
         span: Span,
     ) -> Result<Operand> {
-        let mut slots: Vec<Option<Operand>> = vec![None; stub.params.len()];
-        for (i, (a, op)) in args.iter().zip(ops).enumerate() {
-            let slot = match &a.name {
-                Some(kw) => stub.params.iter().position(|p| p.name.name == kw.name),
-                None => Some(i),
-            };
-            let Some(slot) = slot.and_then(|k| slots.get_mut(k)) else {
-                return Err(super::internal(
-                    a.span,
-                    "an argument inference did not bind",
-                ));
-            };
-            *slot = Some(op);
-        }
-        let ops: Option<Vec<Operand>> = slots.into_iter().collect();
-        let ops = ops.ok_or_else(|| super::internal(span, "a parameter inference left unbound"))?;
+        let ops = in_parameter_order(stub, args, ops, span)?;
         let name = &stub.name.name;
         let ty = self.ty_at(span)?;
-        let python = self.cx.python.contains(name.as_str());
-        let call = match python {
-            true => {
-                let (name, raises) = (name.clone(), !stub.raises.is_empty());
-                Rvalue::Python(PyOp::Call { name, raises }, ops)
-            }
-            false => Rvalue::Rust(name.clone(), ops),
-        };
-        let v = self.temp(ty, call, span);
+        let v = self.temp(ty, Rvalue::Rust(name.clone(), ops), span);
         if self.may_raise(name) {
+            self.check_raised(span)?;
+        }
+        Ok(v)
+    }
+
+    /// A call of the Python function `stub` declares, which is found
+    /// before its arguments run, as CPython finds it.
+    fn stubbed(&mut self, stub: &StubDef, args: &[Arg], span: Span) -> Result<Operand> {
+        let name = &stub.name.name;
+        let raises = !stub.raises.is_empty();
+        let find = PyOp::Function {
+            name: name.clone(),
+            raises,
+        };
+        let function = self.temp(Ty::Dyn, Rvalue::Python(find, Vec::new()), span);
+        if raises {
+            self.check_raised(span)?;
+        }
+        let mut ops = Vec::new();
+        for a in args {
+            ops.push(self.expr(&a.value)?);
+        }
+        let mut ops = in_parameter_order(stub, args, ops, span)?;
+        ops.insert(0, function);
+        let ty = self.ty_at(span)?;
+        let call = PyOp::Call {
+            name: name.clone(),
+            raises,
+        };
+        let v = self.temp(ty, Rvalue::Python(call, ops), span);
+        if raises {
             self.check_raised(span)?;
         }
         Ok(v)
@@ -1625,4 +1638,30 @@ fn int_op(op: BinOp, span: Span) -> Result<IntOp> {
         BinOp::Mod => Ok(IntOp::Mod),
         BinOp::Div | BinOp::Pow => Err(super::internal(span, "`/` or `**` as an int operation")),
     }
+}
+
+/// `ops`, the values of `args`, in the order of `stub`'s parameters, as
+/// inference bound them.
+fn in_parameter_order(
+    stub: &StubDef,
+    args: &[Arg],
+    ops: Vec<Operand>,
+    span: Span,
+) -> Result<Vec<Operand>> {
+    let mut slots: Vec<Option<Operand>> = vec![None; stub.params.len()];
+    for (i, (a, op)) in args.iter().zip(ops).enumerate() {
+        let slot = match &a.name {
+            Some(kw) => stub.params.iter().position(|p| p.name.name == kw.name),
+            None => Some(i),
+        };
+        let Some(slot) = slot.and_then(|k| slots.get_mut(k)) else {
+            return Err(super::internal(
+                a.span,
+                "an argument inference did not bind",
+            ));
+        };
+        *slot = Some(op);
+    }
+    let ops: Option<Vec<Operand>> = slots.into_iter().collect();
+    ops.ok_or_else(|| super::internal(span, "a parameter inference left unbound"))
 }

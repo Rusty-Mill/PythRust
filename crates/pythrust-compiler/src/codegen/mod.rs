@@ -273,6 +273,7 @@ enum Rt {
     PyImport,
     PyAttr,
     PyMethod,
+    PyFunction,
     PyCall,
     PyShow,
     PyMismatch,
@@ -286,7 +287,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 154] = [
+    const ALL: [Rt; 155] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -431,6 +432,7 @@ impl Rt {
         Rt::PyImport,
         Rt::PyAttr,
         Rt::PyMethod,
+        Rt::PyFunction,
         Rt::PyCall,
         Rt::PyShow,
         Rt::PyMismatch,
@@ -580,6 +582,7 @@ impl Rt {
             Rt::PyImport => "pt_py_import",
             Rt::PyAttr => "pt_py_attr",
             Rt::PyMethod => "pt_py_method",
+            Rt::PyFunction => "pt_py_function",
             Rt::PyCall => "pt_py_call",
             Rt::PyShow => "pt_py_show",
             Rt::PyMismatch => "pt_py_mismatch",
@@ -721,8 +724,9 @@ impl Rt {
             Rt::PyImport => (vec![ptr; 5], Some(ptr)),
             Rt::PyAttr => (vec![ptr, ptr, ptr, I8, ptr, ptr, ptr, ptr], Some(ptr)),
             Rt::PyMethod => (vec![ptr; 8], Some(ptr)),
+            Rt::PyFunction => (vec![ptr, ptr, I8, ptr, ptr, ptr, ptr], Some(ptr)),
             Rt::PyCall => (
-                vec![ptr, ptr, ptr, ptr, ptr, I8, ptr, ptr, ptr, ptr],
+                vec![ptr, ptr, ptr, ptr, ptr, ptr, I8, ptr, ptr, ptr, ptr],
                 Some(I64),
             ),
             Rt::PyShow => (vec![ptr; 5], Some(ptr)),

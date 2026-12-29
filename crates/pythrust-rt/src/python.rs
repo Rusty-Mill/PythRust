@@ -475,16 +475,58 @@ pub unsafe extern "C" fn pt_py_method(
     dynamic(&Request::Method(target.id(), member, &args), site)
 }
 
-/// A call of the stubbed function `full` (`module.name`), giving a new
+/// Ends the program, or raises when the stub of `full` declares it, on what
+/// Python raised for it (D286).
+fn stub_raised(site: Site, full: &str, raises: u8, message: String) -> u64 {
+    if raises == 0 {
+        site.die(&format!(
+            "PythonError: {message} (the stub for `{full}` declares no `raises PythonError`)"
+        ));
+    }
+    site.raise(message);
+    0
+}
+
+/// The function the stub `full` (`module.name`) declares, as a new `dyn`,
+/// or 0 with a `PythonError` pending.
+///
+/// # Safety
+///
+/// `full` and the site are read-only data of the whole run.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_py_function(
+    full: *const u8,
+    full_len: usize,
+    raises: u8,
+    head: *const u8,
+    head_len: usize,
+    tail: *const u8,
+    tail_len: usize,
+) -> u64 {
+    // SAFETY: guaranteed by the caller.
+    let (site, full) = unsafe {
+        let site = Site::new(head, head_len, tail, tail_len);
+        (site, name(full, full_len))
+    };
+    let (module, function) = full.rsplit_once('.').unwrap_or(("builtins", full));
+    match ask(&Request::Function(module, function), site) {
+        Reply::Value(w) => boxed(w, site),
+        Reply::Raised(m) => stub_raised(site, full, raises, m),
+        Reply::Mismatch(got) => site.die(&format!("TypeError: cannot take {got} from Python")),
+    }
+}
+
+/// A call of `target`, the function of the stub `full`, giving a new
 /// value of the type `desc` describes, or 0 with a `PythonError` pending.
 /// A stub that declares no `raises` is wrong if Python raises (D286).
 ///
 /// # Safety
 ///
-/// `full`, `desc` and the site are read-only data of the whole run;
-/// `args` is a live tuple.
+/// `target` is a live `dyn` box; `full`, `desc` and the site are read-only
+/// data of the whole run; `args` is a live tuple.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pt_py_call(
+    target: *const PtSeq,
     full: *const u8,
     full_len: usize,
     desc: *const u8,
@@ -497,23 +539,18 @@ pub unsafe extern "C" fn pt_py_call(
     tail_len: usize,
 ) -> u64 {
     // SAFETY: guaranteed by the caller.
-    let (site, full, desc, args) = unsafe {
+    let (site, full, desc, args, target) = unsafe {
         let site = Site::new(head, head_len, tail, tail_len);
         let desc = bytes(desc, desc_len);
-        (site, name(full, full_len), desc, arguments(args, site))
+        let full = name(full, full_len);
+        let target = object(target, full, site);
+        (site, full, desc, arguments(args, site), target)
     };
-    let (module, function) = full.rsplit_once('.').unwrap_or(("builtins", full));
     let mut wanted = String::new();
     want(desc, &mut wanted);
-    match ask(&Request::Call(module, function, &wanted, &args), site) {
+    match ask(&Request::Call(target.id(), &wanted, &args), site) {
         Reply::Value(w) => value(desc, w, site),
-        Reply::Raised(m) if raises != 0 => {
-            site.raise(m);
-            0
-        }
-        Reply::Raised(m) => site.die(&format!(
-            "PythonError: {m} (the stub for `{full}` declares no `raises PythonError`)"
-        )),
+        Reply::Raised(m) => stub_raised(site, full, raises, m),
         Reply::Mismatch(got) => {
             let expected = shown(desc);
             site.die(&format!(

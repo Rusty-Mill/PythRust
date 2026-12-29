@@ -38,9 +38,11 @@ pub enum Request<'a> {
     /// so that it can be called.
     Bind(u64, &'a str),
     Method(u64, &'a str, &'a [Wire]),
-    /// A stubbed function: its module, its name, the description of the
-    /// result it must give, and its arguments.
-    Call(&'a str, &'a str, &'a str, &'a [Wire]),
+    /// A stubbed function, by its module and name, kept to be called.
+    Function(&'a str, &'a str),
+    /// A call of that function: the description of the result it must
+    /// give, and its arguments.
+    Call(u64, &'a str, &'a [Wire]),
     /// `str(x)`, or `repr(x)` when set.
     Show(u64, bool),
 }
@@ -161,10 +163,14 @@ fn encode(request: &Request<'_>) -> Vec<u8> {
             blob(&mut out, name.as_bytes());
             values(&mut out, args);
         }
-        Request::Call(module, name, want, args) => {
-            out.push(b'F');
+        Request::Function(module, name) => {
+            out.push(b'L');
             blob(&mut out, module.as_bytes());
             blob(&mut out, name.as_bytes());
+        }
+        Request::Call(handle, want, args) => {
+            out.push(b'F');
+            out.extend(handle.to_le_bytes());
             blob(&mut out, want.as_bytes());
             values(&mut out, args);
         }
@@ -347,11 +353,16 @@ mod tests {
         let big = [Wire::Int(100)];
         let (_, out) = bridge.ask(&Request::Method(math, "factorial", &big))?;
         assert_eq!(out, Reply::Mismatch("int outside 64 bits".into()));
-        let (_, out) = bridge.ask(&Request::Call("math", "sqrt", "i", &args))?;
+        let mut function = |module, name| match bridge.ask(&Request::Function(module, name))?.1 {
+            Reply::Value(Wire::Handle(id, _)) => Ok::<_, String>(id),
+            other => Err(format!("no function: {other:?}")),
+        };
+        let (sqrt, print) = (function("math", "sqrt")?, function("builtins", "print")?);
+        let (_, out) = bridge.ask(&Request::Call(sqrt, "i", &args))?;
         assert_eq!(out, Reply::Mismatch("float".into()));
         let (_, out) = bridge.ask(&Request::Attr(math, "nope"))?;
         assert!(matches!(out, Reply::Raised(m) if m.starts_with("AttributeError: ")));
-        let (printed, _) = bridge.ask(&Request::Call("builtins", "print", "n", &args))?;
+        let (printed, _) = bridge.ask(&Request::Call(print, "n", &args))?;
         assert_eq!(printed, b"9.0\n");
         bridge.release(math)
     }

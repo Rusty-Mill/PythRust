@@ -144,9 +144,11 @@ class Helper:
             name = request.text()
             method = getattr(value, name) if name else value
             return self.encode(method(*self.args(request)), "v")[0]
-        if op == b"F":
+        if op == b"L":
             module = importlib.import_module(request.text())
-            func = getattr(module, request.text())
+            return self.handle(getattr(module, request.text()))
+        if op == b"F":
+            func = self.handles[request.number("<Q")]
             want = request.text()
             return self.encode(func(*self.args(request)), want)[0]
         value = self.handles[request.number("<Q")]

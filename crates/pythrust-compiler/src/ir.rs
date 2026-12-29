@@ -170,8 +170,11 @@ pub enum PyOp {
     Bind(String),
     /// The named method of the first operand's object, on the rest.
     Method(String),
-    /// The stubbed function `name` (`module.func`); `raises` when its stub
-    /// declares what Python may raise (D286).
+    /// The function the stub `name` (`module.func`) declares, found before
+    /// its arguments run; `raises` as for `Call`.
+    Function { name: String, raises: bool },
+    /// The first operand, the function of stub `name`, on the rest;
+    /// `raises` when the stub declares what Python may raise (D286).
     Call { name: String, raises: bool },
     /// `str` of the object in the one operand.
     Show,

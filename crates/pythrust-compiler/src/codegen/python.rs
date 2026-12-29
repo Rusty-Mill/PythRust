@@ -45,7 +45,15 @@ impl FnGen<'_, '_, '_> {
                 self.call_rt(Rt::SeqDec, &[passed]);
                 Ok(out)
             }
-            (PyOp::Call { name, raises }, rest) => {
+            (PyOp::Function { name, raises }, []) => {
+                let (name, len) = self.data(name.clone())?;
+                let raises = self.b.ins().iconst(types::I8, i64::from(*raises));
+                let site = self.site(span)?;
+                let head = [name, len, raises];
+                self.call_rt_value(Rt::PyFunction, &[head.as_slice(), &site].concat())
+            }
+            (PyOp::Call { name, raises }, [function, rest @ ..]) => {
+                let function = self.operand(*function);
                 let mut desc = String::new();
                 descriptor(self.types, want, &mut desc)?;
                 let (name, len) = self.data(name.clone())?;
@@ -53,7 +61,7 @@ impl FnGen<'_, '_, '_> {
                 let passed = self.argument_tuple(rest)?;
                 let raises = self.b.ins().iconst(types::I8, i64::from(*raises));
                 let site = self.site(span)?;
-                let head = [name, len, desc, desc_len, passed, raises];
+                let head = [function, name, len, desc, desc_len, passed, raises];
                 let slot = self.call_rt_value(Rt::PyCall, &[head.as_slice(), &site].concat())?;
                 self.call_rt(Rt::SeqDec, &[passed]);
                 let ty = self.cg.clif_ty(want);
