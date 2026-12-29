@@ -326,6 +326,7 @@ fn started(
     types: &Types,
     defined: &HashMap<&str, &FuncDef>,
     valued: &[String],
+    holders: &HashSet<String>,
 ) -> Vec<(String, Span, usize)> {
     let ExprKind::Call { func, args } = &e.kind else {
         return Vec::new();
@@ -343,22 +344,72 @@ fn started(
     let mut out = Vec::new();
     for (i, a) in args.iter().enumerate() {
         let count = if i == 0 { supplied } else { 0 };
-        for (n, at) in values(&a.value, types) {
+        let named = matches!(&a.value.kind, ExprKind::Name(n) if defined.contains_key(n.as_str()));
+        for (n, _) in values(&a.value, types) {
             if defined.contains_key(n.as_str()) {
                 out.push((n, e.span, count));
-            } else if unresolved_function(types.at(at)) {
-                // A local or parameter holding a function: any function the
-                // program uses as a value may be it.
-                out.extend(valued.iter().map(|v| (v.clone(), e.span, 0)));
             }
+        }
+        // Any other argument that may hold a function (a local, a field, an
+        // element): any function the program uses as a value may be it.
+        let held = types
+            .at(a.value.span)
+            .is_some_and(|t| holds_function(t, holders));
+        if held && !named {
+            out.extend(valued.iter().map(|v| (v.clone(), e.span, 0)));
         }
     }
     out
 }
 
-/// Whether a name of this type may hold a function no def names here.
-fn unresolved_function(t: Option<&Type>) -> bool {
-    matches!(t, Some(Type::Func(..) | Type::Var(_) | Type::Dyn))
+/// Whether a value of type `t` may hold a function: a function type, one no
+/// call site fixes here, a container of such, or a record with a function
+/// field (`holders`).
+fn holds_function(t: &Type, holders: &HashSet<String>) -> bool {
+    match t {
+        Type::Func(..) | Type::Var(_) | Type::Dyn => true,
+        Type::Record(r) => holders.contains(r),
+        Type::Optional(i) | Type::List(i) | Type::Set(i) | Type::View(_, i) => {
+            holds_function(i, holders)
+        }
+        Type::Dict(k, v) => holds_function(k, holders) || holds_function(v, holders),
+        Type::Tuple(items) => items.iter().any(|i| holds_function(i, holders)),
+        _ => false,
+    }
+}
+
+/// The records that may hold a function: a field annotated `Callable`, or
+/// holding such a record, or with no annotation.
+fn function_holders(module: &Module) -> HashSet<String> {
+    fn names(t: &crate::ast::TypeExpr, out: &mut Vec<String>) {
+        out.push(t.name.name.clone());
+        t.args.iter().for_each(|a| names(a, out));
+    }
+    let recs: Vec<_> = module
+        .body
+        .iter()
+        .filter_map(|s| match &s.kind {
+            StmtKind::Record(r) => Some(r),
+            _ => None,
+        })
+        .collect();
+    let mut held: HashSet<String> = HashSet::new();
+    loop {
+        let before = held.len();
+        for r in &recs {
+            let mut used = Vec::new();
+            let annotations = r.fields.iter().filter_map(|f| f.annotation.as_ref());
+            annotations.for_each(|a| names(a, &mut used));
+            // A field with no annotation has a type only inference knows.
+            let bare = r.fields.iter().any(|f| f.annotation.is_none());
+            if bare || used.iter().any(|n| n == "Callable" || held.contains(n)) {
+                held.insert(r.name.name.clone());
+            }
+        }
+        if held.len() == before {
+            return held;
+        }
+    }
 }
 
 /// The top-level functions `body` uses as values, never called by name.
@@ -393,13 +444,14 @@ fn in_tasks(
 ) -> Result<()> {
     let by_name: HashMap<&str, &FuncDef> =
         defs.iter().map(|f| (f.name.name.as_str(), *f)).collect();
+    let holders = function_holders(module);
     let mut valued = valued_functions(&module.body, &by_name);
     defs.iter()
         .for_each(|f| valued.extend(valued_functions(&f.body, &by_name)));
     let mut todo: Vec<(String, Span, usize)> = defs
         .iter()
         .flat_map(|f| scope::exprs(&f.body))
-        .flat_map(|e| started(e, types, &by_name, &valued))
+        .flat_map(|e| started(e, types, &by_name, &valued, &holders))
         .collect();
     let mut seen = BTreeSet::new();
     while let Some((name, at, supplied)) = todo.pop() {
