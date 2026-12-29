@@ -85,19 +85,37 @@ impl FnBuilder<'_, '_> {
             self.terminate(Term::Goto(end));
             self.switch_to(miss);
         }
-        let (object, other) = self.tagged(tag, PY_TAG, span);
-        self.switch_to(object);
-        self.temp(
-            Ty::None,
-            Rvalue::Python(PyOp::Mismatch(shown), vec![v]),
-            span,
-        );
-        self.terminate(Term::Goto(other));
-        self.switch_to(other);
+        if self.cx.imports_python() {
+            let (object, other) = self.tagged(tag, PY_TAG, span);
+            self.switch_to(object);
+            let fault = Rvalue::Python(PyOp::Mismatch(shown), vec![v]);
+            self.temp(Ty::None, fault, span);
+            self.terminate(Term::Goto(other));
+            self.switch_to(other);
+        }
         // Every box has one of the tags above.
         self.terminate(Term::Fail(runtime(span, "a `dyn` of no known type")));
         self.switch_to(end);
         Operand::Local(dest)
+    }
+
+    /// Faults unless the box `v` holds a Python object, the only kind a
+    /// `dyn` has members of (D280, D285).
+    pub(super) fn require_object(&mut self, v: Operand, member: &str, span: Span) {
+        let tag = self.temp(Ty::Int, Rvalue::Field(v, 1), span);
+        let (object, mut other) = self.tagged(tag, PY_TAG, span);
+        for (ty, name) in DYN_TYPES {
+            self.switch_to(other);
+            let (hit, miss) = self.tagged(tag, dyn_tag(ty).unwrap_or_default(), span);
+            let msg =
+                format!("AttributeError: `.{member}` of a `dyn` holding {name} is not supported");
+            self.switch_to(hit);
+            self.terminate(Term::Fail(runtime(span, &msg)));
+            other = miss;
+        }
+        self.switch_to(other);
+        self.terminate(Term::Fail(runtime(span, "a `dyn` of no known type")));
+        self.switch_to(object);
     }
 
     /// Branches on `tag == at`, giving the block for each outcome.

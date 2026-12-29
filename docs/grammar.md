@@ -411,7 +411,7 @@ D243-D245, D253, D257, D258, D283-D289. Implemented in `check`, `run` and `build
 - **Crossing:** a result that does not match its stub is a fatal fault naming the function and both types, as is an `int` outside 64 bits. No `except` catches it.
 - **Python objects:** a `dyn` may hold one. It can be stored, passed back, returned and printed, and its attributes read and methods called, each giving a `dyn` (D285). Operators, indexing, iteration and keyword arguments are refused. An attribute of a `dyn` holding a scalar is a fatal fault.
 - **Exceptions** (D284): what Python raises is a `PythonError`, whose message is Python's last traceback line. A stub and a `temper def` write `raises PythonError` (or `Exception`); loose code infers it. A stub that declares none and raises is a fatal fault.
-- **How it runs** (D253): one `python3` subprocess per program (`python` on Windows if there is no `python3`), started at the first use, with the program's directory first on `sys.path` (a built program's is its executable's, D288, so its Python modules sit beside it). Python's `print` appears in order with the program's; Python code cannot read the program's standard input.
+- **How it runs** (D253): one `python3` subprocess per program (`python` on Windows if there is no `python3`), started at the first use, with the program's directory first on `sys.path` (a built program's is its executable's, D288, so its Python modules sit beside it). Python's `print` appears in order with the program's (but not one made by an object's `__str__` or `__repr__`, which is dropped); Python code cannot read the program's standard input.
 
 ## Open syntax questions (M3 blockers)
 

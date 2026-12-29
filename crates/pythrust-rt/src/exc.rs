@@ -426,7 +426,7 @@ fn system_exit() -> Option<i32> {
 pub extern "C" fn pt_uncaught() -> ! {
     crate::flush();
     if let Some(status) = system_exit() {
-        std::process::exit(status);
+        crate::exit(status);
     }
     PENDING.with_borrow(|slot| {
         let Some(p) = slot.as_ref() else { return };
@@ -437,7 +437,7 @@ pub extern "C" fn pt_uncaught() -> ! {
             .and_then(|()| err.write_all(line.as_bytes()))
             .and_then(|()| err.write_all(p.tail));
     });
-    std::process::exit(1)
+    crate::exit(1)
 }
 
 /// `str(e)`, a new string; null when it nests deeper than `run` allows.

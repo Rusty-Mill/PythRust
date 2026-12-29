@@ -1073,3 +1073,55 @@ fn python_stubs_are_checked() {
     let out = pythrust("check", &dir, "main", src);
     assert!(out.status.success(), "{out:?}");
 }
+
+/// Where the built program once differed from `run`: a flush of stdout
+/// keeps the helper, an uncaught exception still shows the object it
+/// holds, arguments are sent as the call finds them, and a scalar `dyn`
+/// has no method before its arguments run.
+#[test]
+fn a_built_program_uses_python_as_run_does() {
+    let tmp = scratch("a_built_program_uses_python_as_run_does");
+    let dir = python_project(&tmp, "stubbed", "temper def make(n: int) -> dyn: ...\n");
+    let helpers = concat!(
+        "class Made:\n",
+        "    def __init__(self, n):\n",
+        "        self.n = n\n",
+        "    def __repr__(self):\n",
+        "        return f'Made({self.n})'\n",
+        "    def two(self, a, b):\n",
+        "        return f'{a} {b}'\n",
+        "def make(n):\n",
+        "    return Made(n)\n",
+    );
+    fs::write(dir.join("helpers.py"), helpers).unwrap();
+    let cases = [
+        concat!(
+            "import sys\n",
+            "a = helpers.make(1)\n",
+            "sys.stdout.flush()\n",
+            "b = helpers.make(2)\n",
+            "n: int = a.n\n",
+            "print(n)\n",
+        ),
+        "a = helpers.make(1)\nraise ValueError([a])\n",
+        concat!(
+            "o = helpers.make(1)\n",
+            "xs = [1, 2, 3]\n",
+            "s: str = o.two(xs, xs.pop())\n",
+            "print(s)\n",
+        ),
+        concat!(
+            "def side() -> int:\n",
+            "    print('side')\n",
+            "    return 1\n",
+            "d: dyn = 5\n",
+            "d.foo(side())\n",
+        ),
+    ];
+    for (i, body) in cases.iter().enumerate() {
+        let name = format!("same{i}");
+        let src = format!("import helpers\n{body}");
+        let ran = pythrust("run", &dir, &name, &src);
+        assert_same_built(&dir, &name, &src, &ran);
+    }
+}

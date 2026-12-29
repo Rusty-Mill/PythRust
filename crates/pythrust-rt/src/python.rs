@@ -57,7 +57,7 @@ impl Site {
             .write_all(self.head)
             .and_then(|()| err.write_all(message.as_bytes()))
             .and_then(|()| err.write_all(self.tail));
-        std::process::exit(1)
+        crate::exit(1)
     }
 
     /// Makes a `PythonError` holding `message` pending (D284).
@@ -103,7 +103,7 @@ fn shut_down() {
 }
 
 /// Sends `request`, starting the helper on first use, and writes what
-/// Python printed meanwhile.
+/// Python printed meanwhile, but by `__str__`, which `run` drops.
 fn ask(request: &Request<'_>, site: Site) -> Reply {
     let asked = {
         let mut slot = helper();
@@ -116,7 +116,9 @@ fn ask(request: &Request<'_>, site: Site) -> Reply {
         }
     };
     let (printed, reply) = asked.unwrap_or_else(|m| site.die(&m));
-    crate::write(&printed);
+    if !matches!(request, Request::Show(..)) {
+        crate::write(&printed);
+    }
     reply
 }
 

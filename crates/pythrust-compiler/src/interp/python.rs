@@ -251,11 +251,12 @@ impl<'m> Interp<'m, '_> {
 
     /// Every argument, evaluated and then encoded.
     fn crossing(&mut self, args: &'m [Arg]) -> Exec<'m, Vec<Wire>> {
-        let mut out = Vec::new();
+        let mut values = Vec::new();
         for arg in args {
-            let v = self.eval(&arg.value)?;
-            out.push(wire(&v, arg.value.span)?);
+            values.push((self.eval(&arg.value)?, arg.value.span));
         }
-        Ok(out)
+        // Encoded last: a later argument may change an earlier list.
+        let wired = values.iter().map(|(v, span)| wire(v, *span));
+        Ok(wired.collect::<Result<_>>()?)
     }
 }

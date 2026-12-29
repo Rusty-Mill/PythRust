@@ -67,7 +67,7 @@ impl Site {
             .write_all(self.head)
             .and_then(|()| err.write_all(line.as_bytes()))
             .and_then(|()| err.write_all(self.tail));
-        std::process::exit(1)
+        crate::exit(1)
     }
 
     /// A site with an empty diagnostic, for unit tests.

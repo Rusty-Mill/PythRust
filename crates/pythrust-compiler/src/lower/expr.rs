@@ -1329,8 +1329,16 @@ impl<'a> FnBuilder<'_, 'a> {
         span: Span,
     ) -> Result<Operand> {
         let mut ops = Vec::new();
-        for e in object.into_iter().chain(args.iter().map(|a| &a.value)) {
-            ops.push(self.expr(e)?);
+        if let Some(object) = object {
+            let object = self.expr(object)?;
+            // CPython looks the method up before evaluating arguments.
+            if let PyOp::Method(name) = &what {
+                self.require_object(object, name, span);
+            }
+            ops.push(object);
+        }
+        for a in args {
+            ops.push(self.expr(&a.value)?);
         }
         let ty = self.ty_at(span)?;
         let v = self.temp(ty, Rvalue::Python(what, ops), span);
