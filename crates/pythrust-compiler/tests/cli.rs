@@ -1094,6 +1094,20 @@ fn stubs_in_a_python_package_refuse_what_they_cannot_keep() {
     let want = "`__init__.pyr` are not supported yet";
     assert!(text(&out.stderr).contains(want), "{out:?}");
 
+    // The bundled `ui`, going in first, leaves the import order alone (D290).
+    for name in ["first", "last"] {
+        fs::write(
+            tmp.join(format!("{name}.pyr")),
+            format!("print(\"{name}\")\n"),
+        )
+        .unwrap();
+    }
+    fs::write(tmp.join("noisy.py"), "print(\"noisy\", flush=True)\n").unwrap();
+    fs::write(tmp.join("noisy.pyr"), "temper def g() -> int: ...\n").unwrap();
+    let ordered = "import first\nimport noisy\nimport last\nimport ui\n";
+    let out = pythrust("run", &tmp, "ordered", ordered);
+    assert_eq!(text(&out.stdout), "first\nnoisy\nlast\n", "{out:?}");
+
     // A `None` attribute hides the submodule as any other does.
     fs::write(tmp.join("p/__init__.py"), "s = None\n").unwrap();
     let out = pythrust("run", &tmp, "none", "from p import s\n");
