@@ -96,7 +96,7 @@ pub(super) fn check(
             declared.insert(f.name.name.as_str(), set);
         }
     }
-    for f in &module.stubs {
+    for f in module.stubs.iter().chain(&module.py_stubs) {
         declared.insert(f.name.name.as_str(), stub_declaration(f)?);
     }
     let early = early(module);
@@ -677,6 +677,15 @@ impl<'a> Cx<'_, 'a> {
         match &e.kind {
             ExprKind::Call { func, args } => {
                 args.iter().for_each(|a| self.expr(&a.value, out));
+                // An import, attribute or method of Python's may raise (D284).
+                let python = match &func.kind {
+                    ExprKind::Name(n) => n == crate::ast::PY_IMPORT,
+                    ExprKind::Attr { value, .. } => self.a.types.at(value.span) == Some(&Type::Dyn),
+                    _ => false,
+                };
+                if python {
+                    out.add(ExcKind::Python, e.span);
+                }
                 if matches!(&func.kind, ExprKind::Name(n) if builtins::reads_results(n)) {
                     args.iter().for_each(|a| self.read(&a.value, out));
                 }
@@ -751,7 +760,12 @@ impl<'a> Cx<'_, 'a> {
                     .flatten()
                     .for_each(|x| self.expr(x, out));
             }
-            ExprKind::Attr { value, .. } => self.expr(value, out),
+            ExprKind::Attr { value, .. } => {
+                if self.a.types.at(value.span) == Some(&Type::Dyn) {
+                    out.add(ExcKind::Python, e.span);
+                }
+                self.expr(value, out);
+            }
             // As the loop it stands for (D85): each iterable is read as
             // `for` reads it.
             ExprKind::Comp { gather, clauses } => {
@@ -1535,7 +1549,7 @@ temper def f(s: str) -> int:
             err(unknown),
             "`TypeError` is not an exception; `raises` lists one of ArithmeticError, \
              Exception, FileNotFoundError, IndexError, IsADirectoryError, KeyError, \
-             LookupError, NotADirectoryError, OSError, OverflowError, PermissionError, \
+             LookupError, NotADirectoryError, OSError, OverflowError, PermissionError, PythonError, \
              RecursionError, RuntimeError, SystemExit, UnicodeDecodeError, UnicodeError, ValueError, \
              ZeroDivisionError, re.error"
         );

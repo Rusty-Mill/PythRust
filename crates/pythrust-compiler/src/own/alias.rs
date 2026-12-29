@@ -390,6 +390,7 @@ impl<'a> Body<'a> {
                         | Rvalue::Call(..)
                         | Rvalue::Std(..)
                         | Rvalue::Rust(..)
+                        | Rvalue::Python(..)
                 ) {
                     age(state, *dest);
                 }
@@ -461,7 +462,8 @@ impl<'a> Body<'a> {
             | Rvalue::Slice { .. }
             | Rvalue::View(_)
             | Rvalue::Std(..)
-            | Rvalue::Rust(..) => fresh,
+            | Rvalue::Rust(..)
+            | Rvalue::Python(..) => fresh,
             Rvalue::Global(_) => Locs::from([root(Obj::World, ty)]),
             Rvalue::Call(f, args) => self.call(*f, args, dest, state),
             _ => Locs::new(),

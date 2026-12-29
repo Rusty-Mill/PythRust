@@ -53,6 +53,10 @@ fn stage(from: &Path, to: &Path, python: bool) -> Res<()> {
         if path.is_dir() {
             stage(&path, &dest, python)?;
         } else if python && path.extension().is_some_and(|x| x == "pyr") {
+            // A Python stub stands beside the module it describes (D283).
+            if path.with_extension("py").exists() {
+                continue;
+            }
             let src = read(&path)?;
             write(&dest.with_extension("py"), &loosen(&src).unwrap_or(src))?;
         } else {

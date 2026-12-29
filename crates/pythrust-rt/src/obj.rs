@@ -42,6 +42,20 @@ pub(crate) enum Obj {
     Pattern(Pattern),
     /// A `re` match (D251): immutable.
     Match(ReMatch),
+    /// An object another language keeps ([`crate::python`]); dropping it
+    /// releases it there.
+    Foreign(Box<dyn Foreign>),
+}
+
+/// What the runtime asks of an object it does not hold itself. A trait,
+/// so that only a program that makes one links the code behind it.
+pub(crate) trait Foreign: std::fmt::Debug + Send + Sync {
+    /// The number its keeper knows it by.
+    fn id(&self) -> u64;
+    /// Its type's name.
+    fn kind(&self) -> &str;
+    /// Its `repr`.
+    fn repr(&self) -> String;
 }
 
 /// The files opened for writing, flushed by every exit (D98). Entries
@@ -131,6 +145,7 @@ impl PtObj {
             Obj::Csv(..) => "<_csv.writer object>".to_string(),
             Obj::Pattern(p) => p.repr(pstr::repr),
             Obj::Match(m) => m.repr(pstr::repr),
+            Obj::Foreign(o) => o.repr(),
         }
     }
 
@@ -146,14 +161,14 @@ impl PtObj {
     pub(crate) fn bytes(&self) -> Option<&[u8]> {
         match &self.obj {
             Obj::Bytes(data) => Some(data),
-            Obj::File(_) | Obj::Csv(..) | Obj::Pattern(_) | Obj::Match(_) => None,
+            Obj::File(_) | Obj::Csv(..) | Obj::Pattern(_) | Obj::Match(_) | Obj::Foreign(_) => None,
         }
     }
 
     fn len(&self) -> usize {
         match &self.obj {
             Obj::Bytes(data) => data.len(),
-            Obj::File(_) | Obj::Csv(..) | Obj::Pattern(_) | Obj::Match(_) => 0,
+            Obj::File(_) | Obj::Csv(..) | Obj::Pattern(_) | Obj::Match(_) | Obj::Foreign(_) => 0,
         }
     }
 
@@ -161,7 +176,7 @@ impl PtObj {
     fn file(&self) -> Option<&Arc<Mutex<textio::File>>> {
         match &self.obj {
             Obj::File(f) | Obj::Csv(f, _) => Some(f),
-            Obj::Bytes(_) | Obj::Pattern(_) | Obj::Match(_) => None,
+            Obj::Bytes(_) | Obj::Pattern(_) | Obj::Match(_) | Obj::Foreign(_) => None,
         }
     }
 }
@@ -697,7 +712,7 @@ pub unsafe extern "C" fn pt_sha256_hex(b: *const PtObj) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
     let data: &[u8] = match &unsafe { borrow(b) }.obj {
         Obj::Bytes(data) => data,
-        Obj::File(_) | Obj::Csv(..) | Obj::Pattern(_) | Obj::Match(_) => &[],
+        Obj::File(_) | Obj::Csv(..) | Obj::Pattern(_) | Obj::Match(_) | Obj::Foreign(_) => &[],
     };
     let hex = sha256::hex(&sha256::digest(data));
     pstr::into_ptr(PtStr::new(hex.into_boxed_str()))

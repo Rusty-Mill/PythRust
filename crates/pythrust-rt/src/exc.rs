@@ -25,7 +25,7 @@ use crate::str::{self as pstr, PtStr};
 
 /// The builtin exception classes, by kind code (the compiler's
 /// `ExcKind::ALL`).
-const NAMES: [&str; 19] = [
+const NAMES: [&str; 20] = [
     "ValueError",
     "IndexError",
     "ZeroDivisionError",
@@ -45,6 +45,7 @@ const NAMES: [&str; 19] = [
     "UnicodeDecodeError",
     "SystemExit",
     "re.PatternError",
+    "PythonError",
 ];
 
 /// How many builtin classes there are: a program's own classes' codes
@@ -77,9 +78,9 @@ pub(crate) const RE_ERROR: u8 = 18;
 pub(crate) const INDEX_ERROR: u8 = 1;
 
 /// The descriptors of an exception holding a string, by kind code.
-const WITH_MESSAGE: [&[u8]; 19] = [
+const WITH_MESSAGE: [&[u8]; 20] = [
     b"x0s", b"x1s", b"x2s", b"x3s", b"x4s", b"x5s", b"x6s", b"x7s", b"x8s", b"x9s", b"x:s", b"x;s",
-    b"x<s", b"x=s", b"x>s", b"x?s", b"x@s", b"xAs", b"xBs",
+    b"x<s", b"x=s", b"x>s", b"x?s", b"x@s", b"xAs", b"xBs", b"xCs",
 ];
 
 /// The descriptors of an `OSError` the runtime raised, by kind code
@@ -425,7 +426,7 @@ fn system_exit() -> Option<i32> {
 pub extern "C" fn pt_uncaught() -> ! {
     crate::flush();
     if let Some(status) = system_exit() {
-        std::process::exit(status);
+        crate::exit(status);
     }
     PENDING.with_borrow(|slot| {
         let Some(p) = slot.as_ref() else { return };
@@ -436,7 +437,7 @@ pub extern "C" fn pt_uncaught() -> ! {
             .and_then(|()| err.write_all(line.as_bytes()))
             .and_then(|()| err.write_all(p.tail));
     });
-    std::process::exit(1)
+    crate::exit(1)
 }
 
 /// `str(e)`, a new string; null when it nests deeper than `run` allows.
@@ -670,8 +671,8 @@ mod tests {
 
     #[test]
     fn a_programs_own_class_has_its_names_and_its_bases_message() {
-        // `Missing(KeyError)` from module `a`, code 19 (`C`), holding `'k'`.
-        let desc: &[u8] = b"xC9\x09a.Missing\x07Missings";
+        // `Missing(KeyError)` from module `a`, code 20 (`D`), holding `'k'`.
+        let desc: &[u8] = b"xD9\x09a.Missing\x07Missings";
         // SAFETY: as above; each object is live until its last dec.
         unsafe {
             let s = pstr::into_ptr(PtStr::new("k · é".into()));
@@ -683,10 +684,10 @@ mod tests {
             assert_eq!(pstr::borrow(text).text(), "'k · é'");
             pstr::pt_str_dec(text);
             set_pending(e, b"", b"");
-            assert_eq!(pt_pending_is(1 << 19), 1);
+            assert_eq!(pt_pending_is(1 << 20), 1);
             assert_eq!(pt_pending_is(1 << KEY_ERROR), 0);
             seq::pt_seq_dec(pt_catch());
-            let bare = seq::pt_seq_new(b"xD0\x01E\x01E".as_ptr(), 7, 0);
+            let bare = seq::pt_seq_new(b"xE0\x01E\x01E".as_ptr(), 7, 0);
             assert_eq!(uncaught_line(bare as u64), "E");
             seq::pt_seq_dec(bare);
         }

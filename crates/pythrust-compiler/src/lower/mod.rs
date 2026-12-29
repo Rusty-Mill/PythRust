@@ -146,10 +146,15 @@ fn lower_reaching(module: &Module, types: &Types, reach: Reach) -> Result<Progra
             defs.insert(f.name.name.as_str(), f);
         }
     }
-    let stubs = module.stubs.iter().map(|f| (f.name.name.as_str(), f));
+    let stubs = module.stubs.iter().chain(&module.py_stubs);
+    let stubs = stubs.map(|f| (f.name.name.as_str(), f));
+    let python = module.py_stubs.iter().map(|f| f.name.name.as_str());
     let mut cx = Cx {
         types,
         stubs: stubs.collect(),
+        python: python.collect(),
+        imports_python: module.python.is_some(),
+        pinned: &module.py_pinned,
         reprs: Vec::new(),
         globals: globals::Globals::new(module, &defs),
         faulting: faults::faulting(&defs, types),
@@ -219,6 +224,12 @@ struct Cx<'a> {
     statics: BTreeSet<String>,
     /// The Rust binding functions, by dotted name (M6b).
     stubs: HashMap<&'a str, &'a StubDef>,
+    /// The stubs, by name, that are Python's (D283).
+    python: HashSet<&'a str>,
+    /// Whether the program imports from Python at all.
+    imports_python: bool,
+    /// [`Module::py_pinned`].
+    pinned: &'a std::collections::BTreeMap<usize, usize>,
     /// Functions that may return with a catchable fault pending.
     faulting: HashSet<&'a str>,
     /// Instances by function name, argument types and result type.
@@ -258,6 +269,12 @@ struct Job<'a> {
 }
 
 impl<'a> Cx<'a> {
+    /// Whether a `dyn` may hold a Python object, which only an import
+    /// gives.
+    fn imports_python(&self) -> bool {
+        self.imports_python
+    }
+
     fn reserve(&mut self) -> FuncId {
         self.funcs.push(None);
         FuncId(self.funcs.len() - 1)

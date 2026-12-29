@@ -156,6 +156,33 @@ pub const DYN_TYPES: [(Ty, &str); 6] = [
     (Ty::Bytes, "bytes"),
 ];
 
+/// The tag of a box holding a Python object (D285), after [`DYN_TYPES`].
+pub const PY_TAG: i64 = 6;
+
+/// What [`Rvalue::Python`] asks of Python.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PyOp {
+    /// Imports the module its one operand, a `Str`, names (D243).
+    Import,
+    /// The named attribute of the object in the first operand, a `dyn`.
+    Attr(String),
+    /// As `Attr`, but kept in Python whatever it is, to be called.
+    Bind(String),
+    /// The named method of the first operand's object, on the rest.
+    Method(String),
+    /// The function the stub `name` (`module.func`) declares, found before
+    /// its arguments run; `raises` as for `Call`.
+    Function { name: String, raises: bool },
+    /// The first operand, the function of stub `name`, on the rest;
+    /// `raises` when the stub declares what Python may raise (D286).
+    Call { name: String, raises: bool },
+    /// `str` of the object in the one operand.
+    Show,
+    /// Stops the program: the operand's object is no value of the named
+    /// type (D277).
+    Mismatch(String),
+}
+
 /// The fault a `dyn` of the wrong type stops with (D277), in `run` and
 /// `build` alike: the wanted type and what the box holds.
 pub fn dyn_mismatch(want: &str, got: &str) -> String {
@@ -465,6 +492,9 @@ pub enum Rvalue {
     /// value of the destination's type; the operands are its arguments
     /// in parameter order, borrowed. It raises only what its stub says.
     Rust(String, Vec<Operand>),
+    /// A step into Python (M6e-3, D289) on the borrowed operands, giving a
+    /// new value of the destination's type.
+    Python(PyOp, Vec<Operand>),
     /// `a + b` on two `Str`s.
     Concat(Operand, Operand),
     /// `s * n`, a `Str` and an `Int`. Fails when too large to allocate.
@@ -824,7 +854,8 @@ impl Rvalue {
             | Rvalue::MakeClosure(_, args)
             | Rvalue::NewSeq(args)
             | Rvalue::Std(_, args)
-            | Rvalue::Rust(_, args) => args.clone(),
+            | Rvalue::Rust(_, args)
+            | Rvalue::Python(_, args) => args.clone(),
             Rvalue::Submit { exec, args, .. } => {
                 std::iter::once(*exec).chain(args.iter().copied()).collect()
             }

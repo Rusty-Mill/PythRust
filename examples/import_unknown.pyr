@@ -1,5 +1,0 @@
-# expect-exit: 1
-# expect-error: `nosuchmodule` is not a standard module, and no pythrust.toml names it
-import nosuchmodule
-
-print("unreachable")

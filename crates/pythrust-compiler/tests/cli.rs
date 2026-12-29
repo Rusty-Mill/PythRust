@@ -278,28 +278,18 @@ fn rust_binding_without_functions_is_refused() {
     }
 }
 
-/// `import` of a name no manifest gives says where it looked; a manifest
-/// that does not name it says which one; a binding named like a standard
-/// module is refused at its line in the manifest.
+/// A name no manifest gives is a Python module (D243), which `check`
+/// takes as a `dyn`; a binding named like a standard module is refused
+/// at its line in the manifest.
 #[test]
 fn rust_binding_names_are_resolved() {
     let tmp = scratch("rust_binding_names_are_resolved");
     let out = pythrust("check", &tmp, "rust_not_given", "import fastfs\n");
-    assert_eq!(out.status.code(), Some(1));
-    let err = text(&out.stderr);
-    let named = "rust_not_given.pyr:1:8: parse error: `fastfs` is not a standard module, \
-                 and no pythrust.toml names it";
-    assert!(err.contains(named), "{err}");
-    assert!(err.contains("or any directory above it)"), "{err}");
+    assert!(out.status.success(), "{out:?}");
 
     let dir = project(&tmp, "unnamed", FASTFS);
     let out = pythrust("check", &dir, "main", "import sys, other\n");
-    let err = text(&out.stderr);
-    assert!(err.contains("main.pyr:1:13: parse error"), "{err}");
-    assert!(
-        err.contains("pythrust.toml has no `other` in `[rust]`"),
-        "{err}"
-    );
+    assert!(out.status.success(), "{out:?}");
 
     let dir = project(&tmp, "os", FASTFS);
     let manifest = fs::read_to_string(dir.join("pythrust.toml")).unwrap();
@@ -374,13 +364,8 @@ fn discovery_follows_the_programs_path_and_paths_may_climb() {
         .output()
         .unwrap();
     let err = text(&out.stderr);
-    // The current directory may be reported through a symlink (macOS's
-    // `/var` is `/private/var`), so match the path's tail.
-    let looked = format!(
-        "climb bare{}real or any directory above it",
-        std::path::MAIN_SEPARATOR
-    );
-    assert!(err.contains("none in ") && err.contains(&looked), "{err}");
+    assert!(out.status.success(), "{out:?}");
+    assert!(!err.contains("using "), "{err}");
 
     let root = project(&tmp, "climb", FASTFS);
     let shared = root.join("app");
@@ -423,18 +408,15 @@ fn discovery_does_not_resolve_symlinks() {
     fs::create_dir_all(base.join("other")).unwrap();
     std::os::unix::fs::symlink(proj.join("src"), base.join("other/link")).unwrap();
 
-    // Through the link, the walk sees `other/link`, `other`, ... and not `proj`.
+    // Through the link, the walk sees `other/link`, `other`, ... and not `proj`,
+    // so no manifest names `fastfs` and it is a Python module (D243).
     let out = Command::new(env!("CARGO_BIN_EXE_pythrust"))
         .arg("check")
         .arg(base.join("other/link/main.pyr"))
         .output()
         .unwrap();
-    let err = text(&out.stderr);
-    let looked = format!(
-        "none in {} or any directory above it",
-        base.join("other/link").display()
-    );
-    assert!(err.contains(&looked), "{err}");
+    assert!(out.status.success(), "{out:?}");
+    assert!(!text(&out.stderr).contains("pythrust: using"), "{out:?}");
 
     // `link/../x` is `other/x` as text, though the OS reads `proj/x`:
     // the manifest in `other` is the one used.
@@ -982,4 +964,264 @@ fn slice_never_produced_bounds_keep_native_faults_and_empty_iteration() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+/// Writes `helpers.py` beside `helpers.pyr`, a stub of `stub`.
+fn python_project(tmp: &Path, test: &str, stub: &str) -> PathBuf {
+    let dir = scratch_dir(tmp, test);
+    let module = "def half(n):\n    return n / 2\n\n\ndef fail(n):\n    raise ValueError(n)\n";
+    fs::write(dir.join("helpers.py"), module).unwrap();
+    if !stub.is_empty() {
+        fs::write(dir.join("helpers.pyr"), stub).unwrap();
+    }
+    dir
+}
+
+/// What the crossing stops a program for (D257, D286): each is a fault,
+/// which `except Exception` does not catch.
+#[test]
+fn python_crossing_faults_are_not_caught() {
+    let tmp = scratch("python_crossing_faults_are_not_caught");
+    let stub = "temper def half(n: int) -> int: ...\ntemper def fail(n: int) -> None: ...\n";
+    let dir = python_project(&tmp, "stubbed", stub);
+    let cases = [
+        (
+            "helpers.half(3)",
+            "TypeError: helpers.half: result: expected int, got float",
+        ),
+        ("helpers.fail(3)", "declares no `raises PythonError`"),
+        (
+            "d: dyn = 1\n    d.real",
+            "AttributeError: `.real` of a `dyn` holding int is not supported",
+        ),
+    ];
+    for (i, (call, want)) in cases.iter().enumerate() {
+        let src = format!(
+            "import helpers\ntry:\n    print(\"start\")\n    {call}\nexcept Exception:\n    print(\"caught\")\n"
+        );
+        let name = format!("fault{i}");
+        let out = pythrust("run", &dir, &name, &src);
+        assert_eq!(out.status.code(), Some(1), "{call}: {out:?}");
+        assert_eq!(text(&out.stdout).trim_end(), "start", "{call}");
+        assert!(text(&out.stderr).contains(want), "{call}: {out:?}");
+        assert_same_built(&dir, &name, &src, &out);
+    }
+}
+
+/// `build` of `src`, run, ends as `run` did: same status and streams.
+fn assert_same_built(dir: &Path, name: &str, src: &str, ran: &Output) {
+    build_runtime(Path::new(env!("CARGO_BIN_EXE_pythrust")));
+    let built = pythrust("build", dir, name, src);
+    assert!(built.status.success(), "{built:?}");
+    let exe = dir
+        .join(name)
+        .with_extension(std::env::consts::EXE_EXTENSION);
+    let out = Command::new(exe).output().unwrap();
+    assert_eq!(out.status.code(), ran.status.code(), "{out:?}");
+    assert_eq!(text(&out.stdout), text(&ran.stdout), "{out:?}");
+    assert_eq!(text(&out.stderr), text(&ran.stderr), "{out:?}");
+}
+
+/// A finalizer's print goes to stderr, released or held to the end (D292).
+#[test]
+fn a_python_finalizer_prints_to_stderr() {
+    let tmp = scratch("a_python_finalizer_prints_to_stderr");
+    let module = concat!(
+        "class Made:\n",
+        "    def __init__(self, name):\n",
+        "        self.name = name\n",
+        "    def __del__(self):\n",
+        "        print('released', self.name)\n",
+        "def make(name):\n",
+        "    return Made(name)\n",
+    );
+    fs::write(tmp.join("made.py"), module).unwrap();
+    let src = "import made\nheld = made.make('held')\nmade.make('temp')\nprint('after')\n";
+
+    let out = pythrust("run", &tmp, "fin", src);
+    assert_eq!(text(&out.stdout), "after\n", "{out:?}");
+    for name in ["released temp", "released held"] {
+        assert!(text(&out.stderr).contains(name), "{out:?}");
+    }
+
+    assert_same_built(&tmp, "fin", src, &out);
+}
+
+/// Python's `sys.argv` is the program's.
+#[test]
+fn python_sees_the_programs_arguments() {
+    let tmp = scratch("python_sees_the_programs_arguments");
+    let module = "import sys\ndef seen():\n    return ','.join(sys.argv[1:])\n";
+    fs::write(tmp.join("args.py"), module).unwrap();
+    let src = "import args\ns: str = args.seen()\nprint(s)\n";
+    let path = source(&tmp, "argv", src);
+    let ran = Command::new(env!("CARGO_BIN_EXE_pythrust"))
+        .arg("run")
+        .arg(&path)
+        .args(["a b", "c"])
+        .output()
+        .unwrap();
+    assert_eq!(text(&ran.stdout), "a b,c\n", "{ran:?}");
+
+    build_runtime(Path::new(env!("CARGO_BIN_EXE_pythrust")));
+    assert!(pythrust("build", &tmp, "argv", src).status.success());
+    let exe = path.with_extension(std::env::consts::EXE_EXTENSION);
+    let out = Command::new(exe).args(["a b", "c"]).output().unwrap();
+    assert_eq!(text(&out.stdout), "a b,c\n", "{out:?}");
+}
+
+/// `from` looks a module's attribute up once, as CPython does.
+#[test]
+fn a_python_from_import_looks_the_name_up_once() {
+    let tmp = scratch("a_python_from_import_looks_the_name_up_once");
+    let module = concat!(
+        "count = 0\n",
+        "def __getattr__(name):\n",
+        "    global count\n",
+        "    count += 1\n",
+        "    return count\n",
+    );
+    fs::write(tmp.join("lazy.py"), module).unwrap();
+    let src = "from lazy import x\nprint(x)\n";
+
+    let out = pythrust("run", &tmp, "once", src);
+    assert_eq!(text(&out.stdout), "1\n", "{out:?}");
+
+    assert_same_built(&tmp, "once", src, &out);
+}
+
+/// An import with no stub and no module is found out only when it runs
+/// (D243), in the built program too.
+#[test]
+fn a_missing_python_module_is_found_when_the_program_runs() {
+    let tmp = scratch("a_missing_python_module_is_found_when_the_program_runs");
+    let src = "import nosuchmodule\nprint(1)\n";
+    assert!(pythrust("check", &tmp, "missing", src).status.success());
+
+    let out = pythrust("run", &tmp, "missing", src);
+    assert_eq!(out.status.code(), Some(1));
+    let want = "PythonError: ModuleNotFoundError: No module named 'nosuchmodule'";
+    assert!(text(&out.stderr).contains(want), "{out:?}");
+
+    assert_same_built(&tmp, "missing", src, &out);
+}
+
+/// A Python stub holds only crossing types and `raises PythonError`, and
+/// a tempered caller declares it.
+#[test]
+fn python_stubs_are_checked() {
+    let tmp = scratch("python_stubs_are_checked");
+    let cases = [
+        (
+            "temper def half(n: set[int]) -> int: ...\n",
+            "helpers.half(1)\n",
+            "`set` does not cross into Python",
+        ),
+        (
+            "temper def half(n: int) -> int raises OSError: ...\n",
+            "helpers.half(1)\n",
+            "a Python stub raises only `PythonError` or `Exception`, not `OSError`",
+        ),
+        (
+            "temper def half(n: int) -> int raises PythonError: ...\n",
+            "temper def f() -> int:\n    return helpers.half(1)\n",
+            "raises PythonError",
+        ),
+    ];
+    for (i, (stub, body, want)) in cases.iter().enumerate() {
+        let dir = python_project(&tmp, &format!("case{i}"), stub);
+        let src = format!("import helpers\n{body}");
+        let out = pythrust("check", &dir, "main", &src);
+        assert_eq!(out.status.code(), Some(1), "{stub}: {out:?}");
+        assert!(text(&out.stderr).contains(want), "{stub}: {out:?}");
+    }
+    let stub = "temper def half(n: int) -> int raises PythonError: ...\n";
+    let dir = python_project(&tmp, "declared", stub);
+    let src =
+        "import helpers\ntemper def f() -> int raises PythonError:\n    return helpers.half(1)\n";
+    let out = pythrust("check", &dir, "main", src);
+    assert!(out.status.success(), "{out:?}");
+}
+
+/// Where the built program once differed from `run`: a flush of stdout
+/// keeps the helper, an uncaught exception still shows the object it
+/// holds, arguments are sent as the call finds them, and a scalar `dyn`
+/// has no method before its arguments run. And what both must do as
+/// CPython does: a stubbed module runs at its `import`, keywords bind by
+/// name, an object made for a call lives until it, and a method is found
+/// before its arguments run.
+#[test]
+fn a_built_program_uses_python_as_run_does() {
+    let tmp = scratch("a_built_program_uses_python_as_run_does");
+    let dir = python_project(&tmp, "stubbed", "temper def make(n: int) -> dyn: ...\n");
+    let helpers = concat!(
+        "class Made:\n",
+        "    def __init__(self, n):\n",
+        "        self.n = n\n",
+        "    def __repr__(self):\n",
+        "        return f'Made({self.n})'\n",
+        "    def two(self, a, b):\n",
+        "        return f'{a} {b}'\n",
+        "    def take(self, other):\n",
+        "        return other.n\n",
+        "print('imported')\n",
+        "def make(n):\n",
+        "    return Made(n)\n",
+    );
+    fs::write(dir.join("helpers.py"), helpers).unwrap();
+    let cases = [
+        concat!(
+            "import sys\n",
+            "a = helpers.make(1)\n",
+            "sys.stdout.flush()\n",
+            "b = helpers.make(2)\n",
+            "n: int = a.n\n",
+            "print(n)\n",
+        ),
+        "a = helpers.make(1)\nraise ValueError([a])\n",
+        concat!(
+            "o = helpers.make(1)\n",
+            "xs = [1, 2, 3]\n",
+            "s: str = o.two(xs, xs.pop())\n",
+            "print(s)\n",
+        ),
+        concat!(
+            "def side() -> int:\n",
+            "    print('side')\n",
+            "    return 1\n",
+            "d: dyn = 5\n",
+            "d.foo(side())\n",
+        ),
+        "print('after')\n",
+        concat!(
+            "o = helpers.make(n=1)\n",
+            "m: int = o.take(helpers.make(2))\n",
+            "print(m)\n",
+        ),
+        concat!(
+            "def side() -> int:\n",
+            "    print('side')\n",
+            "    return 1\n",
+            "o = helpers.make(1)\n",
+            "o.missing(side())\n",
+        ),
+    ];
+    for (i, body) in cases.iter().enumerate() {
+        let name = format!("same{i}");
+        let src = format!("import helpers\n{body}");
+        let ran = pythrust("run", &dir, &name, &src);
+        assert!(text(&ran.stdout).starts_with("imported\n"), "{ran:?}");
+        assert!(!text(&ran.stderr).contains("KeyError"), "{ran:?}");
+        assert_same_built(&dir, &name, &src, &ran);
+    }
+}
+
+/// A stubbed function is called, not passed around.
+#[test]
+fn a_python_function_is_not_a_value_yet() {
+    let tmp = scratch("a_python_function_is_not_a_value_yet");
+    let dir = python_project(&tmp, "stubbed", "temper def half(n: int) -> int: ...\n");
+    let out = pythrust("check", &dir, "main", "import helpers\nf = helpers.half\n");
+    let err = text(&out.stderr);
+    assert!(err.contains("`helpers.half` is a Python function"), "{err}");
 }

@@ -7,7 +7,9 @@
 //! the name `join` is `os.path.join`.
 
 use super::{error, Parser};
-use crate::ast::{Binding, Expr, ExprKind, Ident, LocalModule, Stmt, StmtKind, Target, TargetKind};
+use crate::ast::{
+    Arg, Binding, Expr, ExprKind, Ident, LocalModule, Stmt, StmtKind, Target, TargetKind, PY_IMPORT,
+};
 use crate::diag::{Diagnostic, Result};
 use crate::span::Span;
 use crate::stdlib::{self, ModuleDef, StdFn};
@@ -74,6 +76,9 @@ pub(super) enum Module<'a> {
     /// `import a.b` (D78).
     Package(String),
     Binding(&'a Binding),
+    /// An unstubbed Python module, by its dotted path: a `dyn` value,
+    /// not a name the parser resolves (D243).
+    Dyn(String),
 }
 
 /// What a name an import binds stands for. None is a value (D83).
@@ -83,6 +88,9 @@ pub(super) enum Imported<'a> {
     /// A function `from` binds: its qualified name, `a.f` or
     /// `os.path.join`.
     Func(String),
+    /// A Python stub's function `from` binds, and where that import
+    /// starts.
+    Pinned(String, usize),
 }
 
 /// A dotted module path as written, `a.b.c`.
@@ -196,7 +204,9 @@ impl<'a> Parser<'a> {
                 continue;
             }
             let module = self.import_module(&path, &mut stmts)?;
-            if self.eat(&TokenKind::As) {
+            if let Module::Dyn(full) = module {
+                self.bind_python(&path, &full, &mut stmts)?;
+            } else if self.eat(&TokenKind::As) {
                 let alias = self.binding_name("a name for the module")?;
                 self.bind_name(&alias.name, Imported::Module(module));
             } else {
@@ -379,10 +389,19 @@ impl<'a> Parser<'a> {
     fn import_module(&mut self, path: &Path, stmts: &mut Vec<Stmt>) -> Result<Module<'a>> {
         let text = path.text();
         let first = &path.parts[0];
-        if let [one] = path.parts.as_slice() {
-            if let Some(binding) = self.import_binding(one)? {
-                return Ok(Module::Binding(binding));
+        let whole = Ident {
+            name: text.clone(),
+            span: path.span(),
+        };
+        if let Some(binding) = self.import_binding(&whole)? {
+            // Python runs a stubbed module at its `import`, as any other.
+            if binding.python && !binding.funcs.is_empty() {
+                stmts.push(import_only(&text, path.span()));
             }
+            return Ok(match binding.funcs.is_empty() {
+                true => Module::Dyn(text),
+                false => Module::Binding(binding),
+            });
         }
         if let Some(local) = self.local(&text) {
             return Ok(Module::Local(local));
@@ -403,6 +422,25 @@ impl<'a> Parser<'a> {
         }
         stmts.extend(self.initialize(module, path.span()));
         Ok(Module::Std(module, text))
+    }
+
+    /// What `import` of the unstubbed Python module `full` binds: its
+    /// `as` name to it, or else its first name to the top package, once
+    /// the whole path is imported, as CPython does.
+    fn bind_python(&mut self, path: &Path, full: &str, stmts: &mut Vec<Stmt>) -> Result<()> {
+        let span = path.span();
+        if self.eat(&TokenKind::As) {
+            let alias = self.binding_name("a name for the module")?;
+            stmts.push(assign(&alias.name, python_import(full, span), span));
+            return Ok(());
+        }
+        let top = &path.parts[0].name;
+        if top != full {
+            let whole = StmtKind::Expr(python_import(full, span));
+            stmts.push(Stmt { kind: whole, span });
+        }
+        stmts.push(assign(top, python_import(top, span), span));
+        Ok(())
     }
 
     /// The assignments that initialize `module`'s variables, unless an
@@ -432,7 +470,8 @@ impl<'a> Parser<'a> {
         let prefix = format!("{path}.");
         let within = |name: &str| name.starts_with(&prefix);
         let imported = self.packages.iter().any(|p| p == path || within(p));
-        imported || self.locals.iter().any(|m| within(&m.name))
+        let stubbed = self.bindings.iter().any(|b| b.python && within(&b.name));
+        imported || stubbed || self.locals.iter().any(|m| within(&m.name))
     }
 
     /// `name as alias` from `module`: a submodule or function is bound
@@ -449,6 +488,10 @@ impl<'a> Parser<'a> {
             Module::Local(m) => from_local(m, &path, name)?,
             Module::Package(p) => Some(self.package_member(p, &path, name)?),
             Module::Binding(b) => Some(from_binding(b, &path, name)?),
+            Module::Dyn(full) => {
+                let got = python_import(&format!("{full}:{}", name.name), name.span);
+                return Ok(vec![assign(&alias.name, got, name.span)]);
+            }
         };
         let Some(imported) = found else {
             return Ok(vec![assign(
@@ -457,8 +500,24 @@ impl<'a> Parser<'a> {
                 name.span,
             )]);
         };
+        // A stubbed module found as a package's member runs here too.
+        let runs = matches!(&imported, Imported::Module(Module::Binding(b)) if b.python);
+        let runs = runs && matches!(module, Module::Package(_));
+        let mut stmts: Vec<Stmt> = runs
+            .then(|| import_only(&path, name.span))
+            .into_iter()
+            .collect();
+        let imported = match (module, imported) {
+            (Module::Binding(b), Imported::Func(f)) if b.python => {
+                let site = name.span.start;
+                let kept = crate::ast::pinned_name(&name.name, site);
+                stmts.push(import_only(&format!("{}:{kept}", b.name), name.span));
+                Imported::Pinned(f, site)
+            }
+            (_, imported) => imported,
+        };
         self.bind_name(&alias.name, imported);
-        Ok(Vec::new())
+        Ok(stmts)
     }
 
     /// `path`, a module or package in the package `p`.
@@ -468,6 +527,13 @@ impl<'a> Parser<'a> {
         }
         if self.is_package(path) {
             return Ok(Imported::Module(Module::Package(path.to_string())));
+        }
+        let whole = Ident {
+            name: path.to_string(),
+            span: name.span,
+        };
+        if let Some(binding) = self.import_binding(&whole)? {
+            return Ok(Imported::Module(Module::Binding(binding)));
         }
         let msg = format!("package `{p}` has no module `{}`", name.name);
         Err(error(name.span, msg))
@@ -488,6 +554,10 @@ impl<'a> Parser<'a> {
     pub(super) fn imported_expr(&mut self, imported: Imported<'a>, first: Span) -> Result<Expr> {
         let module = match imported {
             Imported::Func(path) => return self.func_name(&path, first),
+            Imported::Pinned(path, site) => {
+                self.py_pinned.insert(first.start, site);
+                return Ok(name_expr(&path, first));
+            }
             Imported::Module(module) => module,
         };
         match module {
@@ -495,6 +565,8 @@ impl<'a> Parser<'a> {
             Module::Local(local) => self.local_name(local, first),
             Module::Package(path) => self.package_name(path, first),
             Module::Binding(binding) => self.binding_func(binding, first),
+            // Never bound: `bind_python` assigns a variable instead.
+            Module::Dyn(path) => Ok(name_expr(&path, first)),
         }
     }
 
@@ -546,6 +618,10 @@ impl<'a> Parser<'a> {
                 .find(|m| m.name == path);
             if let Some(local) = local {
                 return self.local_name(local, span);
+            }
+            let stubbed = self.imported_bindings.iter().copied();
+            if let Some(stub) = stubbed.filter(|b| b.python).find(|b| b.name == path) {
+                return self.binding_func(stub, span);
             }
             if !self.is_package(&path) {
                 let msg = format!("module `{path}` is not imported here; write `import {path}`");
@@ -638,7 +714,7 @@ impl<'a> Parser<'a> {
     fn check_bindable(&self, name: Ident) -> Result<Ident> {
         let kind = match self.imported(&name.name) {
             None => return Ok(name),
-            Some(Imported::Func(_)) => "function",
+            Some(Imported::Func(_) | Imported::Pinned(..)) => "function",
             Some(Imported::Module(Module::Package(_))) => "package",
             Some(Imported::Module(Module::Binding(_))) => "Rust binding",
             Some(Imported::Module(_)) => "module",
@@ -667,6 +743,7 @@ fn top<'a>(path: &Path, module: Module<'a>) -> Result<Module<'a>> {
             Ok(Module::Std(m, m.name.to_string()))
         }
         Module::Local(_) | Module::Package(_) if dotted => Ok(Module::Package(first.name.clone())),
+        Module::Binding(b) if dotted && b.python => Ok(Module::Package(first.name.clone())),
         other => Ok(other),
     }
 }
@@ -677,6 +754,7 @@ fn module_path(module: &Module<'_>) -> String {
         Module::Std(_, p) | Module::Package(p) => p.clone(),
         Module::Local(m) => m.name.clone(),
         Module::Binding(b) => b.name.clone(),
+        Module::Dyn(p) => p.clone(),
     }
 }
 
@@ -743,6 +821,26 @@ fn assign(var: &str, value: Expr, span: Span) -> Stmt {
         kind: StmtKind::Assign { target, value },
         span,
     }
+}
+
+/// The call an unstubbed Python import evaluates (D243).
+/// The statement that imports the Python module `what`, binding nothing.
+fn import_only(what: &str, span: Span) -> Stmt {
+    let kind = StmtKind::Expr(python_import(what, span));
+    Stmt { kind, span }
+}
+
+fn python_import(what: &str, span: Span) -> Expr {
+    let expr = |kind| Expr { kind, span };
+    let what = Arg {
+        name: None,
+        value: expr(ExprKind::Str(what.to_string())),
+        span,
+    };
+    expr(ExprKind::Call {
+        func: Box::new(name_expr(PY_IMPORT, span)),
+        args: vec![what],
+    })
 }
 
 fn name_expr(name: &str, span: Span) -> Expr {

@@ -23,6 +23,7 @@
 #![deny(unsafe_code)]
 
 pub mod abi;
+mod bridge;
 pub mod csv;
 pub mod exc;
 pub mod fmt;
@@ -31,6 +32,7 @@ mod gc;
 pub mod num;
 pub mod obj;
 pub mod os;
+pub mod python;
 pub mod range;
 pub mod re;
 pub mod re_parse;
@@ -71,6 +73,28 @@ pub(crate) fn live_inc() {
 pub(crate) fn live_dec() {
     if cfg!(debug_assertions) {
         LIVE.fetch_sub(1, Relaxed);
+    }
+}
+
+/// What else every exit does after its last message, set by a part of
+/// the runtime that a program may not link ([`python`]).
+static AT_EXIT: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Has every exit from here on run `hook`.
+fn at_exit(hook: fn()) {
+    // Only one caller, whose first hook stands.
+    let _ = AT_EXIT.set(hook);
+}
+
+/// Ends the process with `status`, once everything is written.
+fn exit(status: i32) -> ! {
+    run_at_exit();
+    std::process::exit(status)
+}
+
+fn run_at_exit() {
+    if let Some(hook) = AT_EXIT.get() {
+        hook();
     }
 }
 
@@ -162,7 +186,7 @@ fn publish<'a>(line: &mut Vec<u8>, out: &'a Mutex<Vec<u8>>) -> Option<MutexGuard
 fn fail_with(msg: &str) -> ! {
     flush();
     let _ = writeln!(io::stderr(), "pythrust: {msg}");
-    std::process::exit(1)
+    crate::exit(1)
 }
 
 /// Writes this thread's pending line and everything buffered to stdout,
@@ -228,7 +252,7 @@ pub unsafe extern "C" fn pt_fail(msg: *const u8, len: usize) -> ! {
     let msg = unsafe { std::slice::from_raw_parts(msg, len) };
     flush();
     let _ = io::stderr().write_all(msg);
-    std::process::exit(1)
+    crate::exit(1)
 }
 
 /// Ends the program on a runtime error whose message has a part known
@@ -262,7 +286,7 @@ pub unsafe extern "C" fn pt_fail_mid(
         .write_all(head)
         .and_then(|()| err.write_all(mid.text().as_bytes()))
         .and_then(|()| err.write_all(tail));
-    std::process::exit(1)
+    crate::exit(1)
 }
 
 /// Ends the program on a runtime bug: something generated code
@@ -276,7 +300,7 @@ fn internal(what: &str) -> ! {
 fn fault(message: &str) -> ! {
     flush();
     let _ = writeln!(io::stderr(), "pythrust-rt: {message}");
-    std::process::exit(1)
+    crate::exit(1)
 }
 
 /// Process entry. Not built for unit tests, whose harness has its own.
@@ -299,6 +323,7 @@ mod entry {
         unsafe { pythrust_main(super::exc::pt_ctx()) };
         super::gc::collect_all();
         super::flush();
+        super::run_at_exit();
         super::leak_status(cfg!(debug_assertions), super::LIVE.load(super::Relaxed))
     }
 }

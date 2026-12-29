@@ -38,6 +38,7 @@ mod exc;
 mod num;
 mod opt;
 mod pair;
+mod python;
 mod repr;
 mod seq;
 mod stdlib;
@@ -269,6 +270,13 @@ enum Rt {
     FmtFloat,
     FmtStr,
     StrOrd,
+    PyImport,
+    PyAttr,
+    PyMethod,
+    PyFunction,
+    PyCall,
+    PyShow,
+    PyMismatch,
     StrChr,
     SeqFsum,
     ListInsert,
@@ -279,7 +287,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 148] = [
+    const ALL: [Rt; 155] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -421,6 +429,13 @@ impl Rt {
         Rt::FmtFloat,
         Rt::FmtStr,
         Rt::StrOrd,
+        Rt::PyImport,
+        Rt::PyAttr,
+        Rt::PyMethod,
+        Rt::PyFunction,
+        Rt::PyCall,
+        Rt::PyShow,
+        Rt::PyMismatch,
         Rt::StrChr,
         Rt::SeqFsum,
         Rt::ListInsert,
@@ -564,6 +579,13 @@ impl Rt {
             Rt::FmtFloat => "pt_fmt_float",
             Rt::FmtStr => "pt_fmt_str",
             Rt::StrOrd => "pt_str_ord",
+            Rt::PyImport => "pt_py_import",
+            Rt::PyAttr => "pt_py_attr",
+            Rt::PyMethod => "pt_py_method",
+            Rt::PyFunction => "pt_py_function",
+            Rt::PyCall => "pt_py_call",
+            Rt::PyShow => "pt_py_show",
+            Rt::PyMismatch => "pt_py_mismatch",
             Rt::StrChr => "pt_str_chr",
             Rt::SeqFsum => "pt_seq_fsum",
             Rt::Mark => "pt_mark",
@@ -699,6 +721,16 @@ impl Rt {
             Rt::FmtFloat => (vec![F64, ptr], Some(ptr)),
             Rt::FmtStr => (vec![ptr, ptr], Some(ptr)),
             Rt::StrOrd => (vec![ptr], Some(I64)),
+            Rt::PyImport => (vec![ptr; 5], Some(ptr)),
+            Rt::PyAttr => (vec![ptr, ptr, ptr, I8, ptr, ptr, ptr, ptr], Some(ptr)),
+            Rt::PyMethod => (vec![ptr; 8], Some(ptr)),
+            Rt::PyFunction => (vec![ptr, ptr, I8, ptr, ptr, ptr, ptr], Some(ptr)),
+            Rt::PyCall => (
+                vec![ptr, ptr, ptr, ptr, ptr, ptr, I8, ptr, ptr, ptr, ptr],
+                Some(I64),
+            ),
+            Rt::PyShow => (vec![ptr; 5], Some(ptr)),
+            Rt::PyMismatch => (vec![ptr; 7], None),
             Rt::StrChr => (vec![I64, ptr, ptr, ptr, ptr], Some(ptr)),
             Rt::SeqFsum => (vec![ptr, F64], Some(F64)),
         }
@@ -1412,6 +1444,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             Rvalue::StrLit(text) => self.str_lit(text),
             Rvalue::Std(f, args) => self.std(*f, args, self.func.locals[dest.0], span),
             Rvalue::Rust(name, args) => self.rust(name, args, dest, span),
+            Rvalue::Python(op, args) => self.python(op, args, dest, span),
             Rvalue::Concat(a, b) => self.rt_on(Rt::StrConcat, &[*a, *b]),
             Rvalue::Repeat(s, n) => self.rt_nonnull(Rt::StrRepeat, &[*s, *n], span, TOO_LARGE),
             Rvalue::Index(d, k) if is_table(self.func.ty(*d)) => self.dict_get(*d, *k, dest),

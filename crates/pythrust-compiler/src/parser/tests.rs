@@ -2064,6 +2064,7 @@ fn importing_a_binding_resolves_its_functions() {
     // A binding built by hand with no functions cannot be imported.
     let empty = Binding {
         name: "empty".to_string(),
+        python: false,
         funcs: Vec::new(),
     };
     let tokens = lex("import empty\nprint(1)\n").unwrap_or_else(|d| panic!("{d}"));

@@ -1,0 +1,20 @@
+# A Python module without a stub is a `dyn` (D243): its attributes and
+# methods give `dyn`s, converted where a type is written.
+from __future__ import annotations
+
+import py_helpers
+import py_helpers as helpers
+from py_helpers import Point
+
+
+def total(p: dyn) -> int:
+    n: int = p.total()
+    return n
+
+
+n: int = py_helpers.double(4)
+words: dyn = helpers.words("a b c")
+size: int = words.count("b")
+p: dyn = py_helpers.Point(1, 2)
+print(n, size, words, total(p), total(p.moved(5)), Point)
+helpers.shout("done")

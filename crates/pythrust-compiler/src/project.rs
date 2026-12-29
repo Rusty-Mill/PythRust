@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 
 use pythrust_compiler::ast::Ident;
 use pythrust_compiler::manifest::{self, toml, Manifest, RustDep};
-use pythrust_compiler::{stdlib, DiagKind, Diagnostic};
+use pythrust_compiler::{DiagKind, Diagnostic};
 
 use crate::bindings;
 use crate::cargo::Crate;
@@ -21,6 +21,8 @@ pub(crate) struct Project {
     pub(crate) crates: Vec<Crate>,
     /// `None` when every import is standard: then none is looked for.
     pub(crate) manifest: Option<Found>,
+    /// The imports that are no binding: unstubbed Python modules (D243).
+    pub(crate) python: Vec<String>,
 }
 
 /// A manifest read from disk.
@@ -44,8 +46,6 @@ impl Found {
 /// file's. Finding it checks only that the manifest exists (D81).
 pub(crate) struct Root {
     pub(crate) dir: PathBuf,
-    /// The main file's directory, where the walk started.
-    start: PathBuf,
     manifest: Option<PathBuf>,
 }
 
@@ -57,42 +57,37 @@ pub(crate) fn root(path: &str) -> Result<Root, String> {
         Some(dir) => dir.to_path_buf(),
         None => start.clone(),
     };
-    Ok(Root {
-        dir,
-        start,
-        manifest,
-    })
+    Ok(Root { dir, manifest })
 }
 
 /// The project of the program `graph`. A program importing only
 /// standard modules never reads the manifest; one importing a local
 /// module or package reads it when there is one, so a binding by the
-/// same name is an error (D125, D126); one importing a name neither
-/// standard nor a local module file needs it (D81), unless the name is
-/// a package directory the manifest does not give. An error comes
-/// rendered.
+/// same name is an error (D125, D126). A name neither standard, a local
+/// module file, nor a binding the manifest gives is a Python module
+/// (D243), unless it is a package directory. An error comes rendered.
 pub(crate) fn bindings(root: &Root, graph: &Graph, sources: &Sources) -> Result<Project, String> {
     let none = || Project {
         crates: Vec::new(),
         manifest: None,
+        python: Vec::new(),
     };
-    if graph.foreign.is_empty() && graph.locals.is_empty() && graph.packages.is_empty() {
+    if graph.foreign.is_empty()
+        && graph.locals.is_empty()
+        && graph.python.is_empty()
+        && graph.packages.is_empty()
+    {
         return Ok(none());
     }
     let package = |i: &Ident| graph.packages.contains(&i.name);
     let Some(file) = &root.manifest else {
-        let Some(first) = graph.foreign.iter().find(|i| !package(i)) else {
-            return Ok(none());
-        };
-        let why = format!(
-            "no pythrust.toml names it (none in {} or any directory above it)",
-            root.start.display()
-        );
-        let message = stdlib::not_standard(&first.name, &why);
-        return Err(render_import(sources, first, message));
+        let python = graph.foreign.iter().filter(|i| !package(i));
+        let python: Vec<String> = python.map(|i| i.name.clone()).collect();
+        python_order(graph, &python, sources)?;
+        return Ok(Project { python, ..none() });
     };
     let found = load(file.clone())?;
-    for local in &graph.locals {
+    for local in graph.locals.iter().chain(&graph.python) {
         let top = local.name.split('.').next().unwrap_or(&local.name);
         if !found.all.iter().any(|c| c.name == top) {
             continue;
@@ -108,17 +103,37 @@ pub(crate) fn bindings(root: &Root, graph: &Graph, sources: &Sources) -> Result<
         return Err(render_import(sources, &local.import, message));
     }
     let mut crates = Vec::new();
+    let mut python = Vec::new();
     for import in &graph.foreign {
-        match named(&found, import) {
-            Ok(c) => crates.push(c),
-            Err(_) if package(import) => {}
-            Err(m) => return Err(render_import(sources, import, m)),
+        match found.all.iter().find(|c| c.name == import.name) {
+            Some(c) => crates.push(c.clone()),
+            None if package(import) => {}
+            None => python.push(import.name.clone()),
         }
     }
+    python_order(graph, &python, sources)?;
     Ok(Project {
         crates,
         manifest: Some(found),
+        python,
     })
+}
+
+/// A local module's body runs before its importer's, so after a Python
+/// import in one file it would run before that Python does (D290).
+fn python_order(graph: &Graph, python: &[String], sources: &Sources) -> Result<(), String> {
+    let is_python = |n: &String| python.contains(n) || graph.python.iter().any(|m| m.name == *n);
+    for reorder in &graph.reorders {
+        if reorder.after.iter().any(is_python) {
+            let message = format!(
+                "`{}` runs a local module after a Python import, which is not supported \
+                 yet; import local modules first",
+                reorder.import.name
+            );
+            return Err(render_import(sources, &reorder.import, message));
+        }
+    }
+    Ok(())
 }
 
 /// The manifest above the current directory, for `pythrust lock`.
@@ -205,19 +220,6 @@ fn read(file: &Path) -> Result<Manifest, String> {
         })?;
     }
     Ok(manifest)
-}
-
-/// The binding `import` names in `found`.
-fn named(found: &Found, import: &Ident) -> Result<Crate, String> {
-    let Some(c) = found.all.iter().find(|c| c.name == import.name) else {
-        let why = format!(
-            "{} has no `{}` in `[rust]`",
-            found.path.display(),
-            import.name
-        );
-        return Err(stdlib::not_standard(&import.name, &why));
-    };
-    Ok(c.clone())
 }
 
 /// The binding `dep` of the manifest in `dir`.

@@ -15,6 +15,7 @@ mod builtins;
 mod fsum;
 mod methods;
 mod ops;
+mod python;
 mod release;
 mod rx;
 mod slice;
@@ -35,7 +36,7 @@ use std::rc::Rc;
 
 use crate::ast::{
     unqualified, Arg, BinOp, Block, CmpOp, CompFor, Expr, ExprKind, FuncDef, Gather, Handler,
-    Ident, LogicalOp, Module, RecordDef, RecordKind, Stmt, StmtKind, Target, TargetKind,
+    Ident, LogicalOp, Module, RecordDef, RecordKind, Stmt, StmtKind, StubDef, Target, TargetKind,
 };
 use crate::diag::{DiagKind, Diagnostic, Result};
 use crate::exc::{Class, ExcKind};
@@ -119,6 +120,13 @@ fn run_here<'m>(
         frames: Vec::new(),
         task_frames: 0,
         types,
+        stubbed: module
+            .py_stubs
+            .iter()
+            .map(|f| (f.name.name.as_str(), f))
+            .collect(),
+        pinned: &module.py_pinned,
+        python: None,
         argv,
         out,
     };
@@ -182,7 +190,11 @@ fn holds(value: &Value, want: &Type, span: Span) -> Result<()> {
         true => format!("{shown} | None"),
         false => shown,
     };
-    Err(rt_err(span, dyn_mismatch(&shown, value.type_name())))
+    let got = match value {
+        Value::PyObj(o) => o.kind.as_str(),
+        other => other.type_name(),
+    };
+    Err(rt_err(span, dyn_mismatch(&shown, got)))
 }
 
 /// Builds a runtime diagnostic.
@@ -225,6 +237,12 @@ fn raised<'m>(kind: ExcKind, message: String, span: Span) -> Unwind<'m> {
 struct Interp<'m, 'o> {
     globals: HashMap<&'m str, Value<'m>>,
     types: &'m Types,
+    /// The Python stubs' functions, by dotted name (D283).
+    stubbed: HashMap<&'m str, &'m StubDef>,
+    /// [`Module::py_pinned`].
+    pinned: &'m std::collections::BTreeMap<usize, usize>,
+    /// The Python helper, once a program has used Python.
+    python: Option<python::Shared>,
     /// One per active call; empty at module level.
     frames: Vec<Frame<'m>>,
     /// Calls active in the tasks that started the running one, whose
@@ -911,6 +929,9 @@ impl<'m> Interp<'m, '_> {
                 [start.as_deref(), stop.as_deref(), step.as_deref()],
                 e.span,
             ),
+            ExprKind::Attr { value, attr } if self.types.at(value.span) == Some(&Type::Dyn) => {
+                self.python_member(value, attr, None, e.span)
+            }
             ExprKind::Attr { value, attr } => match self.eval(value)? {
                 Value::Record(r) => self.member(r, attr),
                 v => Ok(methods::bind(v, attr)?),
@@ -992,6 +1013,21 @@ impl<'m> Interp<'m, '_> {
         }
         if matches!(&func.kind, ExprKind::Name(n) if n == crate::ast::CELL) {
             return Ok(self.cell_of(args, span)?);
+        }
+        match &func.kind {
+            ExprKind::Name(n) if n == crate::ast::PY_IMPORT => {
+                return self.python_import(args, span)
+            }
+            ExprKind::Name(n) => {
+                if let Some(stub) = self.stubbed.get(n.as_str()).copied() {
+                    let site = self.pinned.get(&func.span.start).copied();
+                    return self.python_call(stub, args, site, span);
+                }
+            }
+            ExprKind::Attr { value, attr } if self.types.at(value.span) == Some(&Type::Dyn) => {
+                return self.python_member(value, attr, Some(args), span)
+            }
+            _ => {}
         }
         if let Some(out) = self.task_call(func, args, span) {
             return out;
