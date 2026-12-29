@@ -1,0 +1,14 @@
+# deviation: D268: stacked decorators on a method are not supported yet.
+# expect-error: decorators on methods are not supported yet
+# expect-exit: 1
+class P:
+    def __init__(self, n: int):
+        self.n = n
+
+    @property
+    @staticmethod
+    def x() -> int:
+        return 1
+
+
+print(P(1).n)

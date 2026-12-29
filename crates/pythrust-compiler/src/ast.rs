@@ -36,12 +36,24 @@ impl Module {
 
     /// The top-level names of the methods under `@staticmethod` (D267).
     pub fn statics(&self) -> std::collections::BTreeSet<String> {
+        self.record_methods(|r| &r.statics)
+    }
+
+    /// The top-level names of the getters under `@property` (D268).
+    pub fn props(&self) -> std::collections::BTreeSet<String> {
+        self.record_methods(|r| &r.props)
+    }
+
+    fn record_methods(
+        &self,
+        pick: impl Fn(&RecordDef) -> &Vec<Ident>,
+    ) -> std::collections::BTreeSet<String> {
         let records = self.body.iter().filter_map(|s| match &s.kind {
             StmtKind::Record(r) => Some(r),
             _ => None,
         });
         records
-            .flat_map(|r| r.statics.iter().map(|m| method_name(&r.name.name, &m.name)))
+            .flat_map(|r| pick(r).iter().map(|m| method_name(&r.name.name, &m.name)))
             .collect()
     }
 }
@@ -249,6 +261,9 @@ pub struct RecordDef {
     /// The methods under `@staticmethod` (D267), a subset of `methods`:
     /// their `P.m` takes no `self`.
     pub statics: Vec<Ident>,
+    /// The methods under `@property` (D268), a subset of `methods`: a
+    /// read `p.x` calls `P.x(p)`.
+    pub props: Vec<Ident>,
     pub kind: RecordKind,
     pub span: Span,
 }

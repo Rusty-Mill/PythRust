@@ -1,0 +1,14 @@
+# deviation: D268, D147: a property through its class is not a value; CPython yields a property object.
+# expect-error: `P` is a record, not a value
+# expect-exit: 1
+class P:
+    def __init__(self, n: int):
+        self.n = n
+
+    @property
+    def x(self) -> int:
+        return self.n
+
+
+f = P.x
+print(f)

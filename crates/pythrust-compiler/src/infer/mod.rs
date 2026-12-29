@@ -95,8 +95,38 @@ impl Types {
 
 /// Infers types for `module`, or returns the first type error.
 pub fn infer(module: &Module) -> Result<Types> {
+    infer_in(module, false)
+}
+
+/// `infer` for a whole program: a property read is the call of its getter
+/// (D268), so when the module has properties it is lifted, in place, with
+/// the types a first pass found, and inferred again. Every later stage
+/// then sees ordinary calls.
+pub fn infer_program(module: &mut Module) -> Result<Types> {
+    let types = infer(module)?;
+    if module.props().is_empty() {
+        return Ok(types);
+    }
+    let record_of = |span| match types.at(span) {
+        Some(Type::Record(name)) => Some(name.clone()),
+        _ => None,
+    };
+    crate::parser::lift_properties(module, &record_of);
+    infer_lifted(module)
+}
+
+/// `infer` of a module whose property reads are calls already (D268,
+/// [`crate::parser::lift_properties`]): one left over is an internal error.
+pub fn infer_lifted(module: &Module) -> Result<Types> {
+    infer_in(module, true)
+}
+
+fn infer_in(module: &Module, lifted: bool) -> Result<Types> {
     let defs = top_level_defs(module)?;
-    let mut c = Checker::default();
+    let mut c = Checker {
+        lifted,
+        ..Checker::default()
+    };
     c.declare_records(module)?;
     c.declare_globals(module, &defs)?;
     c.declare_classes(module, &defs)?;
@@ -191,6 +221,8 @@ struct TruthUse {
 
 #[derive(Debug, Default)]
 struct Checker {
+    /// Property reads were lifted to calls before this pass (D268).
+    lifted: bool,
     subst: Subst,
     nodes: HashMap<Span, Type>,
     globals: HashMap<String, Type>,
