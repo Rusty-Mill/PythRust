@@ -110,7 +110,7 @@ fn check(module: &Module, defs: &[&FuncDef], types: &Types) -> Result<()> {
             return Err(error(span, msg));
         }
     }
-    in_tasks(defs, &cached, &module.methods(), types)
+    in_tasks(defs, &cached, &module.methods(), types, &shown(module))
 }
 
 /// The record names a value of type `t` holds, itself included.
@@ -139,6 +139,7 @@ fn implied(
     methods: &BTreeSet<String>,
     types: &Types,
     own: &HashMap<&str, &FuncDef>,
+    shown: &Shown,
 ) -> Vec<(String, Span)> {
     let mut out = Vec::new();
     for e in scope::exprs(&f.body) {
@@ -151,7 +152,7 @@ fn implied(
             ExprKind::Call { func, args } if renders(func, own) => {
                 let repr = matches!(&func.kind, ExprKind::Name(n) if n == "repr");
                 for t in args.iter().filter_map(|a| types.at(a.value.span)) {
-                    for m in rendered(t, repr, methods) {
+                    for m in rendered(t, repr, methods, shown) {
                         out.push((m, e.span));
                     }
                 }
@@ -179,20 +180,64 @@ fn body_uses(f: &FuncDef) -> Vec<(String, Span)> {
         .collect()
 }
 
-/// The methods rendering a value of type `t` runs (D147): a record shown
-/// directly runs its `__str__`, else its `__repr__`, and `repr` or a record
-/// nested in another value runs only `__repr__`.
-fn rendered(t: &Type, repr: bool, methods: &BTreeSet<String>) -> Vec<String> {
-    let Type::Record(r) = t else {
-        let mut held = Vec::new();
-        records(t, &mut held);
-        return held.iter().map(|r| method_name(r, "__repr__")).collect();
-    };
-    let text = method_name(r, "__str__");
-    match !repr && methods.contains(&text) {
-        true => vec![text],
-        false => vec![method_name(r, "__repr__")],
+/// The records each record's generated `repr` shows (D133): the record
+/// names its field annotations hold, which `write_record` renders in turn.
+type Shown = HashMap<String, Vec<String>>;
+
+fn shown(module: &Module) -> Shown {
+    fn names(t: &crate::ast::TypeExpr, out: &mut Vec<String>) {
+        out.push(t.name.name.clone());
+        t.args.iter().for_each(|a| names(a, out));
     }
+    let recs = module.body.iter().filter_map(|s| match &s.kind {
+        StmtKind::Record(r) => Some(r),
+        _ => None,
+    });
+    let mut out = Shown::new();
+    for r in recs {
+        let mut held = Vec::new();
+        r.fields
+            .iter()
+            .filter_map(|f| f.annotation.as_ref())
+            .for_each(|a| names(a, &mut held));
+        out.insert(r.name.name.clone(), held);
+    }
+    out
+}
+
+/// `r` and every record its `repr` reaches through fields.
+fn reached(r: &str, shown: &Shown, out: &mut BTreeSet<String>) {
+    if !out.insert(r.to_string()) {
+        return;
+    }
+    let held = shown.get(r).into_iter().flatten();
+    held.for_each(|n| reached(n, shown, out));
+}
+
+/// The methods rendering a value of type `t` runs (D147): a record shown
+/// directly (through an optional too) runs its `__str__`, else its
+/// `__repr__`; `repr`, a record nested in another value, and a record's
+/// fields run `__repr__` (generated `repr`s included).
+fn rendered(t: &Type, repr: bool, methods: &BTreeSet<String>, shown: &Shown) -> Vec<String> {
+    let mut reprs = BTreeSet::new();
+    let mut out = Vec::new();
+    match t {
+        Type::Optional(i) => return rendered(i, repr, methods, shown),
+        Type::Record(r) => {
+            let text = method_name(r, "__str__");
+            match !repr && methods.contains(&text) {
+                true => out.push(text),
+                false => reached(r, shown, &mut reprs),
+            }
+        }
+        _ => {
+            let mut held = Vec::new();
+            records(t, &mut held);
+            held.iter().for_each(|r| reached(r, shown, &mut reprs));
+        }
+    }
+    out.extend(reprs.iter().map(|r| method_name(r, "__repr__")));
+    out
 }
 
 /// Whether `func` names a builtin that renders its arguments; a function
@@ -245,6 +290,7 @@ fn in_tasks(
     cached: &BTreeSet<String>,
     methods: &BTreeSet<String>,
     types: &Types,
+    shown: &Shown,
 ) -> Result<()> {
     let by_name: HashMap<&str, &FuncDef> =
         defs.iter().map(|f| (f.name.name.as_str(), *f)).collect();
@@ -265,7 +311,7 @@ fn in_tasks(
             continue;
         };
         todo.extend(body_uses(f));
-        todo.extend(implied(f, methods, types, &by_name));
+        todo.extend(implied(f, methods, types, &by_name, shown));
     }
     Ok(())
 }
