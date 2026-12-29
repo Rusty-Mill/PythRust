@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 
 use crate::ast::{
     cache_body, cache_table, Expr, ExprKind, FuncDef, Ident, LocalModule, Module, Stmt, StmtKind,
-    Target, TargetKind, TypeExpr, COMP_MARK,
+    Target, TargetKind, TypeExpr, COMP_MARK, PY_IMPORT,
 };
 use crate::infer::scope;
 use crate::span::Span;
@@ -187,6 +187,58 @@ pub fn link(parts: Vec<Module>, main: Module) -> Module {
         }
     }
     out
+}
+
+/// Runs each Python import `hoists` names before the local module it
+/// preceded in its file (D290): `(k, at)` moves what the import at `at`
+/// runs to before the body of the `k`th local module.
+pub fn hoist_python(module: &mut Module, hoists: &[(usize, usize)]) {
+    if hoists.is_empty() {
+        return;
+    }
+    let mut rest = std::mem::take(&mut module.body);
+    let mut files: Vec<Vec<Stmt>> = Vec::new();
+    for &start in module.starts.iter().rev() {
+        files.push(rest.split_off(start.min(rest.len())));
+    }
+    files.reverse();
+    let mut before: Vec<Vec<Stmt>> = files.iter().map(|_| Vec::new()).collect();
+    for &(k, at) in hoists {
+        let Some(moved) = before.get_mut(k) else {
+            continue;
+        };
+        for file in &mut files {
+            let (taken, kept): (Vec<Stmt>, Vec<Stmt>) = std::mem::take(file)
+                .into_iter()
+                .partition(|s| python_import_at(s) == Some(at));
+            moved.extend(taken);
+            *file = kept;
+        }
+    }
+    module.body = rest;
+    for (k, (moved, file)) in before.into_iter().zip(files).enumerate() {
+        module.body.extend(moved);
+        if let Some(start) = module.starts.get_mut(k) {
+            *start = module.body.len();
+        }
+        module.body.extend(file);
+    }
+}
+
+/// Where the name `s` imports from Python is, if `s` runs such an import
+/// or binds what one gives. The statement's own span is its whole line's,
+/// which may import several names.
+fn python_import_at(s: &Stmt) -> Option<usize> {
+    let value = match &s.kind {
+        StmtKind::Expr(e) => e,
+        StmtKind::Assign { value, .. } => value,
+        _ => return None,
+    };
+    let ExprKind::Call { func, .. } = &value.kind else {
+        return None;
+    };
+    let import = matches!(&func.kind, ExprKind::Name(n) if n == PY_IMPORT);
+    import.then_some(value.span.start)
 }
 
 /// Binds `__name__` to `name` first in `module`; a later assignment

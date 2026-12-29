@@ -156,6 +156,8 @@ struct Parser<'a> {
     stubs: Vec<StubDef>,
     py_stubs: Vec<StubDef>,
     py_pinned: std::collections::BTreeMap<usize, usize>,
+    /// The names unstubbed Python imports assigned.
+    py_names: Vec<String>,
     python: Option<Span>,
     /// The `pause` markers so far (M6c).
     pauses: Vec<Pause>,
@@ -214,6 +216,7 @@ impl<'a> Parser<'a> {
             stubs: Vec::new(),
             py_stubs: Vec::new(),
             py_pinned: Default::default(),
+            py_names: Vec::new(),
             python: None,
             pauses: Vec::new(),
             withs: 0,

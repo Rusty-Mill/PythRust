@@ -115,30 +115,12 @@ pub(crate) fn bindings(root: &Root, graph: &Graph, sources: &Sources) -> Result<
             None => python.push(import.name.clone()),
         }
     }
-    python_order(graph, &python, sources)?;
     Ok(Project {
         crates,
         manifest,
         ui,
         python,
     })
-}
-
-/// A local module's body runs before its importer's, so after a Python
-/// import in one file it would run before that Python does (D290).
-fn python_order(graph: &Graph, python: &[String], sources: &Sources) -> Result<(), String> {
-    let is_python = |n: &String| python.contains(n) || graph.python.iter().any(|m| m.name == *n);
-    for reorder in &graph.reorders {
-        if reorder.after.iter().any(is_python) {
-            let message = format!(
-                "`{}` runs a local module after a Python import, which is not supported \
-                 yet; import local modules first",
-                reorder.import.name
-            );
-            return Err(render_import(sources, &reorder.import, message));
-        }
-    }
-    Ok(())
 }
 
 /// The manifest above the current directory, for `pythrust lock`.

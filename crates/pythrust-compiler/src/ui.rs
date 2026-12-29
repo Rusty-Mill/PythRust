@@ -92,7 +92,7 @@ fn run_workbench(args: &[String], main: &str) -> Result<std::process::ExitCode, 
         python: vec![],
         foreign: vec![],
         packages: vec![],
-        reorders: vec![],
+        hoists: vec![],
     };
     let mut rust = Vec::new();
     let import = Ident {

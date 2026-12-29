@@ -40,16 +40,10 @@ pub(crate) struct Graph {
     pub(crate) foreign: Vec<Ident>,
     /// The package directories imported, by dotted name.
     pub(crate) packages: Vec<String>,
-    pub(crate) reorders: Vec<Reorder>,
-}
-
-/// An import that first runs a local module, after imports in the same
-/// file that may run Python (D290).
-pub(crate) struct Reorder {
-    /// The names imported before it that are Python stubs or may be
-    /// Python modules.
-    pub(crate) after: Vec<String>,
-    pub(crate) import: Ident,
+    /// Where each Python import that a file makes before it first runs a
+    /// local module belongs (D290): the index in `locals` of that module,
+    /// and where the import starts. Outermost file first.
+    pub(crate) hoists: Vec<(usize, usize)>,
 }
 
 /// A module a leading import names: `a.b` of `import a.b` or of
@@ -86,7 +80,8 @@ struct Loader<'s> {
     python: Vec<Local>,
     foreign: Vec<Ident>,
     packages: Vec<String>,
-    reorders: Vec<Reorder>,
+    /// [`Graph::hoists`], each with how deep its file is.
+    hoists: Vec<(usize, usize, usize)>,
 }
 
 /// Loads the program whose main file is `path`, with text `src`, and
@@ -107,40 +102,44 @@ pub(crate) fn load(
         python: Vec::new(),
         foreign: Vec::new(),
         packages: Vec::new(),
-        reorders: Vec::new(),
+        hoists: Vec::new(),
     };
     loader.imports(&main)?;
-    loader.stubs_in_packages()?;
+    loader.no_name_twice()?;
+    loader
+        .hoists
+        .sort_by_key(|&(before, depth, _)| (before, depth));
     Ok(Graph {
         locals: loader.locals,
         python: loader.python,
         main,
         foreign: loader.foreign,
         packages: loader.packages,
-        reorders: loader.reorders,
+        hoists: loader.hoists.iter().map(|&(b, _, s)| (b, s)).collect(),
     })
 }
 
 impl Loader<'_> {
     fn imports(&mut self, tokens: &[Token]) -> Result<(), String> {
-        let mut python = Vec::new();
+        let mut earlier = Vec::new();
         for request in requests(tokens) {
-            self.request(&request, &mut python)?;
+            self.request(&request, &mut earlier)?;
         }
         Ok(())
     }
 
     /// Loads what `request` names: the module, then each `from` name
-    /// that is a module of it, a package. `python` holds what this file
-    /// has imported so far that may run Python.
-    fn request(&mut self, request: &Request, python: &mut Vec<String>) -> Result<(), String> {
+    /// that is a module of it, a package or a stubbed Python package.
+    /// `earlier` holds where this file's imports so far start, those no
+    /// local module has run after yet.
+    fn request(&mut self, request: &Request, earlier: &mut Vec<usize>) -> Result<(), String> {
         let loaded = self.locals.len();
         let found = self.import(&request.parts)?;
-        self.ordered(loaded, &request.parts, python);
-        if found == Found::Foreign && self.python_package(&request.parts[0].name)? {
-            self.no_stubbed_names(request)?;
-        }
-        if found != Found::Package {
+        self.ran(loaded, earlier);
+        earlier.push(joined(&request.parts).span.start);
+        let python = self.python_package(&request.parts)?;
+        if found != Found::Package && !python {
+            earlier.extend(request.names.iter().map(|n| n.span.start));
             return Ok(());
         }
         for name in &request.names {
@@ -151,32 +150,28 @@ impl Loader<'_> {
             if let Found::Local(file) = self.find(&parts).map_err(|m| self.error(&parts, m))? {
                 let loaded = self.locals.len();
                 self.local(&parts, &file)?;
-                self.ordered(loaded, &parts, python);
+                self.ran(loaded, earlier);
             }
+            earlier.push(name.span.start);
         }
         Ok(())
     }
 
-    /// Notes the import of `parts`, before which `loaded` local modules
-    /// had run: it may not run one more after Python (D290).
-    fn ordered(&mut self, loaded: usize, parts: &[Ident], python: &mut Vec<String>) {
-        let import = joined(parts);
-        if !python.is_empty() && self.locals.len() > loaded {
-            self.reorders.push(Reorder {
-                after: python.clone(),
-                import: import.clone(),
-            });
+    /// Where `loaded` local modules had run before an import that ran
+    /// more, the imports `earlier` in its file come first (D290).
+    fn ran(&mut self, loaded: usize, earlier: &mut Vec<usize>) {
+        if self.locals.len() == loaded {
+            return;
         }
-        let stub = self.python.iter().any(|m| m.name == import.name);
-        if stub || self.foreign.iter().any(|f| f.name == import.name) {
-            python.push(import.name);
-        }
+        let depth = self.open.len();
+        let moved = earlier.drain(..).map(|start| (loaded, depth, start));
+        self.hoists.extend(moved);
     }
 
-    /// Whether the directory `name` at the root is a Python package: it
-    /// holds Python source and no module but stubs (D291).
-    fn python_package(&self, name: &str) -> Result<bool, String> {
-        let dir = self.root.join(name);
+    /// Whether the directory `parts` names is a Python package: it holds
+    /// Python source and no module but stubs (D291).
+    fn python_package(&self, parts: &[Ident]) -> Result<bool, String> {
+        let dir = self.root.join(path_of(parts));
         if !dir.is_dir() {
             return Ok(false);
         }
@@ -184,40 +179,21 @@ impl Loader<'_> {
         Ok(holds_python && only_stubs(&dir)?)
     }
 
-    /// `from p import s` of a Python package `p` would take a stubbed
-    /// `s` through Python, past its stub.
-    fn no_stubbed_names(&self, request: &Request) -> Result<(), String> {
-        for name in &request.names {
-            let mut parts = request.parts.clone();
-            parts.push(name.clone());
-            let file = self.root.join(format!("{}.pyr", path_of(&parts)));
-            if file.is_file() {
-                let module = joined(&parts).name;
-                let message = format!(
-                    "`from` of the stubbed module `{module}` in a Python package \
-                     is not supported yet; write `import {module}`"
-                );
-                return Err(self.error(&parts, message));
-            }
-        }
-        Ok(())
-    }
-
-    /// A stub inside a Python package is the only import of it: beside
-    /// another, the package would be a `dyn` and the stub ignored.
-    fn stubs_in_packages(&self) -> Result<(), String> {
-        for stub in &self.python {
-            let Some((top, _)) = stub.name.split_once('.') else {
+    /// A Python package's stub may not declare a name that a stub inside
+    /// the package is the module of: `p.s` would be both.
+    fn no_name_twice(&self) -> Result<(), String> {
+        for inner in &self.python {
+            let Some((outer, name)) = inner.name.rsplit_once('.') else {
                 continue;
             };
-            let prefix = format!("{top}.");
-            let unstubbed = |n: &str| n == top || n.starts_with(&prefix);
-            if self.foreign.iter().any(|f| unstubbed(&f.name)) && self.python_package(top)? {
+            let declares = |m: &&Local| m.name == outer && declares(&m.tokens, name);
+            if self.python.iter().any(|m| declares(&m)) {
                 let diag = Diagnostic {
-                    span: stub.import.span,
+                    span: inner.import.span,
                     message: format!(
-                        "a stub inside the Python package `{top}` beside an import of \
-                         the package without one is not supported yet"
+                        "`{}` is both a function the stub for `{outer}` declares and \
+                         a stubbed module; rename one",
+                        inner.name
                     ),
                     kind: DiagKind::Parse,
                 };
@@ -304,9 +280,10 @@ impl Loader<'_> {
         let mut dir = self.root.to_path_buf();
         let (last, packages) = parts.split_last().ok_or("an empty module path")?;
         // A Python package: only its stubbed modules are Pythrust's.
-        if matches!(self.entry(&dir, first)?, Entry::Dir) && self.python_package(first)? {
+        let top = dir.join(format!("{first}.pyr"));
+        if self.python_package(&parts[..1])? && (!top.is_file() || stub_file(&top)?) {
             let stub = dir.join(format!("{}.pyr", path_of(parts)));
-            return Ok(match !packages.is_empty() && stub.is_file() {
+            return Ok(match stub.is_file() {
                 true => Found::Local(stub),
                 false => Found::Foreign,
             });
@@ -413,25 +390,32 @@ fn is_python_stub(tokens: &[Token]) -> bool {
 
 /// Whether every module file under `dir` is a Python stub.
 fn only_stubs(dir: &Path) -> Result<bool, String> {
-    let cannot = |p: &Path, e| format!("pythrust: cannot read {}: {e}\n", p.display());
     for name in listing(dir)? {
         let path = dir.join(&name);
-        if path.is_dir() {
-            if !only_stubs(&path)? {
-                return Ok(false);
-            }
-            continue;
-        }
-        if !name.ends_with(".pyr") {
-            continue;
-        }
-        let text = std::fs::read_to_string(&path).map_err(|e| cannot(&path, e))?;
-        // One that does not lex is left to be reported where it is loaded.
-        if !lex_at(&text, 0).is_ok_and(|tokens| is_python_stub(&tokens)) {
+        let stubs = match path.is_dir() {
+            true => only_stubs(&path)?,
+            false => !name.ends_with(".pyr") || stub_file(&path)?,
+        };
+        if !stubs {
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+/// Whether the module file `path` is a Python stub. One that does not lex
+/// is left to be reported where it is loaded.
+fn stub_file(path: &Path) -> Result<bool, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("pythrust: cannot read {}: {e}\n", path.display()))?;
+    Ok(lex_at(&text, 0).is_ok_and(|tokens| is_python_stub(&tokens)))
+}
+
+/// Whether the stub `tokens` declares the function `name`.
+fn declares(tokens: &[Token], name: &str) -> bool {
+    tokens.windows(2).any(|w| {
+        w[0].kind == TokenKind::Def && matches!(&w[1].kind, TokenKind::Name(n) if n == name)
+    })
 }
 
 /// What a name is in a directory.

@@ -371,6 +371,7 @@ fn front(graph: &Graph, rust: &[Binding]) -> pythrust_compiler::Result<(Module, 
         })
         .collect();
     let mut module = parser::parse_program(&locals, &graph.packages, &graph.main, rust)?;
+    parser::qualify::hoist_python(&mut module, &graph.hoists);
     let types = infer::infer_program(&mut module)?;
     own::check(&module, &own::analyze(&module, &types))?;
     Ok((module, types))
@@ -870,7 +871,7 @@ mod tests {
             main: lexer::lex(src)?,
             foreign: Vec::new(),
             packages: Vec::new(),
-            reorders: Vec::new(),
+            hoists: Vec::new(),
         };
         front(&graph, &[])
     }

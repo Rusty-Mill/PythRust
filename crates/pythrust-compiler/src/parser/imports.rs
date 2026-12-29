@@ -91,6 +91,9 @@ pub(super) enum Imported<'a> {
     /// A Python stub's function `from` binds, and where that import
     /// starts.
     Pinned(String, usize),
+    /// A name that is both a Python module, a `dyn`, and the package of
+    /// stubbed modules: their functions, spelled in full, go to the stubs.
+    Mixed(String),
 }
 
 /// A dotted module path as written, `a.b.c`.
@@ -213,9 +216,24 @@ impl<'a> Parser<'a> {
                 let top = top(&path, module)?;
                 self.bind_name(&path.parts[0].name, Imported::Module(top));
             }
+            self.mix();
             if !self.eat(&TokenKind::Comma) {
                 return Ok(stmts);
             }
+        }
+    }
+
+    /// Makes each name an unstubbed import assigned, under which stubbed
+    /// modules are imported too, [`Imported::Mixed`].
+    fn mix(&mut self) {
+        let under = |name: &str| {
+            let prefix = format!("{name}.");
+            let mut stubbed = self.imported_bindings.iter().filter(|b| b.python);
+            stubbed.any(|b| !b.funcs.is_empty() && (b.name == name || b.name.starts_with(&prefix)))
+        };
+        let mixed: Vec<String> = self.py_names.iter().filter(|n| under(n)).cloned().collect();
+        for name in mixed {
+            self.bind_name(&name, Imported::Mixed(name.clone()));
         }
     }
 
@@ -440,6 +458,7 @@ impl<'a> Parser<'a> {
             stmts.push(Stmt { kind: whole, span });
         }
         stmts.push(assign(top, python_import(top, span), span));
+        self.py_names.push(top.clone());
         Ok(())
     }
 
@@ -483,6 +502,9 @@ impl<'a> Parser<'a> {
         alias: &Ident,
     ) -> Result<Vec<Stmt>> {
         let path = format!("{}.{}", module_path(module), name.name);
+        if let Some(stmts) = self.stubbed_submodule(module, &path, name, alias)? {
+            return Ok(stmts);
+        }
         let found = match module {
             Module::Std(m, _) => from_std(m, &path, name)?,
             Module::Local(m) => from_local(m, &path, name)?,
@@ -518,6 +540,39 @@ impl<'a> Parser<'a> {
         };
         self.bind_name(&alias.name, imported);
         Ok(stmts)
+    }
+
+    /// `from p import s` of the stubbed module `p.s`, `p` a Python
+    /// module: `s` is bound as `import p.s` binds it, unless `p` holds
+    /// another `s`, which the helper refuses (D295).
+    fn stubbed_submodule(
+        &mut self,
+        module: &Module<'a>,
+        path: &str,
+        name: &Ident,
+        alias: &Ident,
+    ) -> Result<Option<Vec<Stmt>>> {
+        let package = match module {
+            Module::Dyn(p) => p,
+            Module::Binding(b) if b.python && !b.funcs.iter().any(|f| f.name.name == path) => {
+                &b.name
+            }
+            _ => return Ok(None),
+        };
+        let stubbed = |b: &&Binding| b.python && b.name == path && !b.funcs.is_empty();
+        if !self.bindings.iter().any(|b| stubbed(&b)) {
+            return Ok(None);
+        }
+        let whole = Ident {
+            name: path.to_string(),
+            span: name.span,
+        };
+        let Some(binding) = self.import_binding(&whole)? else {
+            return Ok(None);
+        };
+        let check = import_only(&format!("{package}:{}?", name.name), name.span);
+        self.bind_name(&alias.name, Imported::Module(Module::Binding(binding)));
+        Ok(Some(vec![check, import_only(path, name.span)]))
     }
 
     /// `path`, a module or package in the package `p`.
@@ -559,6 +614,7 @@ impl<'a> Parser<'a> {
                 return Ok(name_expr(&path, first));
             }
             Imported::Module(module) => module,
+            Imported::Mixed(name) => return self.mixed_expr(name, first),
         };
         match module {
             Module::Std(module, path) => self.module_name(module, path, first),
@@ -568,6 +624,35 @@ impl<'a> Parser<'a> {
             // Never bound: `bind_python` assigns a variable instead.
             Module::Dyn(path) => Ok(name_expr(&path, first)),
         }
+    }
+
+    /// After a [`Imported::Mixed`] name (already consumed at `first`): a
+    /// stubbed function spelled in full, or else the `dyn` the name holds.
+    fn mixed_expr(&mut self, name: String, first: Span) -> Result<Expr> {
+        let mut path = name.clone();
+        let mut ahead = 0;
+        let mut found = None;
+        while self.tok(ahead).kind == TokenKind::Dot {
+            let TokenKind::Name(attr) = &self.tok(ahead + 1).kind else {
+                break;
+            };
+            let next = format!("{path}.{attr}");
+            let mut stubbed = self.imported_bindings.iter().copied().filter(|b| b.python);
+            let holds =
+                |b: &&Binding| b.name == path && b.funcs.iter().any(|f| f.name.name == next);
+            if let Some(b) = stubbed.find(holds) {
+                found = Some((ahead, b));
+            }
+            path = next;
+            ahead += 2;
+        }
+        let Some((ahead, binding)) = found else {
+            return Ok(name_expr(&name, first));
+        };
+        for _ in 0..ahead {
+            self.bump();
+        }
+        self.binding_func(binding, first)
     }
 
     /// A function's qualified name; a hash function with its required
@@ -622,6 +707,11 @@ impl<'a> Parser<'a> {
             let stubbed = self.imported_bindings.iter().copied();
             if let Some(stub) = stubbed.filter(|b| b.python).find(|b| b.name == path) {
                 return self.binding_func(stub, span);
+            }
+            // A function of the stubbed package itself.
+            let mut stubbed = self.imported_bindings.iter().filter(|b| b.python);
+            if stubbed.any(|b| b.funcs.iter().any(|f| f.name.name == path)) {
+                return Ok(name_expr(&path, span));
             }
             if !self.is_package(&path) {
                 let msg = format!("module `{path}` is not imported here; write `import {path}`");
@@ -717,7 +807,7 @@ impl<'a> Parser<'a> {
             Some(Imported::Func(_) | Imported::Pinned(..)) => "function",
             Some(Imported::Module(Module::Package(_))) => "package",
             Some(Imported::Module(Module::Binding(_))) => "Rust binding",
-            Some(Imported::Module(_)) => "module",
+            Some(Imported::Module(_) | Imported::Mixed(_)) => "module",
         };
         let msg = format!(
             "`{}` names an imported {kind}; choose another name",
