@@ -1,6 +1,6 @@
 # Run through either backend. No window or display is required.
 import ui
-from logsum.desktop import report, Report, filtered
+from logsum_desktop import report, Report, filtered
 
 
 def expect(actual, expected):

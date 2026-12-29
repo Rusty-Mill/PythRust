@@ -1389,7 +1389,7 @@ fn ui_state_runs_without_a_display_or_cargo() {
 fn bundled_ui_examples_and_headless_regressions() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for file in [
-        "apps/logsum/desktop.pyr",
+        "apps/logsum_desktop.pyr",
         "examples/native-ui/counter.pyr",
         "examples/native-ui/controls.pyr",
         "examples/native-ui/workspace.pyr",

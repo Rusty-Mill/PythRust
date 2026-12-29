@@ -26,13 +26,13 @@ With the built compiler on PATH, try these from the repository root.
 pythrust run examples/native-ui/controls.pyr
 pythrust run examples/native-ui/workspace.pyr
 pythrust run examples/native-ui/counter.pyr
-pythrust check apps/logsum/desktop.pyr
-pythrust run apps/logsum/desktop.pyr
-pythrust build apps/logsum/desktop.pyr
+pythrust check apps/logsum_desktop.pyr
+pythrust run apps/logsum_desktop.pyr
+pythrust build apps/logsum_desktop.pyr
 ```
 
-The last command writes `apps/logsum/desktop.exe` on Windows or
-`apps/logsum/desktop` on Linux. Pass a CSV path after the executable or
+The last command writes `apps/logsum_desktop.exe` on Windows or
+`apps/logsum_desktop` on Linux. Pass a CSV path after the executable or
 after the source path on a run command to replace the demo data.
 The default fixture path assumes the repository root as working directory.
 
@@ -342,7 +342,7 @@ original block, resizes and exits.
 
 ## Logsum
 
-[Logsum desktop](../apps/logsum/desktop.pyr) uses the existing
+[Logsum desktop](../apps/logsum_desktop.pyr) uses the existing
 [CLI summarizer](../apps/logsum/logsum.pyr). Choose Service or Status for
 grouping. The default measure is ms. Check Measure status codes to aggregate
 integer status values instead. Changing grouping, changing the measure or

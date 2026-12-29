@@ -20,7 +20,7 @@ With the compiler on PATH, try these from the repository root.
 pythrust workbench examples/native-ui/counter.pyr
 pythrust run examples/native-ui/controls.pyr
 pythrust run examples/native-ui/workspace.pyr
-pythrust run apps/logsum/desktop.pyr
+pythrust run apps/logsum_desktop.pyr
 ```
 
 The [workspace example](examples/native-ui/workspace.pyr) combines reusable
