@@ -11,6 +11,8 @@ def main() -> None:
     parts = py_helpers.words("héllo wörld héllo")
     print(parts, len(parts))
     print(py_helpers.counts(parts))
+    table = {"é": [1.5, 2.0], "b": []}
+    print(py_helpers.scaled(table, 2.0), py_helpers.scaled(table, None))
     print(py_helpers.first([5, 6]), py_helpers.first([]))
     py_helpers.shout("straße")
     p: dyn = py_helpers.point(2, 3)

@@ -5,7 +5,9 @@ use crate::ast::{
 };
 use crate::diag::{Diagnostic, Result};
 use crate::infer::Type;
-use crate::ir::{CmpOp, FloatOp, FuncId, Inst, IntOp, LocalId, Operand, Rvalue, Term, Ty, View};
+use crate::ir::{
+    CmpOp, FloatOp, FuncId, Inst, IntOp, LocalId, Operand, PyOp, Rvalue, Term, Ty, View,
+};
 use crate::span::Span;
 use crate::stdlib::StdFn;
 
@@ -58,8 +60,8 @@ impl<'a> FnBuilder<'_, 'a> {
                 [start.as_deref(), stop.as_deref(), step.as_deref()],
                 e.span,
             ),
-            ExprKind::Attr { value, .. } if self.cx.types.at(value.span) == Some(&Type::Dyn) => {
-                self.python("python.attr", Some(value), &[], e.span)
+            ExprKind::Attr { value, attr } if self.cx.types.at(value.span) == Some(&Type::Dyn) => {
+                self.python(PyOp::Attr(attr.name.clone()), Some(value), &[], e.span)
             }
             ExprKind::Attr { value, attr } => self.record_field(value, &attr.name, e.span),
             ExprKind::Comp { gather, clauses } => self.comp(gather, clauses, e.span),
@@ -630,11 +632,12 @@ impl<'a> FnBuilder<'_, 'a> {
                 return self.cell_arg(args, span);
             }
             ExprKind::Name(name) if name == crate::ast::PY_IMPORT => {
-                return self.python("python.import", None, args, span);
+                return self.python(PyOp::Import, None, args, span);
             }
             ExprKind::Name(name) => name,
-            ExprKind::Attr { value, .. } if self.cx.types.at(value.span) == Some(&Type::Dyn) => {
-                return self.python("python.method", Some(value), args, span);
+            ExprKind::Attr { value, attr } if self.cx.types.at(value.span) == Some(&Type::Dyn) => {
+                let method = PyOp::Method(attr.name.clone());
+                return self.python(method, Some(value), args, span);
             }
             ExprKind::Attr { value, attr } => {
                 if matches!(self.cx.types.at(func.span), Some(Type::Func(..))) {
@@ -1301,18 +1304,26 @@ impl<'a> FnBuilder<'_, 'a> {
         let ops = ops.ok_or_else(|| super::internal(span, "a parameter inference left unbound"))?;
         let name = &stub.name.name;
         let ty = self.ty_at(span)?;
-        let v = self.temp(ty, Rvalue::Rust(name.clone(), ops), span);
+        let python = self.cx.python.contains(name.as_str());
+        let call = match python {
+            true => {
+                let (name, raises) = (name.clone(), !stub.raises.is_empty());
+                Rvalue::Python(PyOp::Call { name, raises }, ops)
+            }
+            false => Rvalue::Rust(name.clone(), ops),
+        };
+        let v = self.temp(ty, call, span);
         if self.may_raise(name) {
             self.check_raised(span)?;
         }
         Ok(v)
     }
 
-    /// A call into Python that no stub declares, as the ownership
-    /// analysis sees it: the object, then arguments it only reads.
+    /// A step into Python that no stub declares: the object, then
+    /// arguments it only reads.
     fn python(
         &mut self,
-        what: &str,
+        what: PyOp,
         object: Option<&Expr>,
         args: &[Arg],
         span: Span,
@@ -1322,7 +1333,7 @@ impl<'a> FnBuilder<'_, 'a> {
             ops.push(self.expr(e)?);
         }
         let ty = self.ty_at(span)?;
-        let v = self.temp(ty, Rvalue::Rust(what.to_string(), ops), span);
+        let v = self.temp(ty, Rvalue::Python(what, ops), span);
         self.check_raised(span)?;
         Ok(v)
     }

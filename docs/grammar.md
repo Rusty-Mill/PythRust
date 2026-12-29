@@ -162,7 +162,7 @@ comp_target = NAME | comp_target (',' comp_target)+ [','] | '(' comp_target ')' 
 - Unpacking arity must match. A mismatch is a compile error when both lengths are statically known, otherwise a runtime error.
 - Call arguments and list elements are comma lists but never tuples: `f(1, 2)` is two arguments, `f((1, 2))` is one tuple.
 - `a, b = b, a` evaluates the right side fully before assigning.
-- Lists are homogeneous: every element has one type. `[1, "a"]` is a type error unless the element type is `dyn`. A variable of type `dyn`, the Python-bridge escape hatch, may hold anything; this does not implicitly turn heterogeneous lists or ordinary variables into `dyn`. `dyn` is implemented (M6e-2, [below](#dyn-m6e-2)), and so are Python imports in `check` and `run` ([below](#python-imports-m6e-3)).
+- Lists are homogeneous: every element has one type. `[1, "a"]` is a type error unless the element type is `dyn`. A variable of type `dyn`, the Python-bridge escape hatch, may hold anything; this does not implicitly turn heterogeneous lists or ordinary variables into `dyn`. `dyn` is implemented (M6e-2, [below](#dyn-m6e-2)), and so are Python imports ([below](#python-imports-m6e-3)).
 - A variable has one fixed type, inferred once (or constrained by its annotation); assignment and augmented assignment cannot change it. See [Decided](#decided) for the no-widening diagnostic and Optional boundary.
 - `int ** int` returns `int`. A negative integer exponent is a runtime error, except that a literal negative exponent with an integer base is a compile-time error. Both diagnostics say "use a float base"; `2.0 ** -1` is legal.
 - A tuple subscript must be an integer literal, optionally negated (`t[-1]`), so the element type is known statically.
@@ -403,7 +403,7 @@ The first half of the Python bridge ([research/python-bridge.md](research/python
 
 ### Python imports (M6e-3)
 
-D243-D245, D253, D257, D258, D283-D286. Implemented in `check` and `run`; `build` refuses a program that imports from Python, by name.
+D243-D245, D253, D257, D258, D283-D289. Implemented in `check`, `run` and `build`.
 
 - **Which imports:** a name that is no standard module, no `.pyr` module under the root and no `[rust]` binding is a Python module. A standard module, such as `math` or `datetime`, cannot be imported from Python.
 - **Without a stub** the import is a `dyn`. A mistyped name is found only when the program runs.
@@ -411,7 +411,7 @@ D243-D245, D253, D257, D258, D283-D286. Implemented in `check` and `run`; `build
 - **Crossing:** a result that does not match its stub is a fatal fault naming the function and both types, as is an `int` outside 64 bits. No `except` catches it.
 - **Python objects:** a `dyn` may hold one. It can be stored, passed back, returned and printed, and its attributes read and methods called, each giving a `dyn` (D285). Operators, indexing, iteration and keyword arguments are refused. An attribute of a `dyn` holding a scalar is a fatal fault.
 - **Exceptions** (D284): what Python raises is a `PythonError`, whose message is Python's last traceback line. A stub and a `temper def` write `raises PythonError` (or `Exception`); loose code infers it. A stub that declares none and raises is a fatal fault.
-- **How it runs** (D253): one `python3` subprocess per program (`python` on Windows if there is no `python3`), started at the first use, with the program's directory first on `sys.path`. Python's `print` appears in order with the program's; Python code cannot read the program's standard input.
+- **How it runs** (D253): one `python3` subprocess per program (`python` on Windows if there is no `python3`), started at the first use, with the program's directory first on `sys.path` (a built program's is its executable's, D288, so its Python modules sit beside it). Python's `print` appears in order with the program's; Python code cannot read the program's standard input.
 
 ## Open syntax questions (M3 blockers)
 

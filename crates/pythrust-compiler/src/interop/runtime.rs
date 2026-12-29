@@ -23,6 +23,14 @@ pub const EMBEDDED: &[(&str, &str)] = &[
         include_str!("../../../pythrust-rt/src/abi.rs"),
     ),
     (
+        "src/bridge.py",
+        include_str!("../../../pythrust-rt/src/bridge.py"),
+    ),
+    (
+        "src/bridge.rs",
+        include_str!("../../../pythrust-rt/src/bridge.rs"),
+    ),
+    (
         "src/csv.rs",
         include_str!("../../../pythrust-rt/src/csv.rs"),
     ),
@@ -52,6 +60,10 @@ pub const EMBEDDED: &[(&str, &str)] = &[
         include_str!("../../../pythrust-rt/src/obj.rs"),
     ),
     ("src/os.rs", include_str!("../../../pythrust-rt/src/os.rs")),
+    (
+        "src/python.rs",
+        include_str!("../../../pythrust-rt/src/python.rs"),
+    ),
     (
         "src/range.rs",
         include_str!("../../../pythrust-rt/src/range.rs"),

@@ -394,6 +394,7 @@ impl<'a> Flow<'a> {
                 | Rvalue::Call(..)
                 | Rvalue::Std(..)
                 | Rvalue::Rust(..)
+                | Rvalue::Python(..)
         );
         if self.sensitive && allocates {
             self.age(dest.0);
@@ -437,7 +438,8 @@ impl<'a> Flow<'a> {
             | Rvalue::Slice { .. }
             | Rvalue::View(_)
             | Rvalue::Std(..)
-            | Rvalue::Rust(..) => Objs::from([Obj::Fresh(dest.0, Age::Latest)]),
+            | Rvalue::Rust(..)
+            | Rvalue::Python(..) => Objs::from([Obj::Fresh(dest.0, Age::Latest)]),
             Rvalue::Global(g) if self.stores.is_some() => self.global(*g),
             Rvalue::Global(_) => Objs::from([Obj::World]),
             Rvalue::Call(f, args) => self.call_result(*f, args, dest),

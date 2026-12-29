@@ -23,6 +23,7 @@
 #![deny(unsafe_code)]
 
 pub mod abi;
+mod bridge;
 pub mod csv;
 pub mod exc;
 pub mod fmt;
@@ -31,6 +32,7 @@ mod gc;
 pub mod num;
 pub mod obj;
 pub mod os;
+pub mod python;
 pub mod range;
 pub mod re;
 pub mod re_parse;
@@ -72,6 +74,16 @@ pub(crate) fn live_dec() {
     if cfg!(debug_assertions) {
         LIVE.fetch_sub(1, Relaxed);
     }
+}
+
+/// What else every exit does, set by a part of the runtime that a
+/// program may not link ([`python`]).
+static AT_EXIT: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Has every exit from here on run `hook`.
+fn at_exit(hook: fn()) {
+    // Only one caller, whose first hook stands.
+    let _ = AT_EXIT.set(hook);
 }
 
 /// Flush threshold for buffered stdout.
@@ -168,6 +180,9 @@ fn fail_with(msg: &str) -> ! {
 /// Writes this thread's pending line and everything buffered to stdout,
 /// and flushes the files open for writing (D98): every exit calls it.
 fn flush() {
+    if let Some(hook) = AT_EXIT.get() {
+        hook();
+    }
     obj::flush_files();
     LINE.with_borrow_mut(|line| {
         let mut out = OUT.lock().unwrap_or_else(PoisonError::into_inner);

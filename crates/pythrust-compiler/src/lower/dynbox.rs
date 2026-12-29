@@ -1,7 +1,9 @@
 //! `dyn` (D280, D281): boxing a value that flows into one, and the check
 //! a written type makes as it takes the value out again (D277).
 
-use crate::ir::{dyn_mismatch, dyn_tag, CmpOp, Operand, Rvalue, Term, Ty, DYN_TYPES};
+use crate::ir::{
+    dyn_mismatch, dyn_tag, BlockId, CmpOp, Operand, PyOp, Rvalue, Term, Ty, DYN_TYPES, PY_TAG,
+};
 use crate::span::Span;
 
 use super::vars::runtime;
@@ -83,14 +85,39 @@ impl FnBuilder<'_, '_> {
             self.terminate(Term::Goto(end));
             self.switch_to(miss);
         }
+        let (object, other) = self.tagged(tag, PY_TAG, span);
+        self.switch_to(object);
+        self.temp(
+            Ty::None,
+            Rvalue::Python(PyOp::Mismatch(shown), vec![v]),
+            span,
+        );
+        self.terminate(Term::Goto(other));
+        self.switch_to(other);
         // Every box has one of the tags above.
         self.terminate(Term::Fail(runtime(span, "a `dyn` of no known type")));
         self.switch_to(end);
         Operand::Local(dest)
     }
 
-    /// `str(v)` of a box, as `print` shows it: a `str` as it is, any
-    /// other value as its `repr`.
+    /// Branches on `tag == at`, giving the block for each outcome.
+    fn tagged(&mut self, tag: Operand, at: i64, span: Span) -> (BlockId, BlockId) {
+        let is = self.temp(
+            Ty::Bool,
+            Rvalue::Cmp(CmpOp::Eq, tag, Operand::Int(at)),
+            span,
+        );
+        let (hit, miss) = (self.new_block(), self.new_block());
+        self.terminate(Term::Branch {
+            cond: is,
+            then: hit,
+            orelse: miss,
+        });
+        (hit, miss)
+    }
+
+    /// `str(v)` of a box, as `print` shows it: a `str` as it is, a Python
+    /// object as Python says, any other value as its `repr`.
     pub(super) fn dyn_str(&mut self, v: Operand, span: Span) -> Operand {
         let tag = self.temp(Ty::Int, Rvalue::Field(v, 1), span);
         let text = Operand::Int(dyn_tag(Ty::Str).unwrap_or_default());
@@ -107,6 +134,14 @@ impl FnBuilder<'_, '_> {
         self.move_into(dest, s, span);
         self.terminate(Term::Goto(end));
         self.switch_to(shown);
+        if self.cx.imports_python() {
+            let (object, other) = self.tagged(tag, PY_TAG, span);
+            self.switch_to(object);
+            let s = self.temp(Ty::Str, Rvalue::Python(PyOp::Show, vec![v]), span);
+            self.move_into(dest, s, span);
+            self.terminate(Term::Goto(end));
+            self.switch_to(other);
+        }
         self.assign(dest, Rvalue::ToStr(v), span);
         self.terminate(Term::Goto(end));
         self.switch_to(end);

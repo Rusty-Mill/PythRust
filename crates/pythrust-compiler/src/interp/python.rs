@@ -238,7 +238,7 @@ impl<'m> Interp<'m, '_> {
                 name.name,
                 receiver.type_name()
             );
-            return Err(rt_err(name.span, msg).into());
+            return Err(rt_err(span, msg).into());
         };
         match args {
             None => self.dynamic(&Request::Attr(object.id, &name.name), span),

@@ -51,3 +51,7 @@ def check(n: int) -> int:
 
 def half(n: int):
     return n / 2
+
+
+def scaled(table: dict, by) -> dict:
+    return {k: [x * (by or 1.0) for x in v] for k, v in table.items()}

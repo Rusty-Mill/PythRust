@@ -1,0 +1,21 @@
+# Tasks calling into Python share one helper, a request at a time (D258).
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+
+import py_helpers
+
+
+def work(n: int) -> str:
+    held: dyn = py_helpers.box(n)
+    value: int = held.n
+    return py_helpers.label(value)
+
+
+def main() -> None:
+    with ThreadPoolExecutor() as pool:
+        for text in pool.map(work, range(40)):
+            print(text)
+
+
+main()

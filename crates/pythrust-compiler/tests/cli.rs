@@ -999,18 +999,33 @@ fn python_crossing_faults_are_not_caught() {
         let src = format!(
             "import helpers\ntry:\n    print(\"start\")\n    {call}\nexcept Exception:\n    print(\"caught\")\n"
         );
-        let out = pythrust("run", &dir, &format!("fault{i}"), &src);
+        let name = format!("fault{i}");
+        let out = pythrust("run", &dir, &name, &src);
         assert_eq!(out.status.code(), Some(1), "{call}: {out:?}");
         assert_eq!(text(&out.stdout).trim_end(), "start", "{call}");
         assert!(text(&out.stderr).contains(want), "{call}: {out:?}");
+        assert_same_built(&dir, &name, &src, &out);
     }
 }
 
+/// `build` of `src`, run, ends as `run` did: same status and streams.
+fn assert_same_built(dir: &Path, name: &str, src: &str, ran: &Output) {
+    let built = pythrust("build", dir, name, src);
+    assert!(built.status.success(), "{built:?}");
+    let exe = dir
+        .join(name)
+        .with_extension(std::env::consts::EXE_EXTENSION);
+    let out = Command::new(exe).output().unwrap();
+    assert_eq!(out.status.code(), ran.status.code(), "{out:?}");
+    assert_eq!(text(&out.stdout), text(&ran.stdout), "{out:?}");
+    assert_eq!(text(&out.stderr), text(&ran.stderr), "{out:?}");
+}
+
 /// An import with no stub and no module is found out only when it runs
-/// (D243), and `build` refuses any Python import by name.
+/// (D243), in the built program too.
 #[test]
-fn a_python_import_fails_at_run_time_and_does_not_build_yet() {
-    let tmp = scratch("a_python_import_fails_at_run_time_and_does_not_build_yet");
+fn a_missing_python_module_is_found_when_the_program_runs() {
+    let tmp = scratch("a_missing_python_module_is_found_when_the_program_runs");
     let src = "import nosuchmodule\nprint(1)\n";
     assert!(pythrust("check", &tmp, "missing", src).status.success());
 
@@ -1019,10 +1034,7 @@ fn a_python_import_fails_at_run_time_and_does_not_build_yet() {
     let want = "PythonError: ModuleNotFoundError: No module named 'nosuchmodule'";
     assert!(text(&out.stderr).contains(want), "{out:?}");
 
-    let out = pythrust("build", &tmp, "missing", src);
-    assert_eq!(out.status.code(), Some(1));
-    let want = "the native backend does not support importing from Python yet";
-    assert!(text(&out.stderr).contains(want), "{out:?}");
+    assert_same_built(&tmp, "missing", src, &out);
 }
 
 /// A Python stub holds only crossing types and `raises PythonError`, and
