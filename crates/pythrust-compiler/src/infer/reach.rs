@@ -88,9 +88,11 @@ pub(super) fn in_tasks(
         else {
             continue;
         };
+        let mut locals = scope::assigned(&f.body);
+        locals.extend(f.params.iter().map(|q| q.name.name.clone()));
         scope::exprs(&f.body)
             .into_iter()
-            .for_each(|e| edges(&p, e, &mut todo));
+            .for_each(|e| edges(&p, &locals, e, &mut todo));
     }
     Ok(())
 }
@@ -132,10 +134,12 @@ fn values(p: &Program, exprs: &[&Expr]) -> Vec<(String, Type)> {
             continue;
         };
         skip.insert(func.span);
-        let key = args
-            .iter()
-            .filter(|a| a.name.as_ref().is_some_and(|n| n.name == "key"));
-        skip.extend(key.map(|a| a.value.span));
+        if sorts(p, func) {
+            let key = args
+                .iter()
+                .filter(|a| a.name.as_ref().is_some_and(|n| n.name == "key"));
+            skip.extend(key.map(|a| a.value.span));
+        }
         if root(e, p.types).is_some() || named_closure(func) {
             skip.extend(args.first().map(|a| a.value.span));
         }
@@ -159,12 +163,23 @@ fn values(p: &Program, exprs: &[&Expr]) -> Vec<(String, Type)> {
     out
 }
 
+/// Whether `func` is an operation that calls its `key=` argument: a builtin
+/// (`sorted`, `min`, `max`) or a method of a builtin type (`xs.sort`), not a
+/// user function, whose `key` is an ordinary parameter.
+fn sorts(p: &Program, func: &Expr) -> bool {
+    match &func.kind {
+        ExprKind::Name(n) => !p.defs.contains_key(n.as_str()),
+        ExprKind::Attr { value, .. } => !matches!(p.types.at(value.span), Some(Type::Record(_))),
+        _ => false,
+    }
+}
+
 fn named_closure(func: &Expr) -> bool {
     matches!(&func.kind, ExprKind::Name(c) if c == CLOSURE)
 }
 
 /// Pushes what the reached expression `e` runs.
-fn edges(p: &Program, e: &Expr, todo: &mut Vec<(String, Span)>) {
+fn edges(p: &Program, locals: &BTreeSet<String>, e: &Expr, todo: &mut Vec<(String, Span)>) {
     let at = e.span;
     let mut push = |n: String| todo.push((n, at));
     match &e.kind {
@@ -182,7 +197,7 @@ fn edges(p: &Program, e: &Expr, todo: &mut Vec<(String, Span)>) {
             }
             _ => {}
         },
-        ExprKind::Call { func, args } => call(p, e, func, args, &mut push),
+        ExprKind::Call { func, args } => call(p, locals, e, func, args, &mut push),
         _ => {}
     }
 }
@@ -191,15 +206,16 @@ fn edges(p: &Program, e: &Expr, todo: &mut Vec<(String, Span)>) {
 /// rendering call picks, or a candidate for a call through a value.
 fn call(
     p: &Program,
+    locals: &BTreeSet<String>,
     e: &Expr,
     func: &Expr,
     args: &[crate::ast::Arg],
     push: &mut dyn FnMut(String),
 ) {
-    for a in args
+    let keys = args
         .iter()
-        .filter(|a| a.name.as_ref().is_some_and(|n| n.name == "key"))
-    {
+        .filter(|a| a.name.as_ref().is_some_and(|n| n.name == "key"));
+    for a in keys.filter(|_| sorts(p, func)) {
         named(&a.value)
             .filter(|n| p.defs.contains_key(n))
             .into_iter()
@@ -211,7 +227,8 @@ fn call(
     if n == CLOSURE {
         return named(e).into_iter().for_each(|d| push(d.to_string()));
     }
-    if p.defs.contains_key(n.as_str()) {
+    // A parameter or local of the same name hides the def.
+    if p.defs.contains_key(n.as_str()) && !locals.contains(n) {
         return push(n.clone());
     }
     if renders(n) {

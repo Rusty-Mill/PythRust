@@ -567,6 +567,7 @@ const NATIVE: &[&str] = &[
     "cache_task_arg",
     "cache_task_plain",
     "cache_task_text",
+    "cache_task_sorted_key",
     "cache_task_signature",
     "cache_task_unrelated",
     "cache_task_stored",

@@ -1,0 +1,28 @@
+# `key=` of `sorted` runs the function it names, a plain function here, so a
+# cached function used as another value stays out of the task (D269, D293).
+import concurrent.futures
+from functools import cache
+from typing import Callable
+
+
+@cache
+def f(n: int) -> int:
+    return n + 1
+
+
+def small(n: int) -> int:
+    return -n
+
+
+def job(n: int) -> int:
+    return sorted([n, 3, 2], key=small)[0]
+
+
+def main() -> None:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        r = ex.submit(job, 1)
+        print(f(1))
+        print(r.result())
+
+
+main()
