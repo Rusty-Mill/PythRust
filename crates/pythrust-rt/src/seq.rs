@@ -90,6 +90,10 @@ pub(crate) enum Kind {
     /// captures; it describes itself in its own `desc`, so a slot of this
     /// kind says only "a function value" and is a single byte.
     Func,
+    /// A `dyn` (D280): a box of a value and a tag, whose own descriptor is
+    /// `a` and the value's type, so a slot of this kind is a single byte.
+    /// It shows as the value.
+    Dyn,
 }
 
 pub(crate) fn kind(desc: &[u8]) -> Kind {
@@ -112,6 +116,7 @@ pub(crate) fn kind(desc: &[u8]) -> Kind {
         Some(b'y') => Kind::Obj,
         Some(b'u') => Kind::Fut,
         Some(b'F') => Kind::Func,
+        Some(b'a') => Kind::Dyn,
         _ => Kind::Int,
     }
 }
@@ -219,6 +224,8 @@ fn slot_at(desc: &'static [u8], k: usize) -> &'static [u8] {
     match kind(desc) {
         Kind::List | Kind::Set => return desc.get(1..).unwrap_or_default(),
         Kind::Range => return b"i",
+        Kind::Dyn if k == 0 => return desc.get(1..).unwrap_or_default(),
+        Kind::Dyn => return b"i",
         Kind::Exc => {
             let arg = desc.get(exc_arg_at(desc)..).unwrap_or_default();
             return arg.strip_prefix(b"E").unwrap_or(arg);
@@ -307,7 +314,8 @@ pub(crate) fn inc(desc: &[u8], v: u64) {
         | Kind::Dict
         | Kind::Set
         | Kind::View
-        | Kind::Func => unsafe { pt_seq_inc(v as *const PtSeq) },
+        | Kind::Func
+        | Kind::Dyn => unsafe { pt_seq_inc(v as *const PtSeq) },
         _ => {}
     }
 }
@@ -345,7 +353,8 @@ fn dec_into(desc: &[u8], v: u64, todo: &mut Vec<u64>) {
         | Kind::Dict
         | Kind::Set
         | Kind::View
-        | Kind::Func => todo.push(v),
+        | Kind::Func
+        | Kind::Dyn => todo.push(v),
         _ => {}
     }
 }
@@ -476,7 +485,8 @@ pub(crate) fn child(desc: &[u8], v: u64) -> Option<u64> {
         | Kind::Dict
         | Kind::Set
         | Kind::View
-        | Kind::Func => Some(v),
+        | Kind::Func
+        | Kind::Dyn => Some(v),
         _ => None,
     }
 }
@@ -586,7 +596,8 @@ fn mark_one(desc: &'static [u8], v: u64, todo: &mut Vec<(&'static [u8], u64)>, h
         | Kind::Dict
         | Kind::Set
         | Kind::View
-        | Kind::Func => {
+        | Kind::Func
+        | Kind::Dyn => {
             // SAFETY: a sequence slot holds a live sequence.
             let s = unsafe { seq(v) };
             if s.rc.mark() {
@@ -783,7 +794,8 @@ pub(crate) fn cmp(desc: &[u8], a: u64, b: u64) -> Option<Ordering> {
         | Kind::View
         | Kind::Obj
         | Kind::Fut
-        | Kind::Func => None,
+        | Kind::Func
+        | Kind::Dyn => None,
     }
 }
 
@@ -957,7 +969,7 @@ fn show(
         // SAFETY: an object slot holds a live object.
         Kind::Obj => out.push_str(&unsafe { obj::borrow(v as *const PtObj) }.repr()),
         // SAFETY: a sequence slot holds a live sequence.
-        Kind::List | Kind::Tuple => show_seq(unsafe { seq(v) }, out, todo, held),
+        Kind::List | Kind::Tuple | Kind::Dyn => show_seq(unsafe { seq(v) }, out, todo, held),
         // SAFETY: a record slot holds a live record.
         Kind::Record | Kind::Data => show_record(unsafe { seq(v) }, out, todo, held),
         Kind::Plain => out.push_str(&plain_repr(desc, v)?),
@@ -1049,6 +1061,13 @@ fn plain_repr(desc: &'static [u8], v: u64) -> Result<String, TooDeep> {
 /// `[1, 2]` or `(1,)`.
 fn show_seq(s: &'static PtSeq, out: &mut String, todo: &mut Vec<Step>, held: &mut Held) {
     let items = s.items.borrow();
+    if kind(s.desc) == Kind::Dyn {
+        if let Some(v) = items.first() {
+            todo.push(Step::Show(slot(s.desc, 0), *v));
+        }
+        held.push(items);
+        return;
+    }
     let tuple = kind(s.desc) == Kind::Tuple;
     out.push(if tuple { '(' } else { '[' });
     todo.push(Step::Text(match (tuple, items.len()) {

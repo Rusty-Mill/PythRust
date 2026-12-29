@@ -264,6 +264,8 @@ fn descriptor_in(
         Ty::Exec => return Err(backend("an executor in a value".to_string())),
         // A function value describes itself (D207).
         Ty::Fn(_) => 'F',
+        // A box describes itself too ([`FnGen::boxed`]).
+        Ty::Dyn => 'a',
         // A list of futures ([`Ty::Results`]).
         Ty::Results => {
             out.push_str("lu");

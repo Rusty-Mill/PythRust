@@ -59,6 +59,10 @@ pub enum Type {
     /// `Callable[[A, B], R]` (step 6-2, D189): a top-level def used as a
     /// value. It reads its arguments and keeps none (D191).
     Func(Vec<Type>, Box<Type>),
+    /// `dyn` (D5, D280): a box holding an `int`, `float`, `bool`, `None`,
+    /// `str` or `bytes`, known only while the program runs. Only written
+    /// annotations make one (D278).
+    Dyn,
     Var(TypeVar),
 }
 
@@ -87,6 +91,9 @@ pub struct ParamType {
     pub name: String,
     pub ty: Type,
     pub has_default: bool,
+    /// Whether the program spells the type, which is what lets a `dyn`
+    /// argument convert to it (D281).
+    pub written: bool,
 }
 
 /// A top-level function's signature. Free `Var`s are generic.
@@ -117,7 +124,8 @@ impl Type {
             | Type::Executor
             | Type::Future(_)
             | Type::Results(_)
-            | Type::Record(_) => Some(true),
+            | Type::Record(_)
+            | Type::Dyn => Some(true),
             _ => self.any_part(Type::holds_heap),
         }
     }
@@ -192,6 +200,42 @@ impl Type {
         matches!(self, Type::Int | Type::Float | Type::Bool)
     }
 
+    /// Whether a `dyn` can hold a value of this type (D280): a scalar,
+    /// `str` or `bytes`.
+    pub(crate) fn is_boxable(&self) -> bool {
+        matches!(
+            self,
+            Type::Int | Type::Float | Type::Bool | Type::None | Type::Str | Type::Bytes
+        )
+    }
+
+    /// Whether a written type can take a `dyn`'s value (D281): a boxable
+    /// type, or one with `| None`.
+    pub(crate) fn takes_dyn(&self) -> bool {
+        match self {
+            Type::Optional(present) => present.is_boxable(),
+            other => other.is_boxable(),
+        }
+    }
+
+    /// Whether a `dyn` is this type or a part of it.
+    pub(crate) fn holds_dyn(&self) -> bool {
+        match self {
+            Type::Dyn => true,
+            Type::List(t)
+            | Type::Set(t)
+            | Type::Optional(t)
+            | Type::View(_, t)
+            | Type::File(_, t)
+            | Type::Future(t)
+            | Type::Results(t) => t.holds_dyn(),
+            Type::Dict(k, v) => k.holds_dyn() || v.holds_dyn(),
+            Type::Tuple(ts) => ts.iter().any(Type::holds_dyn),
+            Type::Func(ps, r) => r.holds_dyn() || ps.iter().any(Type::holds_dyn),
+            _ => false,
+        }
+    }
+
     /// `int` or `bool`: valid as an index or repeat count.
     pub(super) fn is_intlike(&self) -> bool {
         matches!(self, Type::Int | Type::Bool)
@@ -232,6 +276,7 @@ impl fmt::Display for Type {
             Type::Tuple(elems) => write!(f, "tuple[{}]", join(elems)),
             Type::Optional(inner) => write!(f, "{inner} | None"),
             Type::Record(name) => f.write_str(name),
+            Type::Dyn => f.write_str("dyn"),
             Type::Func(params, ret) => write!(f, "Callable[[{}], {ret}]", join(params)),
             Type::Var(TypeVar(n)) => write!(f, "T{n}"),
         }
@@ -275,6 +320,7 @@ mod tests {
                 name: "n".to_string(),
                 ty: Type::Int,
                 has_default: false,
+                written: true,
             }],
             ret: Type::None,
         };

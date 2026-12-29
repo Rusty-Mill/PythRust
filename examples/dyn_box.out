@@ -1,0 +1,17 @@
+[1, 'naïve ✓', None, 2.5, True]
+v = 1
+v = naïve ✓
+v = None
+v = 2.5
+v = True
+2 NAÏVE ✓ 5.0 False 0 naïve ✓
+True 1 None
+naïve ✓
+('k', 2)
+1
+naïve ✓ Row(key='k', value=7) Row(key='naïve ✓', value='naïve ✓')
+None
+5 6
+naïve ✓ 1
+cell
+True True

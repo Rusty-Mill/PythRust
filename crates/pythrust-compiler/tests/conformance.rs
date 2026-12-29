@@ -881,6 +881,13 @@ const NATIVE: &[&str] = &[
     "lambda_forward_early",
     "lambda_forward_late",
     "closure_def_block",
+    "dyn_box",
+    "dyn_containers",
+    "dyn_task",
+    "dyn_convert_fault",
+    "dyn_convert_bool",
+    "dyn_convert_optional",
+    "dyn_without_future",
 ];
 
 /// What the native backend says about a program outside its subset.

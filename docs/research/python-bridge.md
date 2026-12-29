@@ -1,6 +1,6 @@
 # M6e: Python typed bridge
 
-**Status: design note, card #1287. Not implemented.** Settled rows are D243-D246 (`[default]`, revisable) and D253-D254 (`[stated]`, Nano 2026-12-24). Q32 is still open (non-blocking, [OPEN_QUESTIONS](../handoff/OPEN_QUESTIONS.md)). Nothing here adds code, a dependency or `unsafe`.
+**Status: design note, card #1287. `dyn` (M6e-2) is implemented ([grammar.md](../grammar.md#dyn-m6e-2), D277-D281); Python imports are not.** Settled rows are D243-D246 (`[default]`, revisable) and D253-D254 (`[stated]`, Nano 2026-12-24). Q32 is still open (non-blocking, [OPEN_QUESTIONS](../handoff/OPEN_QUESTIONS.md)). The note itself adds no dependency or `unsafe`.
 
 ## Objective
 
@@ -36,7 +36,7 @@ All four stay, in this order. Each cites this note and changes only where marked
 
 | Card | Scope | Depends on |
 | --- | --- | --- |
-| #1288 M6e-2 | `dyn` in the front end and interpreter; tempered code still rejects it (D1) | none |
+| #1288 M6e-2 | `dyn` in the front end, interpreter and native build; tempered code still rejects it (D1). Done | none |
 | #1289 M6e-3 | `import` of a Python module, stubs, crossing check, exceptions, the subprocess helper (D253), CI fixtures on the Linux and Windows lanes | none (Q32 working name) |
 | #1290 M6e-4 | `[python]` table and lock sections; the fetch method | approval for the fetch method |
 | #1150 M6e-5 | M6 exit driver: logsum with `python-dateutil`, matched against CPython | all above |

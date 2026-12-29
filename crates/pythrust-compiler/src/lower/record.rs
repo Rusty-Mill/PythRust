@@ -161,6 +161,9 @@ impl<'a> FnBuilder<'_, 'a> {
     /// summaries apply to it; there are none in most programs.
     pub(super) fn render(&mut self, v: Operand, span: Span) -> Result<Operand> {
         let ty = self.ty(v);
+        if ty == Ty::Dyn {
+            return Ok(self.dyn_str(v, span));
+        }
         if self.opt_with_str(ty) {
             return self.render_opt(v, span);
         }

@@ -1,0 +1,15 @@
+# deviation: CPython does not check a `dyn` converted to a written type (D281).
+# expect-exit: 1
+from __future__ import annotations
+
+
+def half(n: int) -> int:
+    return n // 2
+
+
+xs: list[dyn] = [8, "8"]
+print(half(xs[0]))
+try:
+    print(half(xs[1]))
+except Exception:
+    print("not caught")

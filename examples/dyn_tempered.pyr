@@ -1,0 +1,7 @@
+# deviation: a `dyn` only holds, prints and converts so far (grammar.md, `dyn`); CPython runs this.
+# expect-error: tempered `f` can't use `dyn`
+# expect-exit: 1
+from __future__ import annotations
+
+temper def f(v: dyn) -> None:
+    print(v)

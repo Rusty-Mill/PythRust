@@ -1,0 +1,8 @@
+# deviation: a `dyn` converts by exact type, so a bool is not an int (D277).
+# expect-exit: 1
+from __future__ import annotations
+
+v: dyn = True
+print("start", v)
+n: int = v
+print(n)

@@ -16,6 +16,7 @@
 mod builtins;
 mod cache;
 mod classes;
+mod dynamic;
 mod expr;
 mod methods;
 mod pause;
@@ -57,12 +58,19 @@ pub struct Types {
     warnings: Vec<Warning>,
     records: HashMap<String, Vec<(String, Type)>>,
     classes: Classes,
+    checks: HashMap<Span, Type>,
 }
 
 impl Types {
     /// The type of the expression, name target or parameter name at `span`.
     pub fn at(&self, span: Span) -> Option<&Type> {
         self.nodes.get(&span)
+    }
+
+    /// The type the `dyn` value of the expression at `span` is checked
+    /// against as it runs, converting it (D281).
+    pub fn dyn_check(&self, span: Span) -> Option<&Type> {
+        self.checks.get(&span)
     }
 
     /// The signature of the top-level function `name`.
@@ -156,6 +164,7 @@ fn infer_in(module: &Module, lifted: bool) -> Result<Types> {
     let mut types = c.finish();
     tasks::check(module, &defs, &types)?;
     temper::check(&defs, &types)?;
+    dynamic::check(module, &defs, &types)?;
     pause::check(module, &defs, &types)?;
     (types.raises, types.warnings) = raises::check(module, &defs, &types)?;
     Ok(types)
@@ -201,6 +210,10 @@ struct Scheme {
 struct Frame {
     locals: HashMap<String, Type>,
     ret: Option<Type>,
+    /// Whether the function spells its return type.
+    ret_written: bool,
+    /// The locals an annotation types.
+    written: HashSet<String>,
     /// Names known not to be `None` here, with their narrowed type
     /// (`if x is not None:` on an `int | None` makes `x` an `int`).
     narrowed: HashMap<String, Type>,
@@ -258,6 +271,12 @@ struct Checker {
     records: HashMap<String, records::Record>,
     /// The program's exception classes (D138).
     classes: Classes,
+    /// The globals an annotation types.
+    written_globals: HashSet<String>,
+    /// Whether any annotation writes `dyn`, without which none exists.
+    has_dyn: bool,
+    /// Where a `dyn` converts to a written type (D281).
+    checks: HashMap<Span, Type>,
 }
 
 impl Checker {
@@ -266,6 +285,8 @@ impl Checker {
             let ty = self.subst.fresh();
             self.globals.insert(name, ty);
         }
+        let annotated = scope::annotated(&module.body);
+        self.written_globals = annotated.iter().map(|(n, _)| n.to_string()).collect();
         let globals = self.globals.clone();
         self.declare_annotated(&module.body, &globals)?;
         match defs
@@ -335,6 +356,7 @@ impl Checker {
                     name: p.name.name.clone(),
                     ty,
                     has_default: false,
+                    written: true,
                 });
             }
             let ret = self.annotation(&f.returns)?;
@@ -389,6 +411,7 @@ impl Checker {
                 name: p.name.name.clone(),
                 ty,
                 has_default: p.default.is_some(),
+                written: p.annotation.is_some(),
             });
         }
         // A class's `__init__` returns nothing (D145).
@@ -431,9 +454,17 @@ impl Checker {
             locals.entry(name).or_insert(fresh);
         }
         self.declare_annotated(&f.body, &locals)?;
+        let mut written: HashSet<String> = scope::annotated(&f.body)
+            .into_iter()
+            .map(|(n, _)| n.to_string())
+            .collect();
+        let params = sig.params.iter().filter(|p| p.written);
+        written.extend(params.map(|p| p.name.clone()));
         self.frame = Frame {
             locals,
             ret: Some(sig.ret.clone()),
+            ret_written: f.returns.is_some(),
+            written,
             narrowed: HashMap::new(),
             truthy: BTreeSet::new(),
             truth_uses: Vec::new(),
@@ -603,6 +634,20 @@ impl Checker {
         Ok(())
     }
 
+    /// Whether the value `found` at `span` is a `dyn` that the written
+    /// type `expected` converts, checking it as it runs (D281).
+    fn converts(&mut self, span: Span, expected: &Type, found: &Type) -> Result<bool> {
+        if self.has_dyn && matches!(self.subst.resolve(found), Type::Var(_)) {
+            self.settle()?;
+        }
+        let want = self.subst.zonk(expected);
+        if !want.takes_dyn() || self.subst.resolve(found) != Type::Dyn {
+            return Ok(false);
+        }
+        self.checks.insert(span, want);
+        Ok(true)
+    }
+
     fn finish(self) -> Types {
         let subst = &self.subst;
         let nodes = self
@@ -636,6 +681,7 @@ impl Checker {
             warnings: Vec::new(),
             records,
             classes: self.classes,
+            checks: self.checks,
         }
     }
 }

@@ -1,0 +1,6 @@
+# deviation: a `dyn` only holds, prints and converts so far (grammar.md, `dyn`); CPython runs this.
+# expect-error: hashing a `dyn` is not supported yet
+# expect-exit: 1
+from __future__ import annotations
+
+s: set[dyn] = set()

@@ -103,7 +103,9 @@ impl Subst {
         value: &Type,
     ) -> Result<Vec<(Type, Type)>, Clash> {
         match (self.resolve(target), self.resolve(value)) {
-            (t @ Type::Optional(_), v @ Type::Var(_)) => Ok(vec![(t, v)]),
+            (t @ (Type::Optional(_) | Type::Dyn), v @ Type::Var(_)) => Ok(vec![(t, v)]),
+            (Type::Dyn, Type::Optional(inner)) => self.assign(&Type::Dyn, &inner),
+            (Type::Dyn, v) if v.is_boxable() => Ok(vec![]),
             (Type::Optional(_), Type::None) => Ok(vec![]),
             (Type::Optional(inner), v) if !matches!(v, Type::Optional(_)) => {
                 self.assign(&inner, &v)
@@ -198,6 +200,7 @@ pub(super) fn map_func(ft: &FuncType, f: impl Fn(&Type) -> Type) -> FuncType {
             name: p.name.clone(),
             ty: f(&p.ty),
             has_default: p.has_default,
+            written: p.written,
         })
         .collect();
     FuncType {

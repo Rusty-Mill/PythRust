@@ -200,6 +200,7 @@ fn takes(value: &Rvalue, p: LocalId) -> bool {
         | Rvalue::Field(..)
         | Rvalue::Global(_)
         | Rvalue::Wrap(_)
+        | Rvalue::Box(_)
         | Rvalue::Unwrap(_)
         | Rvalue::IsNone(_)
         | Rvalue::Float(..)

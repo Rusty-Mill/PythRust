@@ -97,6 +97,7 @@ impl Checker {
             return self.construct_plain(name, args, span);
         }
         let params = record.fields.iter().map(|(n, t)| ParamType {
+            written: true,
             name: n.clone(),
             ty: t.clone(),
             has_default: false,

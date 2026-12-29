@@ -258,7 +258,15 @@ impl Checker {
     ) -> Result<Type> {
         let name = attr.name.as_str();
         let receiver = self.expr(value)?;
+        // An element read is still pending here: it may be a `dyn`.
+        if self.has_dyn && matches!(self.subst.resolve(&receiver), Type::Var(_)) {
+            self.settle()?;
+        }
         let known = self.subst.resolve(&receiver);
+        if known == Type::Dyn {
+            let msg = super::solve::unsupported_dyn(&format!("`.{name}` on"));
+            return Err(error(attr.span, msg));
+        }
         if matches!(known, Type::Pattern | Type::Match) {
             let found = self.re_method(name, &known, args, span)?;
             return found.ok_or_else(|| {

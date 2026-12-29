@@ -665,6 +665,9 @@ impl Checker {
             bound[slot] = true;
             let param = &sig.params[slot];
             let t = self.checked(&arg.value, &param.ty)?;
+            if param.written && self.converts(arg.value.span, &param.ty, &t)? {
+                continue;
+            }
             let what = format!("argument `{}` of `{name}`", param.name);
             self.expect(arg.value.span, &param.ty, &t, &what)?;
         }
@@ -768,6 +771,10 @@ impl Checker {
         if !t.optional {
             return Ok(atom);
         }
+        if atom == Type::Dyn {
+            let msg = "`dyn` already holds None; write `dyn`, not `dyn | None`";
+            return Err(error(t.span, msg.to_string()));
+        }
         Ok(match atom {
             Type::None | Type::Optional(_) => atom,
             other => Type::Optional(Box::new(other)),
@@ -794,6 +801,10 @@ impl Checker {
             "bytes" => Type::Bytes,
             "re.Pattern" => Type::Pattern,
             "re.Match" => Type::Match,
+            "dyn" if !self.is_record(name) => {
+                self.has_dyn = true;
+                Type::Dyn
+            }
             "list" => return self.list_annotation(args, t.span),
             "dict" | "set" => return self.container_annotation(name, args, t.span),
             "tuple" if args.is_empty() => {
