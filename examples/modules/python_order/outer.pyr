@@ -1,0 +1,8 @@
+import py_middle
+import inner
+
+print("outer body")
+
+
+def name() -> str:
+    return inner.name()

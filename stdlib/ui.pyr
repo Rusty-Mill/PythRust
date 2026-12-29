@@ -1,0 +1,2052 @@
+# First-party PythRust controls. Positions and sizes are client-area pixels.
+import _pythrust_surface as surface
+
+
+# Colors are RGB integers. Each control uses the same mutable palette.
+class Theme:
+    def __init__(self):
+        self.ink = 1912109
+        self.paper = 16777215
+        self.canvas = 16185334
+        self.control = 14739687
+        self.focus = 3124085
+        self.accent = 1864291
+        self.on_accent = 16777215
+        self.subtle = 6123108
+        self.selection = 11329238
+        self.highlight = 15596274
+        self.chrome = 2701116
+        self.chrome_text = 14478562
+        self.signal = 12646296
+        self.transparency = True
+
+
+theme = Theme()
+
+
+def glass(x, y, width, height, tint, opacity, radius):
+    if theme.transparency:
+        surface.glass(x, y, width, height, tint, opacity, radius)
+    else:
+        surface.rect(x, y, width, height, tint)
+
+
+def label(x, y, width, caption):
+    surface.text(x, y, width, 16, theme.ink, caption)
+
+
+def row(x, y, widths, cells):
+    for i in range(len(widths)):
+        label(x, y, widths[i] - 8, cells[i])
+        x += widths[i]
+
+
+class Buttons:
+    def __init__(self, x: int, y: int, width: int, captions: list[str]):
+        self.x = x
+        self.y = y
+        self.width = width
+        self.captions = captions
+        self.focus = 0
+        self.pressed = -1
+        self.focused = True
+        self.disabled = -1
+        self.inactive: list[int] = []
+        self.primary = -1
+
+    def hit(self, x, y):
+        if y < self.y or y >= self.y + 36:
+            return -1
+        for i in range(len(self.captions)):
+            left = self.x + i * (self.width + 8)
+            if left <= x and x < left + self.width:
+                return i
+        return -1
+
+    def update(self, event):
+        count = len(self.captions)
+        if event == "blur":
+            self.pressed = -1
+        if count == 0:
+            return -1
+        parts = event.split(" ")
+        if parts[0] == "down" or parts[0] == "up":
+            target = self.hit(int(parts[1]), int(parts[2]))
+            if parts[0] == "down":
+                if target == self.disabled or target in self.inactive:
+                    self.pressed = -1
+                    return -1
+                self.pressed = target
+                if target >= 0:
+                    self.focus = target
+            else:
+                previous = self.pressed
+                self.pressed = -1
+                if previous == target and target != self.disabled and target not in self.inactive:
+                    return target
+        elif event == "Tab" or event == "Right":
+            self.focus = (self.focus + 1) % count
+        elif event == "BackTab" or event == "Left":
+            self.focus = (self.focus + count - 1) % count
+        elif event == "Enter" or event == "Space":
+            if self.focus != self.disabled and self.focus not in self.inactive:
+                return self.focus
+        return -1
+
+    def draw(self, selected):
+        for i in range(len(self.captions)):
+            x = self.x + i * (self.width + 8)
+            if self.focused and i == self.focus:
+                surface.rect(x - 3, self.y - 3, self.width + 6, 42, theme.focus)
+            bg = theme.control
+            ink = theme.ink
+            if i == self.primary:
+                bg = 12646296
+            if i == selected or i == self.pressed:
+                bg = theme.accent
+                ink = theme.on_accent
+            if i == self.disabled or i in self.inactive:
+                bg = 4477785
+                ink = 12043703
+            surface.rect(x, self.y, self.width, 36, bg)
+            surface.text(x + 14, self.y + 7, self.width - 20, 16, ink, self.captions[i])
+
+
+class Button:
+    def __init__(self, caption: str, message: str):
+        if message == "":
+            raise ValueError("a button needs a nonempty message")
+        self.caption = caption
+        self.message = message
+
+
+class Actions:
+    # Snapshot the declarations once. Redrawing must not reset keyboard focus.
+    def __init__(self, x: int, y: int, width: int, items: list[Button]):
+        captions: list[str] = []
+        messages: list[str] = []
+        for item in items:
+            if item.message in messages:
+                raise ValueError("duplicate action message")
+            captions.append(item.caption)
+            messages.append(item.message)
+        self.messages = messages
+        self.buttons = Buttons(x, y, width, captions)
+
+    def update(self, event):
+        index = self.buttons.update(event)
+        if index < 0:
+            return ""
+        return self.messages[index]
+
+    def draw(self, selected):
+        index = -1
+        for i in range(len(self.messages)):
+            if self.messages[i] == selected:
+                index = i
+        self.buttons.draw(index)
+
+
+class Table:
+    def __init__(self, x: int, y: int, widths: list[int], visible: int):
+        if visible < 1:
+            raise ValueError("a table needs a visible row")
+        self.x = x
+        self.y = y
+        self.widths = widths
+        self.visible = visible
+        self.offset = 0
+
+    def update(self, event, count):
+        end = max(0, count - self.visible)
+        if event == "Down" or event == "WheelDown":
+            self.offset += 1
+        elif event == "Up" or event == "WheelUp":
+            self.offset -= 1
+        elif event == "PageDown":
+            self.offset += self.visible
+        elif event == "PageUp":
+            self.offset -= self.visible
+        elif event == "Home":
+            self.offset = 0
+        elif event == "End":
+            self.offset = end
+        self.offset = min(end, max(0, self.offset))
+
+    def draw(self, headers, rows):
+        self.update("", len(rows))
+        row(self.x + 10, self.y, self.widths, headers)
+        for i in range(min(self.visible, len(rows) - self.offset)):
+            y = self.y + 32 + i * 38
+            stripe(self.x, y, sum(self.widths))
+            row(self.x + 10, y + 7, self.widths, rows[self.offset + i])
+
+
+def open_window(title, width, height):
+    surface.start(title, width, height)
+
+
+def background(width, height):
+    surface.rect(0, 0, width, height, theme.canvas)
+
+
+def heading(x, y, width, caption):
+    surface.text(x, y, width, 26, theme.ink, caption)
+
+
+def stripe(x, y, width):
+    surface.rect(x, y, width, 36, theme.paper)
+
+
+def next_event():
+    return surface.present()
+
+
+def close():
+    surface.close()
+
+
+def wait(milliseconds):
+    return surface.wait(milliseconds)
+
+
+def panel(x, y, w, h, color):
+    surface.rect(x, y, w, h, color)
+
+
+def caption(x, y, width, size, color, text):
+    surface.text(x, y, width, size, color, text)
+
+
+def code(x, y, width, color, text):
+    surface.mono(x, y, width, color, text)
+
+
+def contains(x, y, w, h, px, py):
+    return x <= px and px < x + w and y <= py and py < y + h
+
+
+class TextBox:
+    # Cursor and anchor count Unicode code points. The view scrolls separately.
+    def __init__(self, text: str, multiline: bool):
+        self.text = text
+        self.multiline = multiline
+        self.source = False
+        self.dragging = False
+        self.cursor = 0
+        self.anchor = 0
+        self.top = 0
+        self.left = 0
+        self.focused = False
+        self.x = 0
+        self.y = 0
+        self.width = 300
+        self.height = 36
+        self.undo_stack: list[tuple[str, int]] = []
+        self.redo_stack: list[tuple[str, int]] = []
+        self.notice = ""
+
+    def place(self, x, y, width, height):
+        self.x = x
+        self.y = y
+        if self.height != height or self.width != width:
+            self.width = width
+            self.height = height
+            self.top = min(self.top, max(0, len(self.text.split("\n")) - self.lines()))
+            self.reveal()
+
+    def lines(self):
+        return max(1, (self.height - 12) // 20)
+
+    def columns(self):
+        return max(1, (self.width - 22) // 9)
+
+    def position(self):
+        prefix = self.text[:self.cursor]
+        return len(prefix.split("\n")) - 1, len(prefix) - prefix.rfind("\n") - 1
+
+    def index(self, row_number, column):
+        parts = self.text.split("\n")
+        line = min(max(0, row_number), len(parts) - 1)
+        start = 0
+        for i in range(line):
+            start += len(parts[i]) + 1
+        return start + min(max(0, column), len(parts[line]))
+
+    def reveal(self):
+        line, column = self.position()
+        self.top = max(0, min(self.top, line), line - self.lines() + 1)
+        self.left = max(0, min(self.left, column), column - self.columns() + 1)
+
+    def select(self, pos, extend):
+        self.cursor = max(0, min(len(self.text), pos))
+        if not extend:
+            self.anchor = self.cursor
+        self.reveal()
+
+    def replace(self, value):
+        a = min(self.cursor, self.anchor)
+        b = max(self.cursor, self.anchor)
+        insert = value.replace("\r\n", "\n").replace("\r", "\n")
+        if not self.multiline:
+            insert = insert.replace("\n", " ")
+        if a == b and insert == "":
+            return
+        if len(self.text) + len(insert) - (b - a) > 1048576:
+            self.notice = "Text limit reached"
+            return
+        self.undo_stack.append((self.text, self.cursor))
+        if len(self.undo_stack) > 64:
+            self.undo_stack = self.undo_stack[1:]
+        self.redo_stack = []
+        self.text = self.text[:a] + insert + self.text[b:]
+        self.select(a + len(insert), False)
+
+    def update(self, event):
+        self.notice = ""
+        if event == "blur" or event.startswith("up "):
+            self.dragging = False
+            return
+        if event.startswith("drag ") and self.dragging and self.focused:
+            point = event.split(" ")
+            px = max(0, int(point[1]) - self.x - 5)
+            py = max(0, int(point[2]) - self.y - 6)
+            self.select(self.index(self.top + py // 20, self.left + px // 9), True)
+            return
+        if event.startswith("down "):
+            parts = event.split(" ")
+            x = int(parts[1]) - self.x
+            y = int(parts[2]) - self.y
+            self.focused = contains(0, 0, self.width, self.height, x, y)
+            self.dragging = self.focused
+            if self.focused:
+                self.select(self.index(self.top + max(0, y - 6) // 20, self.left + max(0, x - 5) // 9), False)
+            return
+        if not self.focused:
+            return
+        if event == "Ctrl+Home":
+            self.select(0, False)
+        elif event == "Ctrl+End":
+            self.select(len(self.text), False)
+        elif event.startswith("text:"):
+            self.replace(event[5:])
+        elif event == "Enter" and self.multiline:
+            self.replace("\n")
+        elif event == "Tab" and self.multiline:
+            self.replace("    ")
+        elif event == "Ctrl+A":
+            self.anchor = 0
+            self.select(len(self.text), True)
+        elif event == "Ctrl+Z" and len(self.undo_stack) > 0:
+            self.redo_stack.append((self.text, self.cursor))
+            old, pos = self.undo_stack.pop()
+            self.text = old
+            self.select(pos, False)
+        elif event == "Ctrl+Y" and len(self.redo_stack) > 0:
+            self.undo_stack.append((self.text, self.cursor))
+            again, caret = self.redo_stack.pop()
+            self.text = again
+            self.select(caret, False)
+        elif event == "Ctrl+C" or event == "Ctrl+X" or event == "Ctrl+V":
+            try:
+                if event == "Ctrl+V":
+                    self.replace(surface.clipboard(False, ""))
+                elif self.cursor != self.anchor:
+                    value = self.text[min(self.anchor, self.cursor):max(self.anchor, self.cursor)]
+                    surface.clipboard(True, value)
+                    if event == "Ctrl+X":
+                        self.replace("")
+            except OSError:
+                self.notice = "Clipboard unavailable"
+        elif event == "Backspace" or event == "Delete":
+            if self.cursor == self.anchor:
+                if event == "Backspace":
+                    self.anchor = max(0, self.cursor - 1)
+                else:
+                    self.anchor = min(len(self.text), self.cursor + 1)
+            self.replace("")
+        elif event == "WheelUp" or event == "WheelDown":
+            change = 3
+            if event == "WheelUp":
+                change = -3
+            self.top = max(0, min(len(self.text.split("\n")) - self.lines(), self.top + change))
+        else:
+            extend = event.startswith("Shift+")
+            key = event
+            if extend:
+                key = event[6:]
+            line, column = self.position()
+            if key == "Left":
+                self.select(self.cursor - 1, extend)
+            elif key == "Right":
+                self.select(self.cursor + 1, extend)
+            elif key == "Home":
+                self.select(self.cursor - column, extend)
+            elif key == "End":
+                self.select(self.index(line, len(self.text)), extend)
+            elif key == "Up" or key == "Down" or key == "PageUp" or key == "PageDown":
+                amount = 1
+                if key == "PageUp" or key == "PageDown":
+                    amount = self.lines()
+                if key == "Up" or key == "PageUp":
+                    amount = -amount
+                self.select(self.index(line + amount, column), extend)
+
+    def draw(self):
+        border = 13227196
+        if self.focused:
+            border = theme.accent
+        panel(self.x, self.y, self.width, self.height, border)
+        panel(self.x + 1, self.y + 1, self.width - 2, self.height - 2, theme.paper)
+        parts = self.text.split("\n")
+        line, column = self.position()
+        start = self.index(self.top, 0)
+        for i in range(self.top, min(len(parts), self.top + self.lines())):
+            y = self.y + 6 + (i - self.top) * 20
+            x = self.x + 10
+            if self.focused and self.multiline and i == line:
+                panel(self.x + 2, y, self.width - 4, 20, theme.highlight)
+            a = max(self.left, min(self.anchor, self.cursor) - start)
+            b = min(len(parts[i]), max(self.anchor, self.cursor) - start, self.left + self.columns())
+            if b > a:
+                panel(x + 9 * (a - self.left), y, 9 * (b - a), 20, theme.selection)
+            fragment = parts[i][self.left:self.left + self.columns()]
+            ink = theme.ink
+            if self.source:
+                stripped = parts[i].strip()
+                if stripped.startswith("#"):
+                    ink = theme.subtle
+                elif stripped.startswith("import ") or stripped.startswith("from "):
+                    ink = 3755663
+                elif stripped.startswith("def ") or stripped.startswith("class ") or stripped.startswith("temper def "):
+                    ink = theme.accent
+            code(x, y, self.width - 16, ink, fragment)
+            if self.focused and line == i and self.left <= column and column <= self.left + self.columns():
+                panel(x + 9 * (column - self.left), y, 2, 19, theme.accent)
+            start += len(parts[i]) + 1
+
+
+class Window:
+    def __init__(self, title: str, width: int, height: int):
+        self.title = title
+        self.width = width
+        self.height = height
+        self.closed = False
+        self.track_pointer = False
+        self.track_motion = False
+
+    def show(self):
+        open_window(self.title, self.width, self.height)
+        self.closed = False
+
+    def event(self, timeout):
+        event = ""
+        if self.track_pointer:
+            event = surface.pointer_wait(timeout, self.track_motion)
+        else:
+            event = wait(timeout)
+        if event.startswith("resize "):
+            parts = event.split(" ")
+            self.width = int(parts[1])
+            self.height = int(parts[2])
+        if event == "close":
+            self.closed = True
+        return event
+
+    def close(self):
+        close()
+        self.closed = True
+
+
+class Stack:
+    # Allocate rectangles along either axis, with a consistent gap.
+    def __init__(self, x: int, y: int, width: int, height: int, gap: int, vertical: bool):
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.gap = gap
+        self.vertical = vertical
+
+    def take(self, extent):
+        x = self.x
+        y = self.y
+        w = self.width
+        h = self.height
+        if self.vertical:
+            h = min(self.height, max(0, extent))
+            self.y += h + self.gap
+            self.height = max(0, self.height - h - self.gap)
+        else:
+            w = min(self.width, max(0, extent))
+            self.x += w + self.gap
+            self.width = max(0, self.width - w - self.gap)
+        return x, y, w, h
+
+
+class CheckBox:
+    def __init__(self, label: str, checked: bool):
+        self.label = label
+        self.checked = checked
+        self.focused = False
+        self.pressed = False
+        self.x = 0
+        self.y = 0
+        self.width = 180
+
+    def draw(self, x, y, width):
+        self.x = x
+        self.y = y
+        self.width = width
+        if self.focused:
+            panel(x - 3, y - 3, 26, 26, theme.focus)
+        panel(x, y, 20, 20, theme.accent)
+        panel(x + 2, y + 2, 16, 16, theme.paper)
+        if self.checked:
+            panel(x + 5, y + 5, 10, 10, theme.accent)
+        caption(x + 30, y, width - 30, 15, theme.ink, self.label)
+
+    def update(self, event):
+        activate = self.focused and (event == "Enter" or event == "Space")
+        if event.startswith("down ") or event.startswith("up "):
+            parts = event.split(" ")
+            inside = contains(self.x, self.y, self.width, 22, int(parts[1]), int(parts[2]))
+            if parts[0] == "down":
+                self.focused = inside
+                self.pressed = inside
+            else:
+                activate = inside and self.pressed
+                self.pressed = False
+        elif event == "blur":
+            self.pressed = False
+        if activate:
+            self.checked = not self.checked
+        return activate
+
+
+class LogView:
+    def __init__(self, message: str):
+        self.message = message
+        self.offset = 0
+        self.rows = 1
+        self.count = 0
+        self.wrapped: list[str] = []
+        self.columns = 0
+
+    def set(self, message):
+        self.message = message
+        self.offset = 0
+        self.columns = 0
+
+    def update(self, event):
+        if event == "WheelDown" or event == "Down":
+            self.offset += 1
+        elif event == "WheelUp" or event == "Up":
+            self.offset -= 1
+        elif event == "PageDown":
+            self.offset += self.rows
+        elif event == "PageUp":
+            self.offset -= self.rows
+        elif event == "Home":
+            self.offset = 0
+        elif event == "End":
+            self.offset = self.count
+        elif event == "Ctrl+C":
+            try:
+                surface.clipboard(True, self.message)
+            except OSError:
+                return
+        self.offset = max(0, min(self.offset, self.count - self.rows))
+
+    def draw(self, x, y, w, h):
+        panel(x, y, w, h, 1780523)
+        columns = max(1, (w - 32) // 9)
+        self.rows = max(1, (h - 20) // 20)
+        if columns != self.columns:
+            self.columns = columns
+            self.wrapped = []
+            for line in self.message.split("\n"):
+                if len(line) == 0:
+                    self.wrapped.append("")
+                for start in range(0, len(line), columns):
+                    self.wrapped.append(line[start:start + columns])
+            self.count = len(self.wrapped)
+        self.update("")
+        for i in range(min(self.rows, self.count - self.offset)):
+            code(x + 14, y + 10 + 20 * i, w - 24, 14478562, self.wrapped[self.offset + i])
+        if self.count > self.rows:
+            panel(x + w - 6, y + self.offset * h // self.count, 4, max(4, h * self.rows // self.count), 8178580)
+
+
+def progress(x, y, width, value, maximum):
+    if maximum <= 0:
+        raise ValueError("progress needs a positive maximum")
+    panel(x, y, width, 6, theme.control)
+    panel(x, y, width * min(max(value, 0), maximum) // maximum, 6, theme.accent)
+
+
+class Slider:
+    def __init__(self, maximum: int, value: int):
+        if maximum < 1:
+            raise ValueError("positive slider maximum required")
+        self.maximum = maximum
+        self.value = min(max(value, 0), maximum)
+        self.focused = False
+        self.dragging = False
+        self.x = 0
+        self.y = 0
+        self.width = 120
+
+    def draw(self, x, y, width):
+        self.x = x
+        self.y = y
+        self.width = max(24, width)
+        pos = x + 8 + (self.width - 16) * self.value // self.maximum
+        progress(x + 8, y + 9, self.width - 16, self.value, self.maximum)
+        if self.focused:
+            panel(pos - 9, y, 18, 24, theme.focus)
+        panel(pos - 6, y + 3, 12, 18, theme.accent)
+
+    def update(self, event):
+        before = self.value
+        if event.startswith("down ") or event.startswith("up ") or event.startswith("drag "):
+            parts = event.split(" ")
+            x = int(parts[1])
+            if parts[0] == "down":
+                self.focused = contains(self.x, self.y, self.width, 24, x, int(parts[2]))
+                self.dragging = self.focused
+            if self.dragging:
+                span = self.width - 16
+                self.value = ((x - self.x - 8) * self.maximum + span // 2) // span
+            if parts[0] == "up":
+                self.dragging = False
+        elif event == "blur":
+            self.dragging = False
+        elif self.focused:
+            if event == "Right" or event == "Up":
+                self.value += 1
+            elif event == "Left" or event == "Down":
+                self.value -= 1
+            elif event == "Home":
+                self.value = 0
+            elif event == "End":
+                self.value = self.maximum
+        self.value = min(self.maximum, max(0, self.value))
+        return self.value != before
+
+
+class Choice:
+    def __init__(self, options: list[str], selected: int):
+        if selected < 0 or selected >= len(options):
+            raise ValueError("choice index out of range")
+        self.options = options
+        self.selected = selected
+        self.highlight = selected
+        self.expanded = False
+        self.focused = False
+        self.x = 0
+        self.y = 0
+        self.width = 180
+
+    def draw(self, x, y, width):
+        self.x = x
+        self.y = y
+        self.width = width
+        border = theme.control
+        if self.focused:
+            border = theme.focus
+        panel(x, y, width, 36, border)
+        panel(x + 2, y + 2, width - 4, 32, theme.paper)
+        label(x + 12, y + 7, width - 40, self.options[self.selected])
+        # Draw the indicator even when the platform font lacks this glyph.
+        for i in range(5):
+            panel(x + width - 24 + i, y + 16 + i, 10 - 2 * i, 1, theme.ink)
+        if self.expanded:
+            for i in range(len(self.options)):
+                fill = theme.paper
+                if self.highlight == i:
+                    fill = theme.selection
+                panel(x, y + 36 + i * 32, width, 32, fill)
+                label(x + 12, y + 41 + i * 32, width - 24, self.options[i])
+
+    def update(self, event):
+        before = self.selected
+        count = len(self.options)
+        if event == "blur" or event == "Escape" or event == "Tab" or event == "BackTab":
+            self.expanded = False
+            self.highlight = self.selected
+        elif event.startswith("down "):
+            parts = event.split(" ")
+            x = int(parts[1])
+            y = int(parts[2])
+            self.focused = contains(self.x, self.y, self.width, 36, x, y)
+            if self.focused:
+                self.expanded = not self.expanded
+            else:
+                if self.expanded and contains(self.x, self.y + 36, self.width, 32 * count, x, y):
+                    self.selected = (y - self.y - 36) // 32
+                    self.focused = True
+                self.expanded = False
+            self.highlight = self.selected
+        elif self.focused:
+            if event == "Enter" or event == "Space":
+                if self.expanded:
+                    self.selected = self.highlight
+                self.expanded = not self.expanded
+            elif event == "Up" or event == "Down":
+                step = 1
+                if event == "Up":
+                    step = -1
+                self.highlight = (self.highlight + count + step) % count
+                if not self.expanded:
+                    self.selected = self.highlight
+        return self.selected != before
+
+
+class Split:
+    # Ratio in thousandths. Preserve it across orientation changes.
+    def __init__(self, ratio: int):
+        self.ratio = ratio
+        self.dragging = False
+        self.vertical = False
+        self.x = 0
+        self.y = 0
+        self.width = 0
+        self.height = 0
+        self.first = 0
+        self.span = 1
+        self.minimum = 0
+
+    def place(self, x, y, w, h, vertical, minimum):
+        self.x = x
+        self.y = y
+        self.width = w
+        self.height = h
+        self.vertical = vertical
+        self.span = max(1, w - 16)
+        if vertical:
+            self.span = max(1, h - 16)
+        self.minimum = min(minimum, self.span // 2)
+        self.first = max(self.minimum, min(self.span - self.minimum, self.ratio * self.span // 1000))
+
+    def pane(self, index):
+        if index != 0 and index != 1:
+            raise ValueError("a split has two panes")
+        offset = 0
+        extent = self.first
+        if index == 1:
+            offset = self.first + 16
+            extent = self.span - self.first
+        if self.vertical:
+            return self.x, self.y + offset, self.width, extent
+        return self.x + offset, self.y, extent, self.height
+
+    def update(self, event):
+        if event == "blur" or event.startswith("up "):
+            was = self.dragging
+            self.dragging = False
+            return was
+        if event.startswith("down ") or event.startswith("drag "):
+            parts = event.split(" ")
+            x = int(parts[1]) - self.x
+            y = int(parts[2]) - self.y
+            pos = x
+            if self.vertical:
+                pos = y
+            if event.startswith("down "):
+                self.dragging = contains(0, 0, self.width, self.height, x, y) and self.first <= pos and pos < self.first + 16
+            elif self.dragging:
+                self.first = max(self.minimum, min(self.span - self.minimum, pos - 8))
+                self.ratio = (self.first * 1000 + self.span // 2) // self.span
+            return self.dragging
+        return False
+
+    def draw(self):
+        color = 8178580
+        if self.dragging:
+            color = theme.accent
+        if self.vertical:
+            panel(self.x + self.width // 2 - 22, self.y + self.first + 6, 44, 4, color)
+        else:
+            panel(self.x + self.first + 6, self.y + self.height // 2 - 22, 4, 44, color)
+
+
+class PanePair:
+    # Child identity is stable across focus, zoom and divider movements.
+    def __init__(self, stacked: bool):
+        self.divider: Split = Split(500)
+        self.stacked = stacked
+        self.active = 1
+        self.zoomed = False
+        self.compact = False
+
+    def place(self, x, y, width, height):
+        minimum = 120
+        if self.stacked:
+            minimum = 60
+        self.compact = width < 120 or height < 60
+        if self.stacked:
+            self.compact = self.compact or height < 136
+        else:
+            self.compact = self.compact or width < 256
+        self.divider.place(x, y, width, height, self.stacked, minimum)
+
+    def visible(self, index):
+        return index == self.active or not (self.compact or self.zoomed)
+
+    def pane(self, index):
+        if self.compact or self.zoomed:
+            if index != self.active:
+                return 0, 0, 0, 0
+            return self.divider.x, self.divider.y, self.divider.width, self.divider.height
+        return self.divider.pane(index)
+
+    def update(self, event):
+        if event == "blur":
+            self.divider.update(event)
+            return ""
+        if event == "F12":
+            self.active = 1 - self.active
+            return "focus"
+        if event == "zoom":
+            self.zoomed = not self.zoomed
+            self.divider.update("blur")
+            return "layout"
+        if not self.compact and not self.zoomed and self.divider.update(event):
+            return "layout"
+        if event.startswith("down "):
+            parts = event.split(" ")
+            x, y, w, h = self.pane(1 - self.active)
+            if contains(x, y, w, h, int(parts[1]), int(parts[2])):
+                self.active = 1 - self.active
+                return "focus"
+        return ""
+
+    def draw(self):
+        if not self.compact and not self.zoomed:
+            self.divider.draw()
+        x, y, w, h = self.pane(self.active)
+        panel(x, y, w, 2, theme.focus)
+
+
+class TerminalView:
+    # Screen snapshots contain state, block, cursor column/row and visible rows.
+    def __init__(self):
+        self.state = "Offline"
+        self.block = ""
+        self.rows: list[str] = []
+        self.cx = 0
+        self.cy = 0
+        self.styles: list[str] = []
+        self.dragging = False
+        self.start_cell = 0
+        self.end_cell = 0
+        self.origin_x = 0
+        self.origin_y = 0
+        self.columns = 1
+        self.lines = 1
+        self.scrollback = 0
+        self.matches = "0/0"
+        self.mouse_mode = 0
+        self.pressed = False
+        self.mouse_x = 0
+        self.mouse_y = 0
+        self.mouse_button = ""
+
+    def receive(self, frame):
+        parts = frame.split("\t")
+        if len(parts) >= 4:
+            runs = parts[0].split(";")
+            meta = runs[0].split("|")
+            self.state = meta[0]
+            self.mouse_mode = 0
+            if len(meta) == 5 and self.state == "Live" and meta[1] == "0":
+                self.mouse_mode = int(meta[4])
+            if self.mouse_mode == 0:
+                self.pressed = False
+            if parts[1] != "-":
+                self.block = parts[1]
+            self.cx = int(parts[2])
+            self.cy = int(parts[3])
+            if len(parts) > 4:
+                if self.rows != parts[4:]:
+                    self.clear_selection()
+                self.rows = parts[4:]
+                self.styles = runs[1:]
+                self.scrollback = 0
+                self.matches = "0/0"
+                if len(meta) >= 4:
+                    self.scrollback = int(meta[1])
+                    self.matches = meta[2] + "/" + meta[3]
+
+    # Return an input request for the host. Local selection stays in update().
+    def pointer(self, event):
+        if self.mouse_mode == 0 or self.state != "Live":
+            return ""
+        if event == "blur" and self.pressed:
+            self.pressed = False
+            return f"mouse {self.mouse_button}up {self.mouse_x} {self.mouse_y}"
+        parts = event.split(" ")
+        if len(parts) != 3:
+            return ""
+        kind = parts[0]
+        button = ""
+        if kind.startswith("right:") or kind.startswith("middle:"):
+            pair = kind.split(":")
+            button = pair[0] + ":"
+            kind = pair[1]
+        if kind not in ["down", "up", "drag", "move", "WheelUp", "WheelDown"]:
+            return ""
+        x = int(parts[1]) - self.origin_x
+        y = int(parts[2]) - self.origin_y
+        if kind == "drag" or kind == "up":
+            if not self.pressed or self.mouse_button != button:
+                return ""
+            x = max(0, min(x, self.columns * 9 - 1))
+            y = max(0, min(y, self.lines * 20 - 1))
+            if kind == "up":
+                self.pressed = False
+            elif self.mouse_mode == 1000:
+                return ""
+        elif not contains(0, 0, self.columns * 9, self.lines * 20, x, y):
+            return ""
+        if kind == "move" and self.mouse_mode != 1003:
+            return ""
+        if kind == "down":
+            self.clear_selection()
+            self.pressed = True
+            self.mouse_button = button
+        self.mouse_x = x
+        self.mouse_y = y
+        return f"mouse {button}{kind} {x} {y}"
+
+    def draw(self, x, y, width, height, focused):
+        self.origin_x = x + 12
+        self.origin_y = y + 10
+        cols = max(1, (width - 24) // 9)
+        if cols != self.columns:
+            self.clear_selection()
+        self.columns = cols
+        self.lines = max(1, (height - 20) // 20)
+        panel(x, y, width, height, 1252390)
+        for i in range(min(len(self.rows), (height - 20) // 20)):
+            code(x + 12, y + 10 + i * 20, width - 24, 14478562, self.rows[i])
+        for run in self.styles:
+            fields = run.split(",")
+            row = int(fields[0])
+            first = int(fields[1])
+            end = min(int(fields[2]), (width - 24) // 9)
+            if row >= 0 and first >= 0 and first < end and row < min(len(self.rows), (height - 20) // 20):
+                left = x + 12 + first * 9
+                top = y + 10 + row * 20
+                span = (end - first) * 9
+                color = int(fields[3])
+                flags = int(fields[5])
+                panel(left, top, span, 20, int(fields[4]))
+                fragment = self.rows[row][first:end]
+                code(left, top, span, color, fragment)
+                if flags >= 4:
+                    code(left + 1, top, span, color, fragment)
+                if flags % 2 == 1:
+                    panel(left, top + 17, span, 1, color)
+                if flags // 2 % 2 == 1:
+                    panel(left, top + 10, span, 1, color)
+        if self.start_cell != self.end_cell:
+            for row in range(min(self.lines, len(self.rows))):
+                lo = max(0, min(self.start_cell, self.end_cell) - row * self.columns)
+                hi = min(self.columns, max(self.start_cell, self.end_cell) - row * self.columns)
+                if hi > lo:
+                    px = self.origin_x + lo * 9
+                    py = self.origin_y + row * 20
+                    panel(px, py, (hi - lo) * 9, 20, theme.selection)
+                    code(px, py, (hi - lo) * 9, theme.ink, self.rows[row][lo:hi])
+        if focused and self.cy >= 0 and self.state == "Live" and self.cx * 9 + 22 <= width and self.cy * 20 + 30 <= height:
+            panel(x + 12 + self.cx * 9, y + 27 + self.cy * 20, 9, 2, 12646296)
+
+
+
+    def clear_selection(self):
+        self.start_cell = 0
+        self.end_cell = 0
+        self.dragging = False
+
+    def selected_text(self):
+        result = ""
+        low = min(self.start_cell, self.end_cell)
+        high = max(self.start_cell, self.end_cell)
+        if low == high:
+            return ""
+        for row in range(low // self.columns, min(len(self.rows), (high - 1) // self.columns + 1)):
+            if row != low // self.columns:
+                result += "\n"
+            lo = max(0, low - row * self.columns)
+            hi = min(self.columns, high - row * self.columns)
+            result += self.rows[row][lo:hi]
+        return result
+
+    def update(self, event):
+        if event == "blur":
+            self.dragging = False
+        if event == "Ctrl+C" and self.start_cell != self.end_cell:
+            try:
+                surface.clipboard(True, self.selected_text())
+                self.clear_selection()
+                return "Copied selection"
+            except OSError:
+                return "Clipboard unavailable"
+        if event.startswith("down ") or event.startswith("drag ") or event.startswith("up "):
+            coords = event.split(" ")
+            col = min(self.columns, max(0, (int(coords[1]) - self.origin_x + 4) // 9))
+            line = min(self.lines - 1, max(0, (int(coords[2]) - self.origin_y) // 20))
+            cell = line * self.columns + col
+            if event.startswith("down "):
+                self.start_cell = cell
+                self.dragging = True
+            if self.dragging:
+                self.end_cell = cell
+                self.dragging = not event.startswith("up ")
+                return "Selection"
+        return ""
+
+
+# Composite widgets own local interaction state. Applications own effects.
+class FocusRing:
+    def __init__(self, count: int):
+        if count < 1:
+            raise ValueError("focus order needs at least one target")
+        self.count = count
+        self.current = 0
+        self.hidden = -1
+
+    def select(self, target):
+        if target < 0 or target >= self.count:
+            raise ValueError("focus index out of range")
+        if target == self.hidden:
+            target = (target + 1) % self.count
+        self.current = target
+
+    def next_target(self, step):
+        target = (self.current + self.count + step) % self.count
+        if target == self.hidden:
+            target = (target + self.count + step) % self.count
+        return target
+
+
+class Tabs:
+    def __init__(self, labels: list[str], item_width: int):
+        if len(labels) == 0 or item_width < 1:
+            raise ValueError("tabs need labels and a positive width")
+        self.labels = labels
+        self.preferred = item_width
+        self.selected = 0
+        self.focused = False
+        self.x = 0
+        self.y = 0
+        self.width = 0
+        self.item = item_width
+
+    def place(self, x, y, width):
+        self.x = x
+        self.y = y
+        self.width = width
+        self.item = min(self.preferred, max(1, width // len(self.labels)))
+
+    def hit(self, x, y):
+        if contains(self.x, self.y, min(self.width, self.item * len(self.labels)), 36, x, y):
+            return (x - self.x) // self.item
+        return -1
+
+    def update(self, event):
+        count = len(self.labels)
+        target = -1
+        if event.startswith("down "):
+            parts = event.split(" ")
+            target = self.hit(int(parts[1]), int(parts[2]))
+        elif self.focused:
+            if event == "Left":
+                target = (self.selected + count - 1) % count
+            elif event == "Right":
+                target = (self.selected + 1) % count
+            elif event == "Home":
+                target = 0
+            elif event == "End":
+                target = count - 1
+            elif event == "Enter" or event == "Space":
+                target = self.selected
+        if target >= 0:
+            self.selected = target
+        return target
+
+    def draw(self, status):
+        panel(self.x, self.y, self.width, 36, theme.chrome)
+        for i in range(len(self.labels)):
+            x = self.x + self.item * i
+            color = theme.chrome_text
+            if self.selected == i:
+                color = theme.signal
+                if self.focused:
+                    panel(x, self.y, self.item, 36, theme.accent)
+                panel(x, self.y + 33, self.item, 3, theme.signal)
+            caption(x + 10, self.y + 7, max(0, self.item - 16), 14, color, self.labels[i])
+        used = self.item * len(self.labels)
+        if self.width > used + 24:
+            caption(self.x + used + 12, self.y + 8, self.width - used - 18, 13, theme.signal, status)
+
+
+class Editor:
+    # One instance per document. No file access, process host or path required.
+    def __init__(self, title: str, text: str):
+        self.title = title
+        self.saved = text
+        self.buffer: TextBox = TextBox(text, True)
+        self.buffer.source = True
+        self.numbered = True
+        self.x = 0
+        self.y = 0
+        self.width = 0
+        self.height = 0
+
+    def dirty(self):
+        return self.buffer.text != self.saved
+
+    def mark_saved(self):
+        self.saved = self.buffer.text
+
+    def place(self, x, y, width, height):
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        gutter = 0
+        if self.numbered:
+            gutter = max(46, len(str(self.buffer.top + max(1, height // 20))) * 9 + 10)
+        self.buffer.place(x + gutter, y + 36, max(1, width - gutter), max(1, height - 36))
+
+    def update(self, event):
+        self.buffer.update(event)
+
+    def draw(self):
+        panel(self.x, self.y, self.width, 36, theme.control)
+        title = self.title
+        if self.dirty():
+            title += "   /   Unsaved"
+        caption(self.x + 12, self.y + 7, self.width - 24, 14, theme.ink, title)
+        self.buffer.draw()
+        if self.numbered:
+            gutter = self.buffer.x - self.x
+            panel(self.x, self.y + 36, gutter, self.height - 36, theme.canvas)
+            count = len(self.buffer.text.split("\n"))
+            for i in range(min(self.buffer.lines(), count - self.buffer.top)):
+                number = str(self.buffer.top + i + 1)
+                code(self.x + gutter - 8 - 9 * len(number), self.y + 42 + i * 20, gutter - 4, theme.subtle, number)
+
+
+class Item:
+    def __init__(self, key: str, title: str, detail: str, depth: int):
+        if key == "" or depth < 0:
+            raise ValueError("items need a key and nonnegative depth")
+        self.key = key
+        self.title = title
+        self.detail = detail
+        self.depth = depth
+        self.expanded = True
+
+
+class ItemView:
+    # A flat list is a tree of depth-zero items. Keep model indices stable
+    # while expanding branches, scrolling or switching between views.
+    def __init__(self, items: list[Item]):
+        self.items = items
+        self.visible: list[int] = []
+        self.selected = -1
+        self.offset = 0
+        self.focused = False
+        self.x = 0
+        self.y = 0
+        self.width = 0
+        self.height = 0
+        self.rows = 1
+        self.rebuild()
+
+    def branch(self, index):
+        return index >= 0 and index + 1 < len(self.items) and self.items[index + 1].depth > self.items[index].depth
+
+    def rebuild(self):
+        previous = -1
+        if self.selected >= 0 and self.selected < len(self.visible):
+            previous = self.visible[self.selected]
+        self.visible = []
+        self.selected = -1
+        hidden = -1
+        depth = -1
+        for i in range(len(self.items)):
+            item: Item = self.items[i]
+            if item.depth > depth + 1:
+                raise ValueError("missing parent item")
+            depth = item.depth
+            if hidden < 0 or depth <= hidden:
+                hidden = -1
+                if i == previous or self.selected == -1:
+                    self.selected = len(self.visible)
+                self.visible.append(i)
+                if not item.expanded:
+                    hidden = depth
+        self.reveal()
+
+    def reveal(self):
+        self.offset = max(0, min(self.offset, self.selected, len(self.visible) - self.rows), self.selected - self.rows + 1)
+
+    def current(self):
+        if self.selected < 0:
+            return ""
+        chosen: Item = self.items[self.visible[self.selected]]
+        return chosen.key
+
+    def select_key(self, key):
+        for i in range(len(self.visible)):
+            candidate: Item = self.items[self.visible[i]]
+            if candidate.key == key:
+                self.selected = i
+                self.reveal()
+                return True
+        return False
+
+    def refresh(self, items: list[Item]):
+        # A live feed may insert or reorder rows while a user is reading.
+        key = self.current()
+        self.items = items
+        self.selected = -1
+        self.rebuild()
+        self.select_key(key)
+
+    def place(self, x, y, width, height):
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        rows = max(1, height // 52)
+        if self.rows != rows:
+            self.rows = rows
+            self.reveal()
+
+    def update(self, event):
+        if len(self.visible) == 0:
+            return ""
+        activate = False
+        if event.startswith("down "):
+            parts = event.split(" ")
+            x = int(parts[1])
+            y = int(parts[2])
+            if not contains(self.x, self.y, self.width, self.rows * 52, x, y):
+                return ""
+            row_index = self.offset + (y - self.y) // 52
+            if row_index >= len(self.visible):
+                return ""
+            self.selected = row_index
+            activate = True
+        elif not self.focused:
+            return ""
+        elif event == "WheelUp" or event == "WheelDown":
+            step = 3
+            if event == "WheelUp":
+                step = -3
+            self.offset = max(0, min(len(self.visible) - self.rows, self.offset + step))
+            return ""
+        elif event == "Up":
+            self.selected -= 1
+        elif event == "Down":
+            self.selected += 1
+        elif event == "Home":
+            self.selected = 0
+        elif event == "End":
+            self.selected = len(self.visible) - 1
+        elif event == "PageUp":
+            self.selected -= self.rows
+        elif event == "PageDown":
+            self.selected += self.rows
+        elif event == "Enter" or event == "Space":
+            activate = True
+        elif event != "Left" and event != "Right":
+            return ""
+        self.selected = min(len(self.visible) - 1, max(0, self.selected))
+        index = self.visible[self.selected]
+        item: Item = self.items[index]
+        if activate and not self.branch(index):
+            self.reveal()
+            return item.key
+        if activate:
+            item.expanded = not item.expanded
+            self.rebuild()
+        elif event == "Right" and self.branch(index):
+            if item.expanded:
+                self.selected += 1
+            else:
+                item.expanded = True
+                self.rebuild()
+        elif event == "Left":
+            if self.branch(index) and item.expanded:
+                item.expanded = False
+                self.rebuild()
+            elif item.depth > 0:
+                while self.selected > 0 and self.items[self.visible[self.selected]].depth >= item.depth:
+                    self.selected -= 1
+        self.reveal()
+        return ""
+
+    def draw(self):
+        panel(self.x, self.y, self.width, self.height, theme.paper)
+        if len(self.visible) == 0:
+            caption(self.x + 14, self.y + 12, self.width - 28, 14, theme.subtle, "No items")
+        for i in range(min(self.rows, len(self.visible) - self.offset)):
+            pos = self.offset + i
+            index = self.visible[pos]
+            item: Item = self.items[index]
+            y = self.y + i * 52
+            if pos == self.selected:
+                panel(self.x, y, self.width, 52, theme.highlight)
+                if self.focused:
+                    panel(self.x, y, 3, 52, theme.accent)
+            inset = min(14 + item.depth * 18, max(0, self.width - 66))
+            title = item.title
+            if self.branch(index):
+                title = "+  " + title
+                if item.expanded:
+                    title = "-  " + item.title
+            label(self.x + inset, y + 4, self.width - inset - 10, title)
+            caption(self.x + inset, y + 26, self.width - inset - 10, 13, theme.subtle, item.detail)
+            panel(self.x + 10, y + 51, self.width - 20, 1, theme.control)
+        count = len(self.visible)
+        if count > self.rows:
+            panel(self.x + self.width - 4, self.y + self.offset * self.height // count, 4, max(3, self.height * self.rows // count), theme.subtle)
+
+
+
+class RecordView:
+    # Searchable list and read-only detail pane. All data comes from the caller.
+    def __init__(self):
+        self.search: TextBox = TextBox("", False)
+        self.listing: ItemView = ItemView([])
+        self.split: Split = Split(440)
+        self.detail: LogView = LogView("")
+        self.records: list[Item] = []
+        self.bodies: list[str] = []
+        self.focus = 1
+        self.message = ""
+        self.selected_key = ""
+        self.dx = 0
+        self.dy = 0
+        self.dw = 0
+        self.dh = 0
+
+    def replace(self, records: list[Item], bodies: list[str]):
+        if len(records) != len(bodies):
+            raise ValueError("each record requires one body")
+        self.records = records
+        self.bodies = bodies
+        self.filter_rows()
+
+    def filter_rows(self):
+        needle = self.search.text.strip().lower()
+        rows: list[Item] = []
+        for i in range(len(self.records)):
+            entry: Item = self.records[i]
+            if needle == "" or needle in entry.title.lower() or needle in entry.detail.lower() or needle in self.bodies[i].lower():
+                rows.append(entry)
+        self.listing.refresh(rows)
+        self.show_selected()
+
+    def show_selected(self):
+        self.selected_key = self.listing.current()
+        self.detail.set(self.message)
+        for i in range(len(self.records)):
+            record: Item = self.records[i]
+            if record.key == self.selected_key:
+                self.detail.set(record.title + "\n\n" + record.detail + "\n\n" + self.bodies[i])
+                break
+
+    def update(self, event):
+        if event == "blur":
+            self.search.update(event)
+            self.split.update(event)
+            return
+        if self.split.update(event):
+            return
+        if event == "Ctrl+F":
+            self.focus = 0
+            self.search.focused = True
+            self.search.update("Ctrl+A")
+            return
+        if event == "Tab" or event == "BackTab":
+            step = 1
+            if event == "BackTab":
+                step = 2
+            self.focus = (self.focus + step) % 3
+            return
+        if event.startswith("down "):
+            parts = event.split(" ")
+            x = int(parts[1])
+            y = int(parts[2])
+            self.search.update(event)
+            if self.search.focused:
+                self.focus = 0
+            elif contains(self.dx, self.dy, self.dw, self.dh, x, y):
+                self.focus = 2
+            else:
+                self.focus = 1
+        if self.focus == 0:
+            if event == "Enter":
+                self.focus = 1
+                return
+            before = self.search.text
+            if not event.startswith("down "):
+                self.search.update(event)
+            if self.search.text != before:
+                self.filter_rows()
+        elif self.focus == 1:
+            self.listing.focused = True
+            self.listing.update(event)
+            if self.listing.current() != self.selected_key:
+                self.show_selected()
+            if event == "Enter":
+                self.focus = 2
+        else:
+            self.detail.update(event)
+
+    def draw(self, x, y, width, height):
+        self.search.focused = self.focus == 0
+        self.listing.focused = self.focus == 1
+        caption(x, y + 8, 84, 14, theme.subtle, "Filter   Ctrl+F")
+        self.search.place(x + 98, y, width - 224, 36)
+        self.search.draw()
+        count = len(self.listing.visible)
+        caption(x + width - 110, y + 8, 108, 14, theme.subtle, f"{count} shown")
+        self.split.place(x, y + 48, width, height - 48, False, 235)
+        self.split.draw()
+        lx, ly, lw, lh = self.split.pane(0)
+        self.listing.place(lx, ly, lw, lh)
+        self.listing.draw()
+        dx, dy, dw, dh = self.split.pane(1)
+        self.dx = dx
+        self.dy = dy
+        self.dw = dw
+        self.dh = dh
+        self.detail.draw(dx, dy, dw, dh)
+        if self.focus == 2:
+            panel(dx, dy, 3, dh, theme.focus)
+
+
+class CommandPalette:
+    # Item keys are application actions. Shortcuts are displayable and rebindable.
+    def __init__(self, commands: list[Item]):
+        self.commands = commands
+        self.query: TextBox = TextBox("", False)
+        self.results: ItemView = ItemView(commands)
+        self.opened = False
+
+    def shortcut(self, event):
+        for i in range(len(self.commands)):
+            command: Item = self.commands[i]
+            if event != "" and event == command.detail:
+                return command.key
+        return ""
+
+    def bind(self, key, shortcut):
+        for i in range(len(self.commands)):
+            command: Item = self.commands[i]
+            if command.key == key:
+                for j in range(len(self.commands)):
+                    other: Item = self.commands[j]
+                    if other.detail == shortcut:
+                        other.detail = ""
+                command.detail = shortcut
+                return True
+        return False
+
+    def show(self):
+        self.query = TextBox("", False)
+        self.query.focused = True
+        self.results = ItemView(self.commands)
+        self.results.focused = True
+        self.opened = True
+
+    def update(self, event):
+        if not self.opened:
+            return ""
+        if event == "Escape" or event == "blur":
+            self.opened = False
+            return ""
+        if event == "Tab":
+            event = "Down"
+        elif event == "BackTab":
+            event = "Up"
+        if event in ["Up", "Down", "PageDown", "PageUp", "Enter", "WheelUp", "WheelDown"] or event.startswith("down "):
+            result = self.results.update(event)
+            if result != "":
+                self.opened = False
+                return result
+            if event.startswith("down "):
+                self.query.update(event)
+                self.opened = self.query.focused
+            return ""
+        before = self.query.text
+        self.query.update(event)
+        if before != self.query.text:
+            self.filter_commands()
+        return ""
+
+    def filter_commands(self):
+        filtered: list[Item] = []
+        for i in range(len(self.commands)):
+            entry: Item = self.commands[i]
+            found = True
+            for word in self.query.text.lower().split(" "):
+                if word != "" and word not in (entry.title + " " + entry.detail).lower():
+                    found = False
+            if found:
+                filtered.append(entry)
+        self.results = ItemView(filtered)
+        self.results.focused = True
+
+    def draw(self, width, height):
+        if not self.opened:
+            return
+        w = min(540, width - 48)
+        x = (width - w) // 2
+        y = 62
+        rows = min(8, max(1, (height - 182) // 52))
+        h = rows * 52 + 100
+        glass(x - 5, y - 3, w + 10, h + 12, theme.ink, 54, 5)
+        glass(x, y, w, h, theme.ink, 224, 8)
+        caption(x + 16, y + 10, w - 32, 14, theme.paper, "Commands                              Enter to choose     Esc to close")
+        self.query.place(x + 12, y + 36, w - 24, 36)
+        self.query.draw()
+        self.results.place(x + 12, y + 84, w - 24, rows * 52)
+        self.results.draw()
+
+
+
+class MarkdownView:
+    # Local block preview. Text stays inert, including raw HTML and links.
+    def __init__(self):
+        self.scroll: LogView = LogView("")
+        self.kinds: list[str] = []
+
+    def layout(self, source, columns):
+        if self.scroll.message == source and self.scroll.columns == columns:
+            return
+        self.scroll.message = source
+        self.scroll.columns = columns
+        self.scroll.wrapped = []
+        self.kinds = []
+        fenced = False
+        for line in source.split("\n"):
+            kind = "body"
+            if line.startswith("```"):
+                fenced = not fenced
+                kind = "rule"
+                line = ""
+            elif fenced:
+                kind = "code"
+            elif line.startswith("# ") or line.startswith("## ") or line.startswith("### "):
+                kind = "heading"
+                line = line[line.find(" ") + 1:]
+            elif line.startswith("> "):
+                kind = "quote"
+                line = line[2:]
+            elif line.startswith("- ") or line.startswith("* "):
+                kind = "list"
+                line = "•  " + line[2:]
+            elif line == "---":
+                kind = "rule"
+                line = ""
+            step = max(1, columns)
+            if kind == "heading":
+                step = max(1, columns * 4 // 5)
+            for pos in range(0, max(1, len(line)), step):
+                self.scroll.wrapped.append(line[pos:pos + step])
+                self.kinds.append(kind)
+        self.scroll.count = len(self.kinds)
+        self.scroll.update("")
+
+    def update(self, event):
+        self.scroll.update(event)
+
+    def draw(self, x, y, width, height, source):
+        panel(x, y, width, height, theme.paper)
+        self.scroll.rows = max(1, (height - 20) // 26)
+        self.layout(source, max(1, (width - 44) // 9))
+        self.scroll.update("")
+        for i in range(min(self.scroll.rows, self.scroll.count - self.scroll.offset)):
+            index = self.scroll.offset + i
+            kind = self.kinds[index]
+            body = self.scroll.wrapped[index]
+            top = y + 10 + i * 26
+            if kind == "rule":
+                panel(x + 14, top + 12, width - 28, 1, theme.control)
+            elif kind == "heading":
+                caption(x + 18, top, width - 36, 20, theme.accent, body)
+            elif kind == "code":
+                panel(x + 12, top, width - 24, 26, theme.chrome)
+                code(x + 20, top + 3, width - 40, theme.chrome_text, body)
+            elif kind == "quote":
+                panel(x + 14, top, 3, 26, theme.accent)
+                caption(x + 24, top + 2, width - 40, 16, theme.subtle, body)
+            else:
+                label(x + 18, top + 2, width - 36, body)
+        if self.scroll.count > self.scroll.rows:
+            panel(x + width - 5, y + self.scroll.offset * height // self.scroll.count, 4, max(3, height * self.scroll.rows // self.scroll.count), theme.subtle)
+
+
+class FindReplace:
+    def __init__(self):
+        self.needle: TextBox = TextBox("", False)
+        self.replacement: TextBox = TextBox("", False)
+        self.opened = False
+        self.feedback = ""
+
+    def show(self, document: TextBox):
+        self.opened = True
+        self.feedback = ""
+        start = min(document.anchor, document.cursor)
+        end = max(document.anchor, document.cursor)
+        selection = document.text[start:end]
+        if selection != "" and "\n" not in selection:
+            self.needle = TextBox(selection, False)
+        self.needle.focused = True
+        self.replacement.focused = False
+        self.needle.update("Ctrl+A")
+
+    def seek(self, document: TextBox, backwards):
+        needle = self.needle.text
+        if needle == "":
+            self.feedback = "Enter search text"
+            return
+        pos = max(document.cursor, document.anchor)
+        index = -1
+        if backwards:
+            pos = min(document.cursor, document.anchor)
+            index = document.text[:pos].rfind(needle)
+            if index < 0:
+                index = document.text.rfind(needle)
+        else:
+            offset = document.text[pos:].find(needle)
+            if offset < 0:
+                index = document.text.find(needle)
+            else:
+                index = pos + offset
+        if index < 0:
+            self.feedback = "No match"
+            return
+        document.select(index, False)
+        document.select(index + len(needle), True)
+        line, col = document.position()
+        self.feedback = f"Line {line + 1}"
+
+    def update(self, document: TextBox, event):
+        if event == "Escape" or event == "blur":
+            self.opened = False
+        elif event == "Tab" or event == "BackTab":
+            self.needle.focused = not self.needle.focused
+            self.replacement.focused = not self.needle.focused
+        elif event == "Up" or event == "Down":
+            self.seek(document, event == "Up")
+        elif event == "Enter":
+            a = min(document.anchor, document.cursor)
+            b = max(document.anchor, document.cursor)
+            if self.replacement.focused and self.needle.text != "" and document.text[a:b] == self.needle.text:
+                document.replace(self.replacement.text)
+            self.seek(document, False)
+        else:
+            self.needle.update(event)
+            self.replacement.update(event)
+            if event.startswith("down ") and not self.needle.focused and not self.replacement.focused:
+                self.opened = False
+
+    def draw(self, width, height):
+        w = min(540, width - 60)
+        x = (width - w) // 2
+        glass(x, 64, w, 164, theme.chrome, 234, 6)
+        caption(x + 16, 74, w - 32, 15, theme.paper, "Find and replace     /     " + self.feedback)
+        caption(x + 16, 111, 86, 14, theme.paper, "Find")
+        caption(x + 16, 154, 86, 14, theme.paper, "Replace")
+        self.needle.place(x + 102, 104, w - 118, 36)
+        self.replacement.place(x + 102, 148, w - 118, 36)
+        self.needle.draw()
+        self.replacement.draw()
+        caption(x + 16, 195, w - 32, 14, theme.paper, "Up / Down   Navigate      Tab   Switch      Enter   Apply      Esc   Close")
+
+class FloatingPane:
+    # Contents belong to the caller. Keep placement relative to the host.
+    def __init__(self):
+        self.pane_key = -1
+        self.left = 30
+        self.top = 35
+        self.wide = 65
+        self.tall = 58
+        self.mode = ""
+        self.x = 0
+        self.y = 0
+        self.width = 0
+        self.height = 0
+        self.dx = 0
+        self.dy = 0
+        self.host: tuple[int, int, int, int] = (0, 0, 0, 0)
+
+    def place(self, x, y, width, height):
+        self.host = (x, y, width, height)
+        self.width = min(width, max(144, width * self.wide // 100))
+        self.height = min(height, max(96, height * self.tall // 100))
+        self.x = x + min(width - self.width, width * self.left // 100)
+        self.y = y + min(height - self.height, height * self.top // 100)
+
+    def coordinates(self):
+        return f"{self.left},{self.top},{self.wide},{self.tall}"
+
+    def content(self):
+        return self.x + 2, self.y + 26, self.width - 4, self.height - 32
+
+    def update(self, event):
+        if event == "blur" or event.startswith("up "):
+            before = self.mode
+            self.mode = ""
+            if before != "" and event != "blur":
+                return "layout"
+            return ""
+        if not event.startswith("down ") and not event.startswith("drag "):
+            return ""
+        parts = event.split(" ")
+        mx = int(parts[1])
+        my = int(parts[2])
+        x, y, w, h = self.host
+        if event.startswith("down "):
+            if not contains(self.x, self.y, self.width, self.height, mx, my):
+                return ""
+            if my < self.y + 26:
+                if mx >= self.x + self.width - 52:
+                    return "dock"
+                self.mode = "move"
+                self.dx = mx - self.x
+                self.dy = my - self.y
+            elif mx >= self.x + self.width - 18 and my >= self.y + self.height - 18:
+                self.mode = "size"
+                self.dx = self.x + self.width - mx
+                self.dy = self.y + self.height - my
+            else:
+                return "content"
+            return "layout"
+        if self.mode == "move":
+            self.left = max(0, min(w - self.width, mx - x - self.dx)) * 100 // w
+            self.top = max(0, min(h - self.height, my - y - self.dy)) * 100 // h
+        elif self.mode == "size":
+            self.wide = min(100 - self.left, max(10, min(w + x - self.x, max(144, mx + self.dx - self.x)) * 100 // w))
+            self.tall = min(100 - self.top, max(10, min(h + y - self.y, max(96, my + self.dy - self.y)) * 100 // h))
+        else:
+            return ""
+        self.place(x, y, w, h)
+        return "layout"
+
+    def draw(self, title, focused):
+        color = theme.subtle
+        if focused:
+            color = theme.focus
+        panel(self.x, self.y, self.width, self.height, color)
+        panel(self.x + 2, self.y + 2, self.width - 4, 24, theme.chrome)
+        caption(self.x + 10, self.y + 4, self.width - 68, 14, theme.paper, title)
+        caption(self.x + self.width - 46, self.y + 4, 44, 14, theme.signal, "Dock")
+        panel(self.x + self.width - 18, self.y + self.height - 5, 14, 3, theme.paper)
+
+
+class PaneNode:
+    def __init__(self, key: int):
+        self.key = key
+        self.first = -1
+        self.second = -1
+        self.stacked = False
+        self.divider: Split = Split(500)
+        self.min_w = 120
+        self.min_h = 60
+        self.bounds: tuple[int, int, int, int] = (0, 0, 0, 0)
+
+
+class PaneTree:
+    # A postorder description uses integer pane keys and rows/cols ratios
+    # in thousandths. Children precede parents, so no recursion is needed.
+    def __init__(self, spec: str, active: int):
+        self.floating = -1
+        self.overlay: FloatingPane = FloatingPane()
+        self.layers: list[FloatingPane] = []
+        self.raised: list[int] = []
+        self.captured = -1
+        self.before_drag = ""
+        self.requested = ""
+        self.nodes: list[PaneNode] = []
+        self.keys: list[int] = []
+        self.active = active
+        self.zoomed = False
+        self.compact = False
+        stack: list[int] = []
+        base = 1
+        for token in spec.split(" "):
+            node: PaneNode = PaneNode(-1)
+            if token.startswith("float:"):
+                if len(self.layers) == 0 and len(stack) == 1:
+                    base = 0
+                if len(stack) != base + 1:
+                    raise ValueError("a floating pane requires one leaf")
+                last: PaneNode = self.nodes.pop()
+                if last.key < 0:
+                    raise ValueError("expected a floating leaf")
+                stack.pop()
+                layer: FloatingPane = FloatingPane()
+                layer.pane_key = last.key
+                coords = token[6:].split(",")
+                if len(coords) != 4:
+                    raise ValueError("invalid floating pane")
+                layer.left = int(coords[0])
+                layer.top = int(coords[1])
+                layer.wide = int(coords[2])
+                layer.tall = int(coords[3])
+                if layer.left < 0 or layer.top < 0 or layer.wide < 10 or layer.tall < 10 or layer.left + layer.wide > 100 or layer.top + layer.tall > 100:
+                    raise ValueError("floating pane falls outside its host")
+                self.layers.append(layer)
+                self.raised.append(last.key)
+                continue
+            if token.startswith("cols:") or token.startswith("rows:"):
+                if len(self.layers) > 0:
+                    raise ValueError("floating layers follow the tiled tree")
+                ratio = int(token[5:])
+                if ratio < 1 or ratio > 999 or len(stack) < 2:
+                    raise ValueError("invalid split")
+                node.second = stack.pop()
+                node.first = stack.pop()
+                node.stacked = token.startswith("rows:")
+                node.divider.ratio = ratio
+                a: PaneNode = self.nodes[node.first]
+                b: PaneNode = self.nodes[node.second]
+                if node.stacked:
+                    node.min_w = max(a.min_w, b.min_w)
+                    node.min_h = a.min_h + b.min_h + 16
+                else:
+                    node.min_w = a.min_w + b.min_w + 16
+                    node.min_h = max(a.min_h, b.min_h)
+            else:
+                node.key = int(token)
+                if node.key < 0 or node.key in self.keys:
+                    raise ValueError("pane keys must be unique and nonnegative")
+                self.keys.append(node.key)
+            stack.append(len(self.nodes))
+            self.nodes.append(node)
+        if len(stack) != base or active not in self.keys:
+            raise ValueError("invalid pane tree or focus")
+
+    def describe(self, remove, extra, stacked):
+        # Rewrite one leaf and preserve all other divider positions.
+        stack: list[str] = []
+        for i in range(len(self.nodes)):
+            node: PaneNode = self.nodes[i]
+            if node.key >= 0:
+                value = str(node.key)
+                if node.key == remove:
+                    value = ""
+                elif node.key == self.active and extra >= 0:
+                    axis = "cols"
+                    if stacked:
+                        axis = "rows"
+                    value += " " + str(extra) + " " + axis + ":500"
+                stack.append(value)
+            else:
+                right = stack.pop()
+                left = stack.pop()
+                kind = "cols"
+                if node.stacked:
+                    kind = "rows"
+                if left == "" or right == "":
+                    stack.append(left + right)
+                else:
+                    stack.append(left + " " + right + " " + kind + ":" + str(node.divider.ratio))
+        result = ""
+        if len(stack) > 0:
+            result = stack[0]
+        for j in range(len(self.layers)):
+            layer: FloatingPane = self.layers[j]
+            if layer.pane_key != remove:
+                if result != "":
+                    result += " "
+                result += str(layer.pane_key) + " float:" + layer.coordinates()
+        return result
+
+    def busy(self):
+        if self.captured >= 0 or self.overlay.mode != "":
+            return True
+        for i in range(len(self.nodes)):
+            node: PaneNode = self.nodes[i]
+            if node.divider.dragging:
+                return True
+        return False
+
+    def place(self, x, y, width, height):
+        for j in range(len(self.layers)):
+            layer: FloatingPane = self.layers[j]
+            layer.place(x, y, width, height)
+        self.overlay.place(x, y, width, height)
+        if len(self.nodes) == 0:
+            self.compact = width < 144 or height < 96
+            if self.compact or self.zoomed:
+                self.captured = -1
+            return
+        root: PaneNode = self.nodes[len(self.nodes) - 1]
+        self.compact = width < root.min_w or height < root.min_h
+        if len(self.layers) > 0 and height < 96:
+            self.compact = True
+        if self.compact or self.zoomed:
+            self.captured = -1
+        root.bounds = (x, y, width, height)
+        for i in range(len(self.nodes)):
+            node: PaneNode = self.nodes[len(self.nodes) - 1 - i]
+            if self.zoomed or self.compact:
+                node.divider.dragging = False
+                node.bounds = (0, 0, 0, 0)
+                if node.key == self.active:
+                    node.bounds = (x, y, width, height)
+            elif node.key == self.floating and self.floating >= 0:
+                node.bounds = self.overlay.content()
+            elif node.key < 0:
+                px, py, pw, ph = node.bounds
+                first: PaneNode = self.nodes[node.first]
+                second: PaneNode = self.nodes[node.second]
+                if self.floating >= 0 and (first.key == self.floating or second.key == self.floating):
+                    first.bounds = node.bounds
+                    second.bounds = node.bounds
+                    node.divider.place(0, 0, 0, 0, False, 0)
+                    node.divider.dragging = False
+                    continue
+                node.divider.place(px, py, pw, ph, node.stacked, 0)
+                lo = first.min_w
+                hi = second.min_w
+                if node.stacked:
+                    lo = first.min_h
+                    hi = second.min_h
+                node.divider.first = max(lo, min(node.divider.span - hi, node.divider.first))
+                first.bounds = node.divider.pane(0)
+                second.bounds = node.divider.pane(1)
+
+    def pane(self, key):
+        for i in range(len(self.nodes)):
+            node: PaneNode = self.nodes[i]
+            if node.key == key:
+                return node.bounds
+        for j in range(len(self.layers)):
+            layer: FloatingPane = self.layers[j]
+            if layer.pane_key == key:
+                if self.compact or self.zoomed:
+                    if key == self.active:
+                        return layer.host
+                    return 0, 0, 0, 0
+                return layer.content()
+        raise ValueError("unknown pane")
+
+    def update(self, event):
+        if event == "float" and len(self.keys) > 1 and len(self.layers) == 0:
+            self.zoomed = False
+            self.overlay.update("blur")
+            if self.floating >= 0:
+                self.floating = -1
+            else:
+                self.floating = self.active
+            return "layout"
+        if event == "F12":
+            for j in range(len(self.keys)):
+                if self.keys[j] == self.active:
+                    self.active = self.keys[(j + 1) % len(self.keys)]
+                    return "focus"
+        if event == "zoom":
+            self.zoomed = not self.zoomed
+            return "layout"
+        if self.compact or self.zoomed:
+            return ""
+        if event == "blur":
+            self.captured = -1
+            for k in range(len(self.layers)):
+                reset: FloatingPane = self.layers[k]
+                reset.update("blur")
+        if self.captured >= 0:
+            held: FloatingPane = self.layers[self.captured]
+            held.update(event)
+            if event.startswith("up "):
+                self.captured = -1
+                if self.active != held.pane_key or self.before_drag == held.coordinates():
+                    return "layout"
+                self.requested = "place " + held.coordinates()
+                return "commit"
+            return "layout"
+        if event.startswith("down "):
+            for j in range(len(self.layers)):
+                index = len(self.layers) - 1 - j
+                layer: FloatingPane = self.layers[index]
+                hit = layer.update(event)
+                if hit != "":
+                    if hit == "layout":
+                        self.captured = index
+                        self.before_drag = layer.coordinates()
+                    if layer.pane_key != self.active:
+                        self.active = layer.pane_key
+                        return "focus"
+                    if hit == "dock":
+                        self.requested = "dock"
+                        return "commit"
+                    if hit == "content":
+                        return ""
+                    return "layout"
+            if len(self.nodes) == 0 and len(self.layers) > 0:
+                first_layer: FloatingPane = self.layers[0]
+                hx, hy, hw, hh = first_layer.host
+                point = event.split(" ")
+                if contains(hx, hy, hw, hh, int(point[1]), int(point[2])):
+                    return "layout"
+        if self.floating >= 0:
+            result = self.overlay.update(event)
+            if result == "dock":
+                self.floating = -1
+                return "layout"
+            if result == "layout":
+                return "layout"
+            if result == "content":
+                if self.active == self.floating:
+                    return ""
+                self.active = self.floating
+                return "focus"
+        for i in range(len(self.nodes)):
+            node: PaneNode = self.nodes[i]
+            if node.key < 0:
+                if node.divider.update(event):
+                    node.divider.ratio = max(1, min(999, node.divider.ratio))
+                    if event != "blur":
+                        return "layout"
+            elif event.startswith("down ") and node.key != self.active:
+                parts = event.split(" ")
+                px, py, pw, ph = node.bounds
+                if contains(px, py, pw, ph, int(parts[1]), int(parts[2])):
+                    self.active = node.key
+                    return "focus"
+        return ""
+
+    # The active content checks its own bounds. Exclude occluding panes here.
+    def visible_at(self, x, y):
+        if self.compact or self.zoomed:
+            return True
+        if self.floating >= 0 and contains(self.overlay.x, self.overlay.y, self.overlay.width, self.overlay.height, x, y):
+            return self.active == self.floating
+        for j in range(len(self.layers)):
+            layer: FloatingPane = self.layers[len(self.layers) - j - 1]
+            if contains(layer.x, layer.y, layer.width, layer.height, x, y):
+                return self.active == layer.pane_key
+        return True
+
+    def draw(self):
+        if not self.compact and not self.zoomed:
+            for i in range(len(self.nodes)):
+                node: PaneNode = self.nodes[i]
+                if node.key < 0 and node.divider.width > 0:
+                    node.divider.draw()
+        x, y, w, h = self.pane(self.active)
+        panel(x, y, w, 2, theme.focus)

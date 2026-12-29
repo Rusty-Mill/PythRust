@@ -1,0 +1,104 @@
+# A live preview of the same controls used by the workbench.
+import ui
+
+
+def main():
+    window = ui.Window("PythRust  /  Controls", 844, 504)
+    title = ui.TextBox("Morning build", False)
+    accent = ui.Choice(["Spruce", "Ocean", "Plum"], 0)
+    colors = [1864291, 2251678, 8272975]
+    level = ui.Slider(100, 65)
+    detail = ui.CheckBox("Show percentage", True)
+    buttons = ui.Actions(0, 0, 112, [ui.Button("Reset", "reset"), ui.Button("Close", "close")])
+    focus = 0
+    window.show()
+    while True:
+        w = window.width
+        h = window.height
+        ui.background(w, h)
+        if w < 680 or h < 462:
+            ui.label(20, 20, w - 40, "Enlarge the window to 680 x 462 or larger")
+            small = window.event(-1)
+            if small == "Escape" or small == "close":
+                break
+            continue
+        title.focused = focus == 0
+        accent.focused = focus == 1
+        level.focused = focus == 2
+        detail.focused = focus == 3
+        buttons.buttons.focused = focus >= 4
+        buttons.buttons.focus = max(0, focus - 4)
+        ui.theme.accent = colors[accent.selected]
+        ui.panel(0, 0, w, 72, 1780523)
+        ui.caption(26, 15, 188, 26, 12646296, "PythRust")
+        ui.caption(166, 24, 230, 15, 14478562, "Native controls")
+        left = w * 2 // 5
+        ui.label(28, 96, left - 56, "Title")
+        title.place(28, 126, left - 56, 36)
+        title.draw()
+        ui.label(28, 180, left - 56, "Accent")
+        ui.label(28, 266, left - 56, "Progress")
+        level.draw(28, 294, left - 56)
+        detail.draw(28, 344, left - 56)
+        accent.draw(28, 210, left - 56)
+        ui.panel(left, 100, w - left - 28, h - 213, ui.theme.paper)
+        ui.panel(left, 100, w - left - 28, 6, ui.theme.accent)
+        ui.caption(left + 26, 130, w - left - 80, 14, ui.theme.accent, "LIVE PREVIEW")
+        ui.heading(left + 26, 171, w - left - 80, title.text)
+        ui.progress(left + 26, 235, w - left - 80, level.value, 100)
+        if detail.checked:
+            ui.caption(left + 26, 254, w - left - 80, 17, ui.theme.accent, f"{level.value}% complete")
+        buttons.buttons.x = w - 260
+        buttons.buttons.y = h - 86
+        buttons.draw("")
+        ui.caption(28, h - 39, w - 56, 14, ui.theme.subtle, "Tab   Change focus      Arrows   Adjust      Space   Toggle      Escape   Close")
+        event = window.event(-1)
+        if event == "close":
+            break
+        if event == "Escape" and not accent.expanded:
+            break
+        if event == "Tab" or event == "BackTab":
+            accent.update(event)
+            if event == "Tab":
+                focus = (focus + 1) % 6
+            else:
+                focus = (focus + 5) % 6
+            continue
+        pointer = event.startswith("down ") or event.startswith("up ") or event.startswith("drag ") or event == "blur"
+        if accent.expanded:
+            accent.update(event)
+            continue
+        if pointer or focus == 0:
+            title.update(event)
+        if pointer or focus == 1:
+            accent.update(event)
+        if pointer or focus == 2:
+            level.update(event)
+        if pointer or focus == 3:
+            detail.update(event)
+        if pointer or focus >= 4:
+            message = buttons.update(event)
+            if message == "close":
+                break
+            if message == "reset":
+                title = ui.TextBox("Morning build", False)
+                accent = ui.Choice(["Spruce", "Ocean", "Plum"], 0)
+                level.value = 65
+                detail.checked = True
+            if focus >= 4:
+                focus = buttons.buttons.focus + 4
+        if event.startswith("down "):
+            if title.focused:
+                focus = 0
+            elif accent.focused:
+                focus = 1
+            elif level.focused:
+                focus = 2
+            elif detail.focused:
+                focus = 3
+            elif buttons.buttons.pressed >= 0:
+                focus = 4 + buttons.buttons.pressed
+    window.close()
+
+
+main()

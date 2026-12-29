@@ -1,2 +1,5 @@
-def greet() -> str:
-    return "hi"
+print("tools body")
+
+
+def shout() -> str:
+    return "HI"

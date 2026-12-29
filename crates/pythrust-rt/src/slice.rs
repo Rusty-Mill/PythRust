@@ -56,8 +56,8 @@ mod tests {
     fn omitted_stop_and_extremes() {
         let collect = |n, a, b, c| indices(n, a, b, c).unwrap().collect::<Vec<_>>();
         assert_eq!(collect(5, None, None, -1), [4, 3, 2, 1, 0]);
-        assert_eq!(collect(5, None, Some(-1), -1), []);
-        assert_eq!(collect(0, None, None, i64::MIN), []);
+        assert!(collect(5, None, Some(-1), -1).is_empty());
+        assert!(collect(0, None, None, i64::MIN).is_empty());
         assert_eq!(
             collect(5, Some(i64::MIN), Some(i64::MAX), 1),
             [0, 1, 2, 3, 4]

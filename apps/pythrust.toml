@@ -1,0 +1,6 @@
+[package]
+name = "pythrust-desktop"
+version = "0.1.0"
+
+[rust]
+surface = { path = "../crates/pythrust-surface" }

@@ -21,7 +21,9 @@ pub(crate) struct Project {
     pub(crate) crates: Vec<Crate>,
     /// `None` when every import is standard: then none is looked for.
     pub(crate) manifest: Option<Found>,
-    /// The imports that are no binding: unstubbed Python modules (D243).
+    /// An otherwise unresolved ui import uses the bundled PythRust module.
+    pub(crate) ui: Option<Ident>,
+    /// The remaining imports are unstubbed Python modules (D243).
     pub(crate) python: Vec<String>,
 }
 
@@ -70,6 +72,7 @@ pub(crate) fn bindings(root: &Root, graph: &Graph, sources: &Sources) -> Result<
     let none = || Project {
         crates: Vec::new(),
         manifest: None,
+        ui: None,
         python: Vec::new(),
     };
     if graph.foreign.is_empty()
@@ -80,60 +83,44 @@ pub(crate) fn bindings(root: &Root, graph: &Graph, sources: &Sources) -> Result<
         return Ok(none());
     }
     let package = |i: &Ident| graph.packages.contains(&i.name);
-    let Some(file) = &root.manifest else {
-        let python = graph.foreign.iter().filter(|i| !package(i));
-        let python: Vec<String> = python.map(|i| i.name.clone()).collect();
-        python_order(graph, &python, sources)?;
-        return Ok(Project { python, ..none() });
-    };
-    let found = load(file.clone())?;
-    for local in graph.locals.iter().chain(&graph.python) {
-        let top = local.name.split('.').next().unwrap_or(&local.name);
-        if !found.all.iter().any(|c| c.name == top) {
-            continue;
+    let manifest = root.manifest.clone().map(load).transpose()?;
+    let all = manifest
+        .as_ref()
+        .map_or(&[][..], |found| found.all.as_slice());
+    if let Some(found) = &manifest {
+        for local in graph.locals.iter().chain(&graph.python) {
+            let top = local.name.split('.').next().unwrap_or(&local.name);
+            if !found.all.iter().any(|c| c.name == top) {
+                continue;
+            }
+            let what = match top == local.name {
+                true => format!("the local module `{top}.pyr`"),
+                false => format!("the package of the local module `{}`", local.name),
+            };
+            let message = format!(
+                "`{top}` is both {what} and a Rust binding in {}; rename one",
+                found.path.display()
+            );
+            return Err(render_import(sources, &local.import, message));
         }
-        let what = match top == local.name {
-            true => format!("the local module `{top}.pyr`"),
-            false => format!("the package of the local module `{}`", local.name),
-        };
-        let message = format!(
-            "`{top}` is both {what} and a Rust binding in {}; rename one",
-            found.path.display()
-        );
-        return Err(render_import(sources, &local.import, message));
     }
     let mut crates = Vec::new();
     let mut python = Vec::new();
+    let mut ui = None;
     for import in &graph.foreign {
-        match found.all.iter().find(|c| c.name == import.name) {
+        match all.iter().find(|c| c.name == import.name) {
             Some(c) => crates.push(c.clone()),
             None if package(import) => {}
+            None if import.name == "ui" => ui = Some(import.clone()),
             None => python.push(import.name.clone()),
         }
     }
-    python_order(graph, &python, sources)?;
     Ok(Project {
         crates,
-        manifest: Some(found),
+        manifest,
+        ui,
         python,
     })
-}
-
-/// A local module's body runs before its importer's, so after a Python
-/// import in one file it would run before that Python does (D290).
-fn python_order(graph: &Graph, python: &[String], sources: &Sources) -> Result<(), String> {
-    let is_python = |n: &String| python.contains(n) || graph.python.iter().any(|m| m.name == *n);
-    for reorder in &graph.reorders {
-        if reorder.after.iter().any(is_python) {
-            let message = format!(
-                "`{}` runs a local module after a Python import, which is not supported \
-                 yet; import local modules first",
-                reorder.import.name
-            );
-            return Err(render_import(sources, &reorder.import, message));
-        }
-    }
-    Ok(())
 }
 
 /// The manifest above the current directory, for `pythrust lock`.

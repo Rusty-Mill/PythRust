@@ -156,6 +156,8 @@ struct Parser<'a> {
     stubs: Vec<StubDef>,
     py_stubs: Vec<StubDef>,
     py_pinned: std::collections::BTreeMap<usize, usize>,
+    /// The names unstubbed Python imports assigned.
+    py_names: Vec<String>,
     python: Option<Span>,
     /// The `pause` markers so far (M6c).
     pauses: Vec<Pause>,
@@ -214,6 +216,7 @@ impl<'a> Parser<'a> {
             stubs: Vec::new(),
             py_stubs: Vec::new(),
             py_pinned: Default::default(),
+            py_names: Vec::new(),
             python: None,
             pauses: Vec::new(),
             withs: 0,
@@ -516,6 +519,34 @@ impl<'a> Parser<'a> {
         Ok(StmtKind::Nonlocal(names))
     }
 
+    /// `expr` as an assignment target.
+    fn target(&self, expr: Expr) -> Result<Target> {
+        let target = to_target(expr)?;
+        self.keeps_mixed_in(&target)?;
+        Ok(target)
+    }
+
+    fn keeps_mixed_in(&self, target: &Target) -> Result<()> {
+        match &target.kind {
+            TargetKind::Name(n) => self.keeps_mixed(n, target.span),
+            TargetKind::Tuple(items) => items.iter().try_for_each(|t| self.keeps_mixed_in(t)),
+            _ => Ok(()),
+        }
+    }
+
+    /// A name under which stubbed modules are spelled may not be rebound
+    /// or deleted: `p.s.f` would still name the stub (D295).
+    fn keeps_mixed(&self, name: &str, span: Span) -> Result<()> {
+        if !matches!(self.imported(name), Some(imports::Imported::Mixed(_))) {
+            return Ok(());
+        }
+        let msg = format!(
+            "`{name}` names an imported module with stubbed modules inside; \
+             rebinding it is not supported yet"
+        );
+        Err(error(span, msg))
+    }
+
     fn del_stmt(&mut self) -> Result<StmtKind> {
         self.bump();
         let target = self.expr_list()?;
@@ -528,10 +559,11 @@ impl<'a> Parser<'a> {
             }
             ExprKind::Slice { .. } => "`del` of a slice is not supported yet",
             ExprKind::Name(n) if self.in_func => {
+                self.keeps_mixed(&n, target.span)?;
                 return Ok(StmtKind::DelName(Ident {
                     name: n,
                     span: target.span,
-                }))
+                }));
             }
             ExprKind::Name(_) => closure::DEL_NAME,
             ExprKind::Tuple(_) => "`del` of several targets is not supported yet",
@@ -576,7 +608,7 @@ impl<'a> Parser<'a> {
     }
 
     fn assign(&mut self, lhs: Expr) -> Result<StmtKind> {
-        let target = to_target(lhs)?;
+        let target = self.target(lhs)?;
         let value = self.expr_list()?;
         if self.at(&TokenKind::Assign) {
             let span = self.tok(0).span;
@@ -615,12 +647,12 @@ impl<'a> Parser<'a> {
         if let Some(init) = self.init.as_mut() {
             init.push((field, annotation));
         }
-        let target = to_target(lhs)?;
+        let target = self.target(lhs)?;
         Ok(StmtKind::Assign { target, value })
     }
 
     fn aug_assign(&mut self, lhs: Expr, op: BinOp) -> Result<StmtKind> {
-        let target = to_target(lhs)?;
+        let target = self.target(lhs)?;
         if matches!(target.kind, TargetKind::Tuple(_)) {
             let msg = "augmented assignment needs a single target, not a tuple";
             return Err(error(target.span, msg));
@@ -886,7 +918,8 @@ impl<'a> Parser<'a> {
     fn for_target(&mut self) -> Result<Target> {
         let start = self.tok(0).span;
         let (items, comma) = self.comma_list(Self::postfix)?;
-        to_target(self.tuple_or_single(items, comma, start)?)
+        let target = self.tuple_or_single(items, comma, start)?;
+        self.target(target)
     }
 
     /// `('if' | 'elif' | 'while') expr ':' block`. The caller has seen the
