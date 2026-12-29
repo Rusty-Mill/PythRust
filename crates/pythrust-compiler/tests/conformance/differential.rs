@@ -9,7 +9,8 @@
 //!
 //! Environment:
 //! - `PYTHRUST_DIFF_SEED` the first seed (default 1).
-//! - `PYTHRUST_DIFF_CASES` how many seeds to run (default 40).
+//! - `PYTHRUST_DIFF_CASES` how many seeds to run (default 40), from 1 to
+//!   [`MAX_CASES`]: a run of none would pass having tested nothing.
 
 use std::fmt::Write as _;
 
@@ -17,6 +18,8 @@ use super::*;
 
 const DEFAULT_SEED: u64 = 1;
 const DEFAULT_CASES: u64 = 40;
+/// At a second or two a seed, more than a day of running.
+const MAX_CASES: u64 = 100_000;
 
 /// SplitMix64: enough spread for picking program shapes, and no crate.
 struct Rng(u64);
@@ -378,8 +381,39 @@ fn setting(name: &str, default: u64) -> Res<u64> {
     }
 }
 
+/// The seeds `count` cases from `first` name.
+fn seeds(first: u64, count: u64) -> Res<std::ops::Range<u64>> {
+    if !(1..=MAX_CASES).contains(&count) {
+        return Err(format!(
+            "PYTHRUST_DIFF_CASES={count}: want 1 to {MAX_CASES}"
+        ));
+    }
+    let end = first.checked_add(count).ok_or_else(|| {
+        format!("PYTHRUST_DIFF_SEED={first}: {count} seeds from it pass the largest seed")
+    })?;
+    Ok(first..end)
+}
+
+/// Fails unless CPython can compile `source`, loosened: a program it
+/// cannot parse exits 1 like one that raises, and says nothing.
+fn compiles(source: &Path) -> Res<()> {
+    let text = read(source)?;
+    let mut cmd = Command::new(python());
+    cmd.args([
+        "-I",
+        "-c",
+        "import sys; compile(sys.argv[1], 'program', 'exec')",
+    ]);
+    cmd.arg(loosen(&text).unwrap_or(text));
+    match run(&mut cmd, TIMEOUT)?.status {
+        0 => Ok(()),
+        _ => Err("CPython cannot compile the generated program".to_string()),
+    }
+}
+
 /// `None` when CPython, `run` and the native program agree on `source`.
 fn disagreement(source: &Path) -> Res<Option<String>> {
+    compiles(source)?;
     let want = run_cpython(source)?;
     // A traceback exits 1; any other failure is a broken program, which
     // would agree with every other broken one.
@@ -414,6 +448,28 @@ fn a_seed_names_one_program() {
 }
 
 #[test]
+fn a_setting_that_would_test_nothing_or_overflow_is_refused() {
+    assert_eq!(seeds(1, 40), Ok(1..41));
+    assert_eq!(seeds(u64::MAX - 1, 1), Ok(u64::MAX - 1..u64::MAX));
+    assert!(seeds(1, 0).is_err());
+    assert!(seeds(1, MAX_CASES + 1).is_err());
+    assert!(seeds(u64::MAX, 1).is_err());
+}
+
+#[test]
+fn a_program_cpython_cannot_compile_is_not_agreement() -> Res<()> {
+    check_oracle()?;
+    let dir = scratch("differential-invalid")?;
+    let source = dir.join("program.pyr");
+    write(&source, "def f(:\n")?;
+    assert!(disagreement(&source).is_err());
+    write(&source, "raise ValueError(1)\n")?;
+    assert_eq!(compiles(&source), Ok(()));
+    dir.pass();
+    Ok(())
+}
+
+#[test]
 fn generated_programs_agree() -> Res<()> {
     check_oracle()?;
     build_runtime()?;
@@ -421,7 +477,7 @@ fn generated_programs_agree() -> Res<()> {
     let count = setting("PYTHRUST_DIFF_CASES", DEFAULT_CASES)?;
     let dir = scratch("differential")?;
     let mut failures = Vec::new();
-    for seed in first..first.saturating_add(count) {
+    for seed in seeds(first, count)? {
         let case = dir.join(format!("seed{seed}"));
         fs::create_dir_all(&case).map_err(|e| format!("{}: {e}", case.display()))?;
         let source = case.join("program.pyr");
