@@ -291,6 +291,10 @@ impl Loader<'_> {
                 break;
             }
             if !self.python_package(prefix)? {
+                // A file beside any other directory is ambiguous (D78).
+                if own.is_file() && self.root.join(path_of(prefix)).is_dir() {
+                    break;
+                }
                 continue;
             }
             let stub = self.root.join(format!("{}.pyr", path_of(parts)));

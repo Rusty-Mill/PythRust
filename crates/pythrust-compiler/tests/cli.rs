@@ -1108,6 +1108,16 @@ fn stubs_in_a_python_package_refuse_what_they_cannot_keep() {
     let out = pythrust("run", &tmp, "ordered", ordered);
     assert_eq!(text(&out.stdout), "first\nnoisy\nlast\n", "{out:?}");
 
+    // A stub beside a directory of directories is as ambiguous from below.
+    fs::create_dir_all(tmp.join("amb/q")).unwrap();
+    fs::write(tmp.join("amb/q/__init__.py"), "").unwrap();
+    fs::write(tmp.join("amb/q.pyr"), "temper def g() -> int: ...\n").unwrap();
+    fs::write(tmp.join("amb.pyr"), "temper def g() -> int: ...\n").unwrap();
+    for source in ["import amb\n", "import amb.q\n"] {
+        let out = pythrust("check", &tmp, "ambiguous", source);
+        assert!(!out.status.success(), "{source}: {out:?}");
+    }
+
     // A `None` attribute hides the submodule as any other does.
     fs::write(tmp.join("p/__init__.py"), "s = None\n").unwrap();
     let out = pythrust("run", &tmp, "none", "from p import s\n");
