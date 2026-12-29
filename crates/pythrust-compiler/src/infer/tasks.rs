@@ -247,7 +247,7 @@ fn values_in_tasks(
 }
 
 /// The def name `ex.submit(f, ...)` or `ex.map(f, xs)` runs.
-fn task_function(e: &Expr) -> Option<&str> {
+pub(super) fn task_function(e: &Expr) -> Option<&str> {
     let ExprKind::Call { func, args } = &e.kind else {
         return None;
     };

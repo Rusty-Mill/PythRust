@@ -1,0 +1,37 @@
+# A user-defined `repr` shadows the builtin (as in `call_name`), so a task
+# calling it never renders its argument: `Box.__str__` and the cache it
+# calls do not run there (D269).
+import concurrent.futures
+from functools import cache
+
+
+@cache
+def fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+
+class Box:
+    def __init__(self, n: int):
+        self.n = n
+
+    def __str__(self) -> str:
+        return "Box" + str(fib(self.n))
+
+
+def repr(b: Box) -> int:
+    return b.n
+
+
+def job(b: Box) -> int:
+    return repr(b)
+
+
+def main() -> None:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        f = ex.submit(job, Box(5))
+        print(f.result())
+
+
+main()

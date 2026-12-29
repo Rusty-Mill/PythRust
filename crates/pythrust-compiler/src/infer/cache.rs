@@ -1,0 +1,109 @@
+//! The type checks of `@cache` (step 6-4c, D269), on the types of each
+//! cached function's hidden body: parameters are D20 key types, one
+//! concrete type each, and the result is immutable, so the cache never
+//! aliases a value a caller could change (D3, D4). The checks on how a
+//! cached name is used need no types: `parser::check_uses`.
+//!
+//! No function a task runs calls a cached one (`reach`, D293).
+
+use super::{error, Type, Types};
+use crate::ast::{cache_body, FuncDef, Module, StmtKind};
+use crate::diag::Result;
+
+/// A key of D20: `int`, `str`, `bool`, `None`, tuples and optionals of them.
+fn key_type(t: &Type) -> bool {
+    match t {
+        Type::Int | Type::Str | Type::Bool | Type::None => true,
+        Type::Tuple(items) => items.iter().all(key_type),
+        Type::Optional(present) => key_type(present),
+        _ => false,
+    }
+}
+
+/// A result no caller could change through the cache: a scalar, a
+/// tuple or an optional of them.
+fn immutable(t: &Type) -> bool {
+    match t {
+        Type::Float => true,
+        Type::Tuple(items) => items.iter().all(immutable),
+        Type::Optional(present) => immutable(present),
+        other => key_type(other),
+    }
+}
+
+fn concrete(t: &Type) -> bool {
+    match t {
+        Type::Var(_) => false,
+        Type::Tuple(items) => items.iter().all(concrete),
+        Type::Optional(present) | Type::List(present) | Type::Set(present) => concrete(present),
+        Type::Dict(k, v) => concrete(k) && concrete(v),
+        _ => true,
+    }
+}
+
+/// The checks of `module`'s cached functions before it is inferred as
+/// written, whose wrapper would otherwise fail on the first bad key or
+/// result with a message about its hidden table: inferred with each
+/// wrapper a plain call of the body (its steps 3 and 5), the types the
+/// checks need are those of the bodies. A cached function's own
+/// mistakes surface here, in its own words.
+pub(super) fn guard(module: &Module) -> Result<()> {
+    let cached = module.cached();
+    if cached.is_empty() {
+        return Ok(());
+    }
+    let mut probe = module.clone();
+    for s in &mut probe.body {
+        let StmtKind::FuncDef(f) = &mut s.kind else {
+            continue;
+        };
+        if cached.contains(&f.name.name) && f.body.len() == WRAPPER_STEPS {
+            f.body = vec![f.body[2].clone(), f.body[4].clone()];
+        }
+    }
+    let defs = super::top_level_defs(&probe)?;
+    let types = super::infer(&probe)?;
+    check(&probe, &defs, &types)
+}
+
+/// The statements of a wrapper (`parser::cache`): key, lookup, call,
+/// store, return.
+const WRAPPER_STEPS: usize = 5;
+
+/// Checks every cached function of `module`, typed in `types`.
+fn check(module: &Module, defs: &[&FuncDef], types: &Types) -> Result<()> {
+    let cached = module.cached();
+    if cached.is_empty() {
+        return Ok(());
+    }
+    for name in &cached {
+        let body = cache_body(name);
+        let (Some(def), Some(sig)) = (defs.iter().find(|f| f.name.name == body), types.func(&body))
+        else {
+            continue;
+        };
+        for (p, t) in def.params.iter().zip(&sig.params) {
+            if !concrete(&t.ty) {
+                let msg = "a cached function needs one concrete type per parameter";
+                return Err(error(p.span, msg.to_string()));
+            }
+            if !key_type(&t.ty) {
+                let msg = format!(
+                    "`@cache` arguments must be hashable key types (D20): `{}` is `{}`",
+                    p.name.name, t.ty
+                );
+                return Err(error(p.span, msg));
+            }
+        }
+        if !concrete(&sig.ret) || !immutable(&sig.ret) {
+            let span = def.returns.as_ref().map_or(def.name.span, |r| r.span);
+            let msg = format!(
+                "a cached function must return an immutable value; `{}` could be changed \
+                 through the cache",
+                sig.ret
+            );
+            return Err(error(span, msg));
+        }
+    }
+    super::reach::in_tasks(module, defs, &cached, types)
+}

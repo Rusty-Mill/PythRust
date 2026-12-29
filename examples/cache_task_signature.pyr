@@ -1,0 +1,34 @@
+# A function of another signature used as a value is never what a task's call
+# through an `int -> int` value runs, so the cache it reaches does not run
+# in the task (D269, D293).
+import concurrent.futures
+from functools import cache
+from typing import Callable
+
+
+@cache
+def f(n: int) -> int:
+    return n + 1
+
+
+def g(s: str) -> int:
+    return f(len(s))
+
+
+def safe(n: int) -> int:
+    return n * 3
+
+
+def job(h: Callable[[int], int], n: int) -> int:
+    return h(n)
+
+
+def main() -> None:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        k = g
+        r = ex.submit(job, safe, 1)
+        print(k("ab"))
+        print(r.result())
+
+
+main()

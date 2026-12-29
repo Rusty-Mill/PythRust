@@ -22,6 +22,9 @@ const DATACLASSES: &str = "dataclasses";
 /// (D234).
 const COLLECTIONS: &str = "collections";
 
+/// The standard module whose `cache` is supported (D269).
+const FUNCTOOLS: &str = "functools";
+
 /// The modules `Callable` comes from (D189).
 const CALLABLE_MODULES: &[&str] = &["collections.abc", "typing"];
 
@@ -193,6 +196,13 @@ impl<'a> Parser<'a> {
                            use `from collections import defaultdict, Counter`";
                 return Err(error(path.span(), msg));
             }
+            if path.text() == FUNCTOOLS {
+                self.import_functools_module()?;
+                if !self.eat(&TokenKind::Comma) {
+                    return Ok(stmts);
+                }
+                continue;
+            }
             let module = self.import_module(&path, &mut stmts)?;
             if let Module::Dyn(full) = module {
                 self.bind_python(&path, &full, &mut stmts)?;
@@ -226,6 +236,9 @@ impl<'a> Parser<'a> {
         }
         if path.text() == COLLECTIONS {
             return self.import_collections();
+        }
+        if path.text() == FUNCTOOLS {
+            return self.import_functools();
         }
         if CALLABLE_MODULES.contains(&path.text().as_str()) {
             return self.import_callable(path.text().as_str());
@@ -292,6 +305,42 @@ impl<'a> Parser<'a> {
                     return Err(error(name.span, msg));
                 }
             }
+            let more = self.eat(&TokenKind::Comma);
+            if !more || (paren && self.at(&TokenKind::RParen)) {
+                break;
+            }
+        }
+        if paren {
+            self.expect(&TokenKind::RParen)?;
+        }
+        Ok(Vec::new())
+    }
+
+    /// `import functools [as NAME]` (D269): binds no value, only the
+    /// decorator's spelling `@functools.cache`.
+    fn import_functools_module(&mut self) -> Result<()> {
+        let alias = match self.eat(&TokenKind::As) {
+            true => self.binding_name("a name for the module")?.name,
+            false => FUNCTOOLS.to_string(),
+        };
+        self.functools = Some(alias);
+        Ok(())
+    }
+
+    /// `from functools import cache [as NAME]` (D269): binds the
+    /// decorator, no value. Any other name is a named error.
+    fn import_functools(&mut self) -> Result<Vec<Stmt>> {
+        let paren = self.eat(&TokenKind::LParen);
+        loop {
+            let name = self.expect_name("`cache`")?;
+            let alias = match self.eat(&TokenKind::As) {
+                true => self.binding_name("a name for it")?.name,
+                false => name.name.clone(),
+            };
+            if name.name != "cache" {
+                return Err(error(name.span, super::cache::unsupported(&name.name)));
+            }
+            self.cache = Some(alias);
             let more = self.eat(&TokenKind::Comma);
             if !more || (paren && self.at(&TokenKind::RParen)) {
                 break;

@@ -1,0 +1,12 @@
+# deviation: D269: mut or owned parameters on a cached function; the modes are not Python.
+# expect-error: a cached function's parameters cannot be `mut` or `owned`
+# expect-exit: 1
+from functools import cache
+
+
+@cache
+def total(mut n: int) -> int:
+    return n
+
+
+print(total(1))

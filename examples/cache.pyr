@@ -1,0 +1,112 @@
+# Memoized functions (step 6-4c, D269): `@cache` and `@functools.cache` on a
+# top-level def, both spellings, loose and tempered. The body runs once per
+# argument tuple; recursion goes through the cache; an exception is not cached.
+import functools as ft
+from functools import cache
+
+
+@cache
+def fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+
+@ft.cache
+def label(name: str, flag: bool) -> str:
+    print("computing", name, flag)
+    return name.upper() + ("!" if flag else "?")
+
+
+@cache
+temper def collatz(n: int) -> int:
+    if n == 1:
+        return 0
+    if n % 2 == 0:
+        return 1 + collatz(n // 2)
+    return 1 + collatz(3 * n + 1)
+
+
+@cache
+temper def shout(s: str) -> str:
+    print("shout", s)
+    return s.upper() + "!"
+
+
+@cache
+temper def depth(s: str, n: int) -> int:
+    if n == 0:
+        return len(s)
+    return depth(s, n - 1) + 1
+
+
+@cache
+temper def strict(n: int) -> int raises ValueError:
+    print("strict", n)
+    if n < 0:
+        raise ValueError("négatif")
+    return n
+
+
+temper def user(n: int) -> int raises ValueError:
+    return strict(n) + 1
+
+
+@cache
+def pair(a: int, b: str | None) -> tuple[int, str]:
+    print("pair", a, b)
+    return (a * 2, "none" if b is None else b)
+
+
+@cache
+def even(n: int) -> bool:
+    if n == 0:
+        return True
+    return odd(n - 1)
+
+
+@cache
+def odd(n: int) -> bool:
+    if n == 0:
+        return False
+    return even(n - 1)
+
+
+@cache
+def risky(n: int) -> int:
+    print("risky", n)
+    if n < 0:
+        raise ValueError("négatif")
+    return n
+
+
+@cache
+def zero() -> float:
+    print("zero ran")
+    return 0.5
+
+
+def shadow(fib: int, label: str) -> int:
+    return fib + len(label)
+
+
+print(shadow(1, "é"))
+print(fib(80), fib(80), fib(10))
+print(label("héllo", True), label("héllo", True), label("héllo", False))
+print(collatz(27), collatz(27))
+print(pair(1, None), pair(1, None), pair(1, "é"))
+print(even(10), odd(7), even(7))
+print(risky(3), risky(3))
+for _ in range(2):
+    try:
+        risky(-1)
+    except ValueError as e:
+        print("caught", e)
+print(zero(), zero())
+print(sorted([5, 3, 4], key=fib))
+print(shout("é"), shout("é"), user(4), user(4))
+try:
+    user(-2)
+except ValueError as e:
+    print("user", e)
+print(depth("abc", 3), depth("abc", 3))

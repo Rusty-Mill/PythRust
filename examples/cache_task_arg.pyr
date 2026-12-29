@@ -1,0 +1,22 @@
+# A cached call that only computes a task's argument runs in the submitter,
+# so it is no task edge: only its integer result reaches the task (D269).
+import concurrent.futures
+from functools import cache
+
+
+@cache
+def f(n: int) -> int:
+    return n + 1
+
+
+def job(n: int) -> int:
+    return n * 2
+
+
+def main() -> None:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        r = ex.submit(job, f(1))
+        print(r.result(), f(1))
+
+
+main()

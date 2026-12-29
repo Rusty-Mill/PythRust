@@ -1,0 +1,15 @@
+# deviation: D269, D190: a cached function as a value; CPython runs it.
+# expect-error: a cached function is not a function value yet
+# expect-exit: 1
+from functools import cache
+
+
+@cache
+def fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+
+g = fib
+print(g(5))

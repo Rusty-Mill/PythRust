@@ -1,0 +1,24 @@
+# A cached function and another module's plain function of one name: the task
+# calls the module's, so no cache runs in it (D269, D293).
+import concurrent.futures
+from functools import cache
+import tools
+
+
+@cache
+def f(n: int) -> int:
+    return n + 1
+
+
+def job(n: int) -> int:
+    return tools.f(n)
+
+
+def main() -> None:
+    print(f(1))
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        r = ex.submit(job, 2)
+        print(r.result())
+
+
+main()

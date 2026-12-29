@@ -1,0 +1,25 @@
+# A default is computed where the `def` stands, so a task that only reads it
+# does not run the cache (D269).
+import concurrent.futures
+from functools import cache
+
+
+@cache
+def fib(n: int) -> int:
+    print("fib", n)
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+
+def job(n: int = fib(4)) -> int:
+    return n + 1
+
+
+def main() -> None:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        f = ex.submit(job)
+        print(f.result())
+
+
+main()

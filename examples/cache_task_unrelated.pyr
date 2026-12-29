@@ -1,0 +1,34 @@
+# A record field of function type that reached code never calls is no edge:
+# `Box.cb` holds a function that reaches a cache, and the task reads `n` only
+# (D269, D293).
+import concurrent.futures
+from functools import cache
+from typing import Callable
+
+
+@cache
+def f(n: int) -> int:
+    return n + 1
+
+
+def g(n: int) -> int:
+    return f(n)
+
+
+class Box:
+    def __init__(self, n: int, cb: Callable[[int], int]):
+        self.n = n
+        self.cb = cb
+
+
+def job(b: Box) -> int:
+    return b.n * 2
+
+
+def main() -> None:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        r = ex.submit(job, Box(4, g))
+        print(r.result())
+
+
+main()

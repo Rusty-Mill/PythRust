@@ -47,6 +47,18 @@ impl Module {
         self.record_methods(|r| &r.statics)
     }
 
+    /// The names of the functions under `@cache` (D269): each has a
+    /// hidden body [`cache_body`] the wrapper under its own name calls.
+    pub fn cached(&self) -> std::collections::BTreeSet<String> {
+        let defs = self.body.iter().filter_map(|s| match &s.kind {
+            StmtKind::FuncDef(f) => Some(f.name.name.as_str()),
+            _ => None,
+        });
+        defs.filter_map(|n| n.strip_suffix(CACHE_BODY))
+            .map(str::to_string)
+            .collect()
+    }
+
     /// The top-level names of the getters under `@property` (D268).
     pub fn props(&self) -> std::collections::BTreeSet<String> {
         self.record_methods(|r| &r.props)
@@ -64,6 +76,27 @@ impl Module {
             .flat_map(|r| pick(r).iter().map(|m| method_name(&r.name.name, &m.name)))
             .collect()
     }
+}
+
+/// The suffix of a cached function's hidden body (D269): the apostrophe
+/// no source can spell, so no method or name is taken for one.
+const CACHE_BODY: &str = ".body'";
+const CACHE_TABLE: &str = ".table'";
+
+/// Whether `name` is one of the hidden names of a cached function (D269),
+/// which a module qualifies with its wrapper's.
+pub fn is_cache_hidden(name: &str) -> bool {
+    name.ends_with(CACHE_BODY) || name.ends_with(CACHE_TABLE)
+}
+
+/// The hidden def holding the body of `@cache` function `name` (D269).
+pub fn cache_body(name: &str) -> String {
+    format!("{name}{CACHE_BODY}")
+}
+
+/// The hidden global dict holding the results of `@cache` function `name`.
+pub fn cache_table(name: &str) -> String {
+    format!("{name}{CACHE_TABLE}")
 }
 
 /// A `pause` marker (M6c): the keyword, and the expression it covers.

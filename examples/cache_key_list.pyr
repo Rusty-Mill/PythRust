@@ -1,0 +1,13 @@
+# deviation: D269: CPython raises TypeError for an unhashable argument when the call runs.
+# expect-error: `@cache` arguments must be hashable key types (D20): `xs` is `list[int]`
+# expect-exit: 1
+from functools import cache
+
+
+@cache
+def total(xs: list[int]) -> int:
+    return len(xs)
+
+
+print("before")
+print(total([1, 2]))

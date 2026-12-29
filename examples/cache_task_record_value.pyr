@@ -1,0 +1,35 @@
+# deviation: D269: a cached function reached from a task through a record that holds a function; CPython runs it.
+# expect-error: a cached function is called inside a task; its cache is shared mutable state
+# expect-exit: 1
+import concurrent.futures
+from functools import cache
+from typing import Callable
+
+
+@cache
+def f(n: int) -> int:
+    return n + 1
+
+
+def g(n: int) -> int:
+    return f(n)
+
+
+class Holder:
+    def __init__(self, h: Callable[[int], int]):
+        self.h = h
+
+
+def job(p: Holder, n: int) -> int:
+    h = p.h
+    return h(n)
+
+
+def main() -> None:
+    p = Holder(g)
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        r = ex.submit(job, p, 1)
+        print(r.result())
+
+
+main()

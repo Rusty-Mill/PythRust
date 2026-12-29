@@ -1,0 +1,12 @@
+# deviation: D269: a loose cached function with a generic parameter; CPython runs it.
+# expect-error: a cached function needs one concrete type per parameter
+# expect-exit: 1
+from functools import cache
+
+
+@cache
+def one(x):
+    return 1
+
+
+print(one(3), one("a"))

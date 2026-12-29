@@ -1,0 +1,12 @@
+# deviation: D269: a mutable cached result; CPython runs it.
+# expect-error: a cached function must return an immutable value; `list[int]` could be changed through the cache
+# expect-exit: 1
+from functools import cache
+
+
+@cache
+def make(n: int) -> list[int]:
+    return [n]
+
+
+print(make(2))

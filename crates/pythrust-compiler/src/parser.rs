@@ -65,6 +65,7 @@ fn parse_in(
     collections::desugar(&mut module, &parser.collections, exported)?;
     *ready = parser.ready;
     record::static_calls(&mut module);
+    cache::check_uses(&module)?;
     Ok(module)
 }
 
@@ -98,6 +99,7 @@ pub fn parse_program(
     let mut module = qualify::link(parts, module);
     record::static_calls(&mut module);
     record::check_modules(&module, &done)?;
+    cache::check_uses(&module)?;
     Ok(module)
 }
 
@@ -112,6 +114,7 @@ pub fn parse_python_stub(tokens: &[Token], name: &str) -> Result<Binding> {
     Parser::new(tokens, &[])?.stub(name, true)
 }
 
+mod cache;
 mod collections;
 mod comp;
 mod depth;
@@ -168,6 +171,10 @@ struct Parser<'a> {
     dataclass: bool,
     /// The name `Callable` was imported under (D189), if it was.
     callable: Option<String>,
+    /// The names `import functools` and `from functools import cache`
+    /// bound (D269), if they did.
+    functools: Option<String>,
+    cache: Option<String>,
     /// The names `from collections import` bound (D234).
     collections: collections::Names,
     /// The lambdas lifted to hidden defs so far, in source order (D195).
@@ -214,6 +221,8 @@ impl<'a> Parser<'a> {
             user_ordering: key::defines_ordering(tokens),
             dataclass: false,
             callable: None,
+            functools: None,
+            cache: None,
             collections: collections::Names::default(),
             lifted: Vec::new(),
             init: None,
@@ -387,6 +396,9 @@ impl<'a> Parser<'a> {
         if self.at(&TokenKind::Class) {
             return self.plain_class();
         }
+        if self.cache_at() {
+            return self.cached_def();
+        }
         if self.at(&TokenKind::At) {
             return self.record();
         }
@@ -434,6 +446,7 @@ impl<'a> Parser<'a> {
         }
         if matches!(self.peek(), TokenKind::At | TokenKind::Class) {
             let outside = match &self.tok(1).kind {
+                _ if self.cache_at() => Some(cache::TOP_LEVEL_ONLY.to_string()),
                 TokenKind::Name(n) if self.at(&TokenKind::At) => record::decorator_outside(n),
                 _ => None,
             };
@@ -1896,6 +1909,7 @@ mod init;
 mod key;
 mod lambda;
 mod record;
+pub use cache::check_uses;
 pub use record::lift_properties;
 mod rx;
 mod stubs;
