@@ -1,0 +1,32 @@
+# A parameter named like a cached top-level function is its own value: the task runs `safe`, never the cached `g` (D269, D293).
+import concurrent.futures
+from functools import cache
+from typing import Callable
+
+
+@cache
+def f(n: int) -> int:
+    return n + 1
+
+
+def g(n: int) -> int:
+    return f(n)
+
+
+def safe(n: int) -> int:
+    return n + 2
+
+
+def job(g: Callable[[int], int], n: int) -> int:
+    h = g
+    return h(n)
+
+
+def main() -> None:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        r = ex.submit(job, safe, 1)
+        print(r.result())
+    print(g(1))
+
+
+main()

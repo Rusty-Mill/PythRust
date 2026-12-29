@@ -29,9 +29,6 @@ struct Program<'a> {
     methods: &'a BTreeSet<String>,
     /// Names bound at module level: they hide builtins of the same name.
     globals: BTreeSet<String>,
-    /// Every name any def binds locally, or the module binds: where a
-    /// use is not tied to one function, a name this holds may be rebound.
-    rebound: BTreeSet<String>,
     shown: HashMap<String, Vec<String>>,
     /// The defs and closures used as values, with the type of the value.
     values: Vec<(String, Type)>,
@@ -51,38 +48,35 @@ pub(super) fn in_tasks(
         cached,
         methods: &methods,
         globals: scope::assigned(&module.body),
-        rebound: rebound(module, defs),
         shown: shown(module),
         values: Vec::new(),
     };
-    let tops: Vec<&Expr> = module
+    let mut groups: Vec<(BTreeSet<String>, Vec<&Expr>)> = Vec::new();
+    // Module-level code and defaults run in the module's scope.
+    let tops = module
         .body
         .iter()
         .filter(|s| !matches!(s.kind, StmtKind::FuncDef(_)))
         .flat_map(|s| scope::exprs(std::slice::from_ref(s)))
         .collect();
-    let bodies: Vec<&Expr> = defs.iter().flat_map(|f| scope::exprs(&f.body)).collect();
-    let defaults: Vec<&Expr> = defs
-        .iter()
-        .flat_map(|f| f.params.iter().filter_map(|q| q.default.as_ref()))
-        .flat_map(|d| {
-            let mut out = Vec::new();
-            scope::subexprs(d, &mut out);
-            out
-        })
-        .collect();
-    let everywhere: Vec<&Expr> = tops
-        .iter()
-        .chain(&bodies)
-        .chain(&defaults)
-        .copied()
-        .collect();
-    p.values = values(&p, &everywhere);
-    let mut todo: Vec<(String, Span)> = tops
-        .iter()
-        .chain(&bodies)
-        .filter_map(|e| root(e, types))
-        .collect();
+    groups.push((BTreeSet::new(), tops));
+    for f in defs {
+        let defaults = f.params.iter().filter_map(|q| q.default.as_ref());
+        let mut held = Vec::new();
+        defaults.for_each(|d| scope::subexprs(d, &mut held));
+        groups.push((BTreeSet::new(), held));
+        groups.push((locals_of(f), scope::exprs(&f.body)));
+    }
+    p.values = values(&p, &groups);
+    let mut todo: Vec<(String, Span)> = Vec::new();
+    for (_, exprs) in &groups {
+        for e in exprs {
+            if let Some(arg) = task_arg(e, types) {
+                // The compiler admits only a def's name or a lambda here.
+                todo.extend(named(arg).map(|n| (n.to_string(), e.span)));
+            }
+        }
+    }
     let mut seen = BTreeSet::new();
     while let Some((name, at)) = todo.pop() {
         if cached.contains(&name) {
@@ -95,8 +89,7 @@ pub(super) fn in_tasks(
         else {
             continue;
         };
-        let mut locals = scope::assigned(&f.body);
-        locals.extend(f.params.iter().map(|q| q.name.name.clone()));
+        let locals = locals_of(f);
         scope::exprs(&f.body)
             .into_iter()
             .for_each(|e| edges(&p, &locals, e, &mut todo));
@@ -104,9 +97,9 @@ pub(super) fn in_tasks(
     Ok(())
 }
 
-/// The def an executor's `submit`/`map` call runs: a name, or the def a
-/// lambda written there is lifted to (D196).
-fn root(e: &Expr, types: &Types) -> Option<(String, Span)> {
+/// The function an executor's `submit`/`map` call runs (D196): its first
+/// argument.
+fn task_arg<'a>(e: &'a Expr, types: &Types) -> Option<&'a Expr> {
     let ExprKind::Call { func, args } = &e.kind else {
         return None;
     };
@@ -117,7 +110,14 @@ fn root(e: &Expr, types: &Types) -> Option<(String, Span)> {
     if !executor || !matches!(attr.name.as_str(), "submit" | "map") {
         return None;
     }
-    named(&args.first()?.value).map(|n| (n.to_string(), e.span))
+    args.first().map(|a| &a.value)
+}
+
+/// A def's own bindings: its locals and parameters.
+fn locals_of(f: &FuncDef) -> BTreeSet<String> {
+    let mut out = scope::assigned(&f.body);
+    out.extend(f.params.iter().map(|q| q.name.name.clone()));
+    out
 }
 
 /// The def a function expression names: itself, or a closure's first argument.
@@ -134,49 +134,45 @@ fn named(e: &Expr) -> Option<&str> {
 /// The defs and closures `exprs` use as values: a name outside a callee,
 /// a `key=`, an executor's task function or a closure's own def, typed at
 /// the use; and each closure made, typed as the closure.
-fn values(p: &Program, exprs: &[&Expr]) -> Vec<(String, Type)> {
-    let mut skip: HashSet<Span> = HashSet::new();
-    for e in exprs {
-        let ExprKind::Call { func, args } = &e.kind else {
-            continue;
-        };
-        skip.insert(func.span);
-        if sorts(p, &p.rebound, func) {
-            let key = args
-                .iter()
-                .filter(|a| a.name.as_ref().is_some_and(|n| n.name == "key"));
-            skip.extend(key.map(|a| a.value.span));
-        }
-        if root(e, p.types).is_some() || named_closure(func) {
-            skip.extend(args.first().map(|a| a.value.span));
-        }
-    }
+fn values(p: &Program, groups: &[(BTreeSet<String>, Vec<&Expr>)]) -> Vec<(String, Type)> {
     let mut out = Vec::new();
-    for e in exprs {
-        match &e.kind {
-            ExprKind::Name(n) if !skip.contains(&e.span) && p.defs.contains_key(n.as_str()) => {
-                out.extend(p.types.at(e.span).map(|t| (n.clone(), t.clone())));
+    for (locals, exprs) in groups {
+        let mut skip: HashSet<Span> = HashSet::new();
+        for e in exprs {
+            let ExprKind::Call { func, args } = &e.kind else {
+                continue;
+            };
+            skip.insert(func.span);
+            if sorts(p, locals, func) {
+                let key = args
+                    .iter()
+                    .filter(|a| a.name.as_ref().is_some_and(|n| n.name == "key"));
+                skip.extend(key.map(|a| a.value.span));
             }
-            ExprKind::Call { func, args } if named_closure(func) => {
-                let made = args.first().and_then(|a| named(&a.value));
-                if let (Some(n), Some(t)) = (made, p.types.at(e.span)) {
-                    out.push((n.to_string(), t.clone()));
+            if task_arg(e, p.types).is_some() || named_closure(func) {
+                skip.extend(args.first().map(|a| a.value.span));
+            }
+        }
+        for e in exprs {
+            match &e.kind {
+                ExprKind::Name(n)
+                    if !skip.contains(&e.span)
+                        && p.defs.contains_key(n.as_str())
+                        && !bound(p, locals, n) =>
+                {
+                    out.extend(p.types.at(e.span).map(|t| (n.clone(), t.clone())));
                 }
+                ExprKind::Call { func, args } if named_closure(func) => {
+                    let made = args.first().and_then(|a| named(&a.value));
+                    if let (Some(n), Some(t)) = (made, p.types.at(e.span)) {
+                        out.push((n.to_string(), t.clone()));
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         }
     }
     out.retain(|(n, t)| matches!(t, Type::Func(..)) && !p.cached.contains(n));
-    out
-}
-
-/// Every name bound by the module or by any def's locals and parameters.
-fn rebound(module: &Module, defs: &[&FuncDef]) -> BTreeSet<String> {
-    let mut out = scope::assigned(&module.body);
-    for f in defs {
-        out.extend(scope::assigned(&f.body));
-        out.extend(f.params.iter().map(|q| q.name.name.clone()));
-    }
     out
 }
 
