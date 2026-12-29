@@ -1,0 +1,28 @@
+# `key=` of `list.sort` runs the function it names, a plain function here (D269, D293).
+import concurrent.futures
+from functools import cache
+
+
+@cache
+def f(n: int) -> int:
+    return n + 1
+
+
+def g(n: int) -> int:
+    return -n
+
+
+def job(n: int) -> int:
+    xs = [n, 3, 2]
+    xs.sort(key=g)
+    return xs[0]
+
+
+def main() -> None:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        r = ex.submit(job, 1)
+        print(f(1))
+        print(r.result())
+
+
+main()

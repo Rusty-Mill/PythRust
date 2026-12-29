@@ -29,6 +29,9 @@ struct Program<'a> {
     methods: &'a BTreeSet<String>,
     /// Names bound at module level: they hide builtins of the same name.
     globals: BTreeSet<String>,
+    /// Every name any def binds locally, or the module binds: where a
+    /// use is not tied to one function, a name this holds may be rebound.
+    rebound: BTreeSet<String>,
     shown: HashMap<String, Vec<String>>,
     /// The defs and closures used as values, with the type of the value.
     values: Vec<(String, Type)>,
@@ -48,6 +51,7 @@ pub(super) fn in_tasks(
         cached,
         methods: &methods,
         globals: scope::assigned(&module.body),
+        rebound: rebound(module, defs),
         shown: shown(module),
         values: Vec::new(),
     };
@@ -137,7 +141,7 @@ fn values(p: &Program, exprs: &[&Expr]) -> Vec<(String, Type)> {
             continue;
         };
         skip.insert(func.span);
-        if sorts(p, func) {
+        if sorts(p, &p.rebound, func) {
             let key = args
                 .iter()
                 .filter(|a| a.name.as_ref().is_some_and(|n| n.name == "key"));
@@ -166,13 +170,39 @@ fn values(p: &Program, exprs: &[&Expr]) -> Vec<(String, Type)> {
     out
 }
 
-/// Whether `func` is an operation that calls its `key=` argument: a builtin
-/// (`sorted`, `min`, `max`) or a method of a builtin type (`xs.sort`), not a
-/// user function, whose `key` is an ordinary parameter.
-fn sorts(p: &Program, func: &Expr) -> bool {
+/// Every name bound by the module or by any def's locals and parameters.
+fn rebound(module: &Module, defs: &[&FuncDef]) -> BTreeSet<String> {
+    let mut out = scope::assigned(&module.body);
+    for f in defs {
+        out.extend(scope::assigned(&f.body));
+        out.extend(f.params.iter().map(|q| q.name.name.clone()));
+    }
+    out
+}
+
+/// Whether `n`, called, is the builtin of that name: no local, parameter,
+/// module-level binding or def hides it. `locals` is the function's own
+/// bindings (the canonical order of `call_name`: bindings, then defs, then
+/// builtins).
+fn builtin(p: &Program, locals: &BTreeSet<String>, n: &str) -> bool {
+    !bound(p, locals, n) && !p.defs.contains_key(n)
+}
+
+/// Whether a local, parameter or module-level binding named `n` hides any
+/// def or builtin of that name.
+fn bound(p: &Program, locals: &BTreeSet<String>, n: &str) -> bool {
+    locals.contains(n) || p.globals.contains(n)
+}
+
+/// Whether `func` is an operation that calls its `key=` argument: the builtin
+/// `sorted` or `list.sort`, not a user function, whose `key` is an ordinary
+/// parameter. Where `locals` is the program-wide set, any binding hides it.
+fn sorts(p: &Program, locals: &BTreeSet<String>, func: &Expr) -> bool {
     match &func.kind {
-        ExprKind::Name(n) => !p.defs.contains_key(n.as_str()),
-        ExprKind::Attr { value, .. } => !matches!(p.types.at(value.span), Some(Type::Record(_))),
+        ExprKind::Name(n) => n == "sorted" && builtin(p, locals, n),
+        ExprKind::Attr { value, attr } => {
+            attr.name == "sort" && !matches!(p.types.at(value.span), Some(Type::Record(_)))
+        }
         _ => false,
     }
 }
@@ -218,7 +248,7 @@ fn call(
     let keys = args
         .iter()
         .filter(|a| a.name.as_ref().is_some_and(|n| n.name == "key"));
-    for a in keys.filter(|_| sorts(p, func)) {
+    for a in keys.filter(|_| sorts(p, locals, func)) {
         named(&a.value)
             .filter(|n| p.defs.contains_key(n))
             .into_iter()
@@ -231,11 +261,11 @@ fn call(
         return named(e).into_iter().for_each(|d| push(d.to_string()));
     }
     // A parameter or local of the same name hides the def.
-    if p.defs.contains_key(n.as_str()) && !locals.contains(n) {
+    if p.defs.contains_key(n.as_str()) && !bound(p, locals, n) {
         return push(n.clone());
     }
     // A local or module-level name like a builtin hides it: a function value.
-    if renders(n) && !locals.contains(n) && !p.globals.contains(n) {
+    if renders(n) && builtin(p, locals, n) {
         return rendering(p, n == "repr", args, push);
     }
     value_call(p, func, args, push);
