@@ -21,6 +21,7 @@ mod expr;
 mod methods;
 mod pause;
 mod raises;
+mod reach;
 mod records;
 mod rx;
 pub(crate) mod scope;

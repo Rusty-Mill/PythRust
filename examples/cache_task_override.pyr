@@ -1,5 +1,8 @@
-# A function-valued default the task call overrides is never called: `safe` runs, not `g`,
-# so the cache `g` reaches does not run in the task (D269).
+# deviation: D269: a cached function reached from a task through a same-signature function value; CPython does not run it.
+# expect-error: a cached function is called inside a task; its cache is shared mutable state
+# expect-exit: 1
+# Two function values of one signature are not told apart (D293): `g`, the default
+# the call overrides, is taken to be what `h(n)` calls.
 import concurrent.futures
 from functools import cache
 from typing import Callable

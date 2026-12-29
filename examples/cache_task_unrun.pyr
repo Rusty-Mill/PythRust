@@ -1,0 +1,25 @@
+# A lambda that no task calls reaches no cache from a task, whatever it calls
+# (D269, D293).
+import concurrent.futures
+from functools import cache
+from typing import Callable
+
+
+@cache
+def f(n: int) -> int:
+    return n + 1
+
+
+def job(n: int) -> int:
+    return n + 1
+
+
+def main() -> None:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        k = lambda n: f(n)
+        r = ex.submit(job, 1)
+        print(k(2))
+        print(r.result())
+
+
+main()
