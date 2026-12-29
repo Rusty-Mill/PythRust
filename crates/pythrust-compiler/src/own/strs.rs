@@ -180,6 +180,7 @@ impl<'a> Held<'a> {
             Rvalue::Index(a, _) if self.is_str(*a) => Origins::new(),
             Rvalue::Use(a)
             | Rvalue::Wrap(a)
+            | Rvalue::Box(a)
             | Rvalue::Unwrap(a)
             | Rvalue::Field(a, _)
             | Rvalue::Entry(a, ..)

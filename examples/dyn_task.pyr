@@ -1,0 +1,19 @@
+# The accepted neighbour of `dyn_task_error`: a task takes and gives the
+# converted values, never the `dyn` (D278).
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+
+
+def double(n: int) -> int:
+    return n * 2
+
+
+def run(xs: list[dyn]) -> None:
+    n: int = xs[0]
+    with ThreadPoolExecutor() as ex:
+        done = ex.submit(double, n)
+        print(done.result(), xs)
+
+
+run([21, "kept"])

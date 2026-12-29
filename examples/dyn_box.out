@@ -1,0 +1,24 @@
+[1, 'naïve ✓', None, 2.5, True]
+v = 1
+v = naïve ✓
+v = None
+v = 2.5
+v = True
+2 NAÏVE ✓ 5.0 False 0 naïve ✓
+True 1 None
+naïve ✓
+{'a': 'replaced'} 3.5 none 3.5 True
+['replaced', True]
+['changed', 'naïve ✓', None, 2.5, True] more
+('k', 2)
+1
+naïve ✓ Row(key='k', value=7) Row(key='naïve ✓', value='naïve ✓')
+None
+5 6
+naïve ✓ 1
+[[None, None, None, 0, 'é0', 1, 'é1', 2, 'é2'], [None, None, None, 0]]
+[None, None, None, 0, 'é0', 1, 'é1', 2, 'é2']
+['naïve ✓', 'kept']
+caught stop
+cell
+True True

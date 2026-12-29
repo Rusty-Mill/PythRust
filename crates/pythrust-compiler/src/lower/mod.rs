@@ -8,6 +8,7 @@
 //! `DiagKind::Backend` error naming the construct, never a guess.
 
 mod comp;
+mod dynbox;
 mod exc;
 mod expr;
 mod faults;
@@ -577,7 +578,8 @@ fn is_closed(t: &Type, subst: &Subst) -> bool {
         | Type::Pattern
         | Type::Match
         | Type::Executor
-        | Type::Record(_) => true,
+        | Type::Record(_)
+        | Type::Dyn => true,
     }
 }
 
@@ -612,6 +614,7 @@ fn settle(t: &Type, subst: &Subst, bound: &Subst, seqs: &mut types::SeqTypes) ->
             seqs.func(params, ret)
         }
         Type::Exception => Ty::Exc,
+        Type::Dyn => Ty::Dyn,
         Type::Bytes => Ty::Bytes,
         Type::Pattern => Ty::Pattern,
         Type::Match => Ty::Match,
@@ -699,6 +702,7 @@ fn bind(t: &Type, ty: Ty, seqs: &types::SeqTypes, subst: &mut Subst) -> bool {
         | (Type::Str, Ty::Str)
         | (Type::Range, Ty::Range)
         | (Type::Exception, Ty::Exc)
+        | (Type::Dyn, Ty::Dyn)
         | (Type::Bytes, Ty::Bytes)
         | (Type::Pattern, Ty::Pattern)
         | (Type::Match, Ty::Match)
@@ -1170,6 +1174,7 @@ fn concrete(t: &Type, subst: &Subst, seqs: &mut types::SeqTypes, span: Span) -> 
             Ok(seqs.func(params, ret))
         }
         Type::Exception => Ok(Ty::Exc),
+        Type::Dyn => Ok(Ty::Dyn),
         Type::Bytes => Ok(Ty::Bytes),
         Type::Pattern => Ok(Ty::Pattern),
         Type::Match => Ok(Ty::Match),

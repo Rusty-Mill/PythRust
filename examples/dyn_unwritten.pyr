@@ -1,0 +1,8 @@
+# deviation: a `dyn` only holds, prints and converts so far (grammar.md, `dyn`); CPython runs this.
+# expect-error: write its type first
+# expect-exit: 1
+from __future__ import annotations
+
+xs: list[dyn] = [1, "a"]
+n = 0
+n = xs[0]

@@ -40,6 +40,7 @@ use crate::ast::{
 use crate::diag::{DiagKind, Diagnostic, Result};
 use crate::exc::{Class, ExcKind};
 use crate::infer::{scope, Type, Types, View};
+use crate::ir::dyn_mismatch;
 use crate::span::Span;
 use builtins::{Args, Builtin};
 use methods::Method;
@@ -152,6 +153,36 @@ fn writable<'a, T>(
 ) -> std::result::Result<RefMut<'a, T>, Diagnostic> {
     cell.try_borrow_mut()
         .map_err(|_| rt_err(span, REPR_CHANGED.to_string()))
+}
+
+/// Stops the program unless `value`, taken out of a `dyn`, is exactly of
+/// the written type `want` (D277).
+fn holds(value: &Value, want: &Type, span: Span) -> Result<()> {
+    let (target, optional) = match want {
+        Type::Optional(present) => (&**present, true),
+        other => (other, false),
+    };
+    let fits = match value {
+        Value::None => optional || *target == Type::None,
+        Value::Int(_) => *target == Type::Int,
+        Value::Float(_) => *target == Type::Float,
+        Value::Bool(_) => *target == Type::Bool,
+        Value::Str(_) => *target == Type::Str,
+        Value::Bytes(_) => *target == Type::Bytes,
+        _ => false,
+    };
+    if fits {
+        return Ok(());
+    }
+    let shown = match target {
+        Type::None => "NoneType".to_string(),
+        other => other.to_string(),
+    };
+    let shown = match optional {
+        true => format!("{shown} | None"),
+        false => shown,
+    };
+    Err(rt_err(span, dyn_mismatch(&shown, value.type_name())))
 }
 
 /// Builds a runtime diagnostic.
@@ -809,7 +840,18 @@ impl<'m> Interp<'m, '_> {
             .ok_or_else(|| rt_err(span, format!("NameError: name '{name}' is not defined")))
     }
 
+    /// The value of `e`, checked where a written type converts a `dyn`
+    /// (D281).
+    #[inline]
     fn eval(&mut self, e: &'m Expr) -> Exec<'m, Value<'m>> {
+        let value = self.eval_node(e)?;
+        if let Some(want) = self.types.dyn_check(e.span) {
+            holds(&value, want, e.span)?;
+        }
+        Ok(value)
+    }
+
+    fn eval_node(&mut self, e: &'m Expr) -> Exec<'m, Value<'m>> {
         match &e.kind {
             ExprKind::Name(name) => Ok(self.lookup(name, e.span)?),
             ExprKind::Int(i) => Ok(Value::Int(*i)),

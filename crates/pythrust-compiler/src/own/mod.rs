@@ -413,6 +413,7 @@ fn source_in(program: &Program, ty: Ty, open: &mut Vec<Ty>) -> Type {
         Ty::Str => Type::Str,
         Ty::Range => Type::Range,
         Ty::Exc => Type::Exception,
+        Ty::Dyn => Type::Dyn,
         Ty::Bytes => Type::Bytes,
         Ty::Pattern => Type::Pattern,
         Ty::Match => Type::Match,

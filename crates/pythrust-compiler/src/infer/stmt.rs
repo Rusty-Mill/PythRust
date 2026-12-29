@@ -37,10 +37,16 @@ impl Checker {
     pub(super) fn stmt(&mut self, stmt: &Stmt) -> Result<()> {
         match &stmt.kind {
             StmtKind::Assign { target, value } => {
-                let t = match self.declared(target) {
-                    Some(current) => self.checked(value, &current)?,
+                let declared = self.declared(target);
+                let t = match &declared {
+                    Some(current) => self.checked(value, current)?,
                     None => self.expr(value)?,
                 };
+                if let (TargetKind::Name(name), Some(current)) = (&target.kind, &declared) {
+                    if self.is_written(name) && self.converts(value.span, current, &t)? {
+                        return Ok(());
+                    }
+                }
                 self.bind(target, &t)
             }
             StmtKind::AnnAssign {
@@ -50,12 +56,10 @@ impl Checker {
             } => {
                 let declared = self.annotation(annotation)?;
                 let t = self.checked(value, &declared)?;
-                self.expect(
-                    value.span,
-                    &declared,
-                    &t,
-                    "value does not match its annotation",
-                )?;
+                if !self.converts(value.span, &declared, &t)? {
+                    let what = "value does not match its annotation";
+                    self.expect(value.span, &declared, &t, what)?;
+                }
                 self.bind_name(&target.name, target.span, &declared)
             }
             StmtKind::AugAssign { target, op, value } => {
@@ -305,10 +309,13 @@ impl Checker {
         let Some(expected) = self.frame.ret.clone() else {
             return Err(error(span, "`return` outside a function".to_string()));
         };
-        let found = match value {
-            Some(e) => self.checked(e, &expected)?,
-            None => Type::None,
+        let Some(e) = value else {
+            return self.expect(span, &expected, &Type::None, "return type mismatch");
         };
+        let found = self.checked(e, &expected)?;
+        if self.frame.ret_written && self.converts(e.span, &expected, &found)? {
+            return Ok(());
+        }
         self.expect(span, &expected, &found, "return type mismatch")
     }
 
@@ -333,6 +340,14 @@ impl Checker {
                     .zip(&elems)
                     .try_for_each(|(item, elem)| self.bind(item, elem))
             }
+        }
+    }
+
+    /// Whether an annotation types the variable `name` here.
+    fn is_written(&self, name: &str) -> bool {
+        match self.frame.locals.contains_key(name) {
+            true => self.frame.written.contains(name),
+            false => self.written_globals.contains(name),
         }
     }
 

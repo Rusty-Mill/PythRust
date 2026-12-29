@@ -14,7 +14,20 @@ use super::vars::runtime;
 use super::{internal, unsupported, FnBuilder};
 
 impl<'a> FnBuilder<'_, 'a> {
+    /// The value of `e`, taken out of its `dyn` box where a written type
+    /// converts it (D281).
     pub(super) fn expr(&mut self, e: &Expr) -> Result<Operand> {
+        let value = self.expr_node(e)?;
+        match self.cx.types.dyn_check(e.span) {
+            Some(want) if self.ty(value) == Ty::Dyn => {
+                let want = self.concrete(want, e.span)?;
+                Ok(self.unboxed(value, want, e.span))
+            }
+            _ => Ok(value),
+        }
+    }
+
+    fn expr_node(&mut self, e: &Expr) -> Result<Operand> {
         match &e.kind {
             ExprKind::Int(n) => Ok(Operand::Int(*n)),
             ExprKind::Bool(b) => Ok(Operand::Bool(*b)),
@@ -587,7 +600,8 @@ impl<'a> FnBuilder<'_, 'a> {
             | Ty::Future
             | Ty::Results
             | Ty::Record(_)
-            | Ty::Obj(_) => Operand::Bool(true),
+            | Ty::Obj(_)
+            | Ty::Dyn => Operand::Bool(true),
             Ty::Bytes
             | Ty::Str
             | Ty::List(_)
@@ -1473,6 +1487,7 @@ fn type_name(ty: Ty) -> &'static str {
         Ty::View(_) => "dict view",
         Ty::Fn(_) => "function",
         Ty::Bytes => "bytes",
+        Ty::Dyn => "dyn",
         Ty::Pattern => "re.Pattern",
         Ty::Match => "re.Match",
         Ty::File(kind) => kind.qualified(),
