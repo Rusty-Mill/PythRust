@@ -335,6 +335,13 @@ pub fn check_uses(module: &Module) -> Result<()> {
             _ => local(e),
         };
         all.extend(scope::exprs(&f.body).into_iter().map(|e| (e, hidden(e))));
+        // A default runs where the `def` stands, in module scope.
+        let defaults = f.params.iter().filter_map(|p| p.default.as_ref());
+        for d in defaults {
+            let mut parts = Vec::new();
+            scope::subexprs(d, &mut parts);
+            all.extend(parts.into_iter().map(|e| (e, false)));
+        }
     }
     let all: Vec<&Expr> = all
         .into_iter()

@@ -157,12 +157,23 @@ fn implied(f: &FuncDef, methods: &BTreeSet<String>, types: &Types) -> Vec<(Strin
         }
     }
     out.extend(
-        scope::name_uses(f)
+        body_uses(f)
             .into_iter()
             .map(|(n, span)| (format!("{n}.__init__"), span)),
     );
     out.retain(|(m, _)| methods.contains(m));
     out
+}
+
+/// The names `f`'s body reads: its defaults ran where the `def` stands,
+/// not when a task calls it.
+fn body_uses(f: &FuncDef) -> Vec<(String, Span)> {
+    let mut bare = f.clone();
+    bare.params.iter_mut().for_each(|p| p.default = None);
+    scope::name_uses(&bare)
+        .into_iter()
+        .map(|(n, s)| (n.to_string(), s))
+        .collect()
 }
 
 /// Whether `func` names a builtin that renders its arguments.
@@ -195,11 +206,7 @@ fn in_tasks(
         else {
             continue;
         };
-        todo.extend(
-            scope::name_uses(f)
-                .into_iter()
-                .map(|(n, s)| (n.to_string(), s)),
-        );
+        todo.extend(body_uses(f));
         todo.extend(implied(f, methods, types));
     }
     Ok(())

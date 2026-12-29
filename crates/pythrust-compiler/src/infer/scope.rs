@@ -309,7 +309,7 @@ pub(crate) fn tree(e: &Expr) -> Vec<&Expr> {
     out
 }
 
-fn subexprs<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+pub(crate) fn subexprs<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
     out.push(e);
     let parts: Vec<&Expr> = match &e.kind {
         ExprKind::Tuple(items) | ExprKind::List(items) | ExprKind::Set(items) => {

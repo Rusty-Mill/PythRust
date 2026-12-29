@@ -1,0 +1,17 @@
+# deviation: D269: a keyword call of a cached function in a parameter default; CPython runs it.
+# expect-error: call a cached function with positional arguments
+# expect-exit: 1
+from functools import cache
+
+
+@cache
+def add(a: int, b: int) -> int:
+    print("add", a, b)
+    return a + b
+
+
+def g(n: int = add(a=1, b=2)) -> int:
+    return n
+
+
+print(g())
