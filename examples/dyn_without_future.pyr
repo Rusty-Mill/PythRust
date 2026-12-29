@@ -1,0 +1,3 @@
+# deviation: `dyn` needs no import here; CPython raises NameError (D279).
+v: dyn = "ok"
+print(v)

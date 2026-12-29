@@ -1,0 +1,18 @@
+# deviation: a `dyn` only holds, prints and converts so far (grammar.md, `dyn`); CPython runs this.
+# expect-error: a `dyn` is not shared between tasks
+# expect-exit: 1
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+
+
+def f(v: dyn) -> None:
+    print(v)
+
+
+def run() -> None:
+    with ThreadPoolExecutor() as ex:
+        ex.submit(f, 1).result()
+
+
+run()

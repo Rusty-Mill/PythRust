@@ -385,7 +385,52 @@ fn need_types(need: &Need) -> Vec<&Type> {
     }
 }
 
+/// The operation `need` does on a `dyn`, which a plain box has none of
+/// but printing and storing (D280).
+fn on_dyn(s: &Subst, need: &Need) -> Option<String> {
+    let dynamic = |t: &Type| s.resolve(t) == Type::Dyn;
+    let symbol = |op| format!("`{}` on", op_symbol(op));
+    let found = match need {
+        Need::Binary(b) => (dynamic(&b.left) || dynamic(&b.right)).then(|| symbol(b.op)),
+        Need::Negate { operand, .. } => dynamic(operand).then(|| "`-` on".to_string()),
+        Need::Equal { left, right } => {
+            (dynamic(left) || dynamic(right)).then(|| "comparing".to_string())
+        }
+        Need::Order { left, right } => {
+            (dynamic(left) || dynamic(right)).then(|| "ordering".to_string())
+        }
+        Need::Len(t) => dynamic(t).then(|| "`len` of".to_string()),
+        Need::Iter { iterable, .. } | Need::Loop { iterable, .. } => {
+            dynamic(iterable).then(|| "iterating".to_string())
+        }
+        Need::Index { value, index, .. } => {
+            (dynamic(value) || dynamic(index)).then(|| "indexing with".to_string())
+        }
+        Need::Slice { value, .. } => dynamic(value).then(|| "slicing".to_string()),
+        Need::SliceBound(t) => dynamic(t).then(|| "slicing with".to_string()),
+        Need::Unpack { value, .. } => dynamic(value).then(|| "unpacking".to_string()),
+        Need::Format { value, .. } => dynamic(value).then(|| "formatting".to_string()),
+        Need::ExitArg(t) => dynamic(t).then(|| "exiting with".to_string()),
+        Need::Numeric { func, arg, .. } => dynamic(arg).then(|| format!("`{func}` of")),
+        Need::ToNumber { func, arg } => dynamic(arg).then(|| format!("`{func}` of")),
+        Need::Method { name, receiver, .. } => dynamic(receiver).then(|| format!("`.{name}` on")),
+        Need::ToList { arg, .. } => dynamic(arg).then(|| "`list` of".to_string()),
+        Need::Key { index, .. } => dynamic(index).then(|| "a dict key from".to_string()),
+        Need::Hashable(t) => dynamic(t).then(|| "hashing".to_string()),
+        _ => None,
+    };
+    found
+}
+
+/// Why `what` a `dyn` is refused.
+pub(super) fn unsupported_dyn(what: &str) -> String {
+    format!("{what} a `dyn` is not supported yet; write its type first, as in `n: int = x`")
+}
+
 fn step(s: &mut Subst, records: &HashMap<String, Record>, c: &Constraint) -> Result<Step> {
+    if let Some(what) = on_dyn(s, &c.need) {
+        return Err(error(c, unsupported_dyn(&what)));
+    }
     match &c.need {
         Need::Binary(b) => binary(s, c, b),
         Need::Negate { operand, out } => negate(s, c, operand, out),
@@ -837,6 +882,7 @@ fn comparable(s: &Subst, c: &Constraint, t: &Type) -> Result<Step> {
         return Ok(Step::Waiting);
     };
     let parts = match t {
+        Type::Dyn => return Err(error(c, unsupported_dyn("comparing"))),
         Type::View(..) => {
             let msg = format!(
                 "{} cannot be compared; compare lists instead, as in `list(d.keys())`",
@@ -1224,12 +1270,13 @@ fn probe(s: &mut Subst, container: &Type, item: &Type) -> Result<Step> {
 fn or_none(s: &mut Subst, c: &Constraint, value: &Type, out: &Type) -> Result<Step> {
     let Some(t) = known(s, value) else {
         return match known(s, out) {
-            None | Some(Type::None | Type::Optional(_)) => Ok(Step::Waiting),
+            None | Some(Type::None | Type::Optional(_) | Type::Dyn) => Ok(Step::Waiting),
             Some(other) => Err(error(c, may_be_none(s, &other))),
         };
     };
     let result = match t {
-        Type::None | Type::Optional(_) => t,
+        // A `dyn` already holds None.
+        Type::None | Type::Optional(_) | Type::Dyn => t,
         present => Type::Optional(Box::new(present)),
     };
     expect(s, c, out, &result)?;
@@ -1391,6 +1438,9 @@ pub(super) fn mismatch(s: &Subst, clash: Clash, expected: &Type, found: &Type) -
         (Clash::Mismatch, Type::Func(want, _), Type::Func(got, _)) if want.len() != got.len() => {
             let (n, m) = (parameters(want.len()), parameters(got.len()));
             format!("expected {e}, a function of {n}, found a function of {m}")
+        }
+        (Clash::Mismatch, _, Type::Dyn) => {
+            format!("expected {e}, found dyn; write its type first, as in `n: int = x`")
         }
         (Clash::Mismatch, ..) => format!("expected {e}, found {f}"),
         (Clash::Infinite, ..) => format!("{f} would have to contain itself ({e})"),

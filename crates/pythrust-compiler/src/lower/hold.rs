@@ -132,6 +132,7 @@ fn runs_unseen(value: &Rvalue) -> bool {
         | Rvalue::Field(..)
         | Rvalue::Global(_)
         | Rvalue::Wrap(_)
+        | Rvalue::Box(_)
         | Rvalue::Unwrap(_)
         | Rvalue::IsNone(_)
         | Rvalue::Float(..)

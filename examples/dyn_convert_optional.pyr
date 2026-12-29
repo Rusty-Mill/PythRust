@@ -1,0 +1,11 @@
+# deviation: CPython does not check a `dyn` converted to `T | None` (D281).
+# expect-exit: 1
+from __future__ import annotations
+
+
+def text(v: dyn) -> str | None:
+    return v
+
+
+print(text("a"), text(None))
+print(text(2.5))

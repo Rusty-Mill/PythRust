@@ -19,6 +19,12 @@ impl FnBuilder<'_, '_> {
         if ty == want {
             return v;
         }
+        if want == Ty::Dyn {
+            return self.boxed(v, span);
+        }
+        if ty == Ty::Dyn {
+            return self.unboxed(v, want, span);
+        }
         match (ty, want) {
             (Ty::None, Ty::Opt(_)) => self.temp(want, Rvalue::Wrap(v), span),
             (_, Ty::Opt(_)) => {
@@ -67,6 +73,10 @@ impl FnBuilder<'_, '_> {
     /// `t`: `have`, with optionals added where `t` declares them. The
     /// callee's type variables take what `have` holds there.
     pub(super) fn shape(&mut self, t: &Type, have: Ty, span: Span) -> Result<Ty> {
+        // A written type converts a `dyn` (D281); a `dyn` boxes a value.
+        if *t == Type::Dyn || (have == Ty::Dyn && !matches!(t, Type::Var(_))) {
+            return self.concrete(t, span);
+        }
         match t {
             Type::Optional(_) if have == Ty::None => self
                 .concrete(t, span)

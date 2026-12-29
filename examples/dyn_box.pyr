@@ -1,0 +1,84 @@
+# `dyn` (M6e-2): a box of an int, float, bool, None, str or bytes that is
+# stored, passed, returned and printed, and converts back where a type is
+# written (D280, D281).
+from __future__ import annotations
+
+import sys
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Row:
+    key: str
+    value: dyn
+
+
+def show(v: dyn) -> None:
+    print("v =", v)
+
+
+def half(n: int) -> int:
+    return n // 2
+
+
+def second(xs: list[dyn]) -> str:
+    return xs[1]
+
+
+def same(x):
+    return x
+
+
+def maybe(v: dyn) -> int | None:
+    return v
+
+
+xs: list[dyn] = [1, "naïve ✓", None, 2.5, True]
+print(xs)
+for x in xs:
+    show(x)
+n: int = xs[0]
+s: str = xs[1]
+f: float = xs[3]
+b: bool = xs[4]
+print(n + 1, s.upper(), f * 2, not b, half(xs[0]), second(xs))
+o: int | None = xs[2]
+print(o is None, maybe(xs[0]), maybe(xs[2]))
+w: str | None = xs[1]
+print(w)
+
+
+t: tuple[dyn, int] = ("k", 2)
+print(t)
+z: dyn = n
+print(z)
+z = s
+print(z, Row("k", 7), Row(s, s))
+p: int | None = None
+q: dyn = p
+print(q)
+p = 5
+q = p
+back: int = q
+print(q, back + 1)
+print(same(xs[1]), same(1))
+
+
+def closed() -> None:
+    held: dyn = "cell"
+
+    def read() -> None:
+        print(held)
+
+    read()
+
+
+closed()
+
+
+# `bytes` cross the box too: this file, read back.
+with open(sys.argv[0], "rb") as source:
+    data = source.read()
+blob: list[dyn] = [data]
+again: bytes = blob[0]
+print(again == data, len(again) > 0)

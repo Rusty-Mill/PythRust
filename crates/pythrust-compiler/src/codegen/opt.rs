@@ -7,7 +7,7 @@ use cranelift_codegen::ir::{InstBuilder, Value};
 use super::seq::descriptor;
 use super::{backend, rc_inc, FnGen, Rt};
 use crate::diag::Result;
-use crate::ir::{Compound, LocalId, Operand, Ty};
+use crate::ir::{dyn_tag, Compound, LocalId, Operand, Ty};
 use crate::span::Span;
 
 impl FnGen<'_, '_, '_> {
@@ -40,6 +40,24 @@ impl FnGen<'_, '_, '_> {
                 Ok(cell)
             }
         }
+    }
+
+    /// A `dyn` box of `v`: a sequence of the value and its tag, whose
+    /// descriptor is `a` and the value's type.
+    pub(super) fn boxed(&mut self, v: Operand) -> Result<Value> {
+        let ty = self.func.ty(v);
+        let tag = dyn_tag(ty).ok_or_else(|| backend("a `dyn` of another type".to_string()))?;
+        let mut text = String::from("a");
+        descriptor(self.types, ty, &mut text)?;
+        let (desc, len) = self.data(text)?;
+        let int = cranelift_codegen::ir::types::I64;
+        let two = self.b.ins().iconst(int, 2);
+        let cell = self.call_rt_value(Rt::SeqNew, &[desc, len, two])?;
+        let slot = self.slot(v);
+        self.call_rt(Rt::SeqPush, &[cell, slot]);
+        let tag = self.b.ins().iconst(int, tag);
+        self.call_rt(Rt::SeqPush, &[cell, tag]);
+        Ok(cell)
     }
 
     /// The present value of optional `v`, not null, into `dest`: a new

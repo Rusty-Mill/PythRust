@@ -3,8 +3,8 @@
 //! calls only tempered functions and builtins. Checked after inference,
 //! so a missing annotation can suggest the type that was inferred.
 //!
-//! D1's "no `dyn`" holds trivially until `dyn` lands with the Python
-//! bridge: inference rejects it as an unknown type everywhere today.
+//! D1's "no `dyn`" is checked with the other `dyn` rules
+//! ([`super::dynamic`]).
 
 use std::collections::HashMap;
 
@@ -97,7 +97,8 @@ fn spellable(t: &Type) -> bool {
         | Type::Bytes
         | Type::Pattern
         | Type::Match
-        | Type::Record(_) => true,
+        | Type::Record(_)
+        | Type::Dyn => true,
     }
 }
 

@@ -4,7 +4,7 @@ Python's surface, Rust's guarantees. Code starts loose (inferred, Python-feeling
 
 **Status** (main `7a9935c`, 2026-12-28): the interpreter, checker and syntax (M0–M3), the native backend (M4), tempering and ownership (M5), and M6a–M6d (stdlib, Rust bindings, tasks with `pause`, the manifest/lockfile tool) are implemented. So are the later steps: string methods and builtins, comprehensions and reducer generator expressions, multi-file modules, frozen records, mutable and plain classes (with a cycle collector and `with` on objects), user exceptions, `key=`, function values, lambdas, closures and `@staticmethod`.
 
-Not built: the Python bridge and `dyn` (M6e, [designed](docs/research/python-bridge.md)), `shared[T]` and channels (parked), `@property` and `@functools.cache`, inheritance between non-exception classes, generators, and module- or project-wide tempering. The standard library is a small subset (`sys`, `os`, `hashlib`, `csv`, `re`, `concurrent.futures`, parts of `collections` and `dataclasses`).
+Not built: the Python bridge past its `dyn` type (M6e, [designed](docs/research/python-bridge.md)), `shared[T]` and channels (parked), `@property` and `@functools.cache`, inheritance between non-exception classes, generators, and module- or project-wide tempering. The standard library is a small subset (`sys`, `os`, `hashlib`, `csv`, `re`, `concurrent.futures`, parts of `collections` and `dataclasses`).
 
 CI targets x86-64 and AArch64 on Linux and Windows (MSVC); macOS is not a target. See the [roadmap](docs/roadmap.md) for what is left, [native.md](docs/native.md#known-gaps) for backend gaps, and the [canonical list](docs/grammar.md#deviations-from-python) of CPython differences.
 

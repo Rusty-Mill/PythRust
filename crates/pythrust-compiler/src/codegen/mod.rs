@@ -854,7 +854,8 @@ impl<'r> Codegen<'r> {
             | Ty::Future
             | Ty::Results
             | Ty::Held(_)
-            | Ty::Fn(_) => self.ptr,
+            | Ty::Fn(_)
+            | Ty::Dyn => self.ptr,
         }
     }
 
@@ -1273,7 +1274,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             | Ty::Dict(_)
             | Ty::Set(_)
             | Ty::View(_) => Rt::WriteSeq,
-            Ty::Obj(_) => Rt::WriteSeq,
+            Ty::Obj(_) | Ty::Dyn => Rt::WriteSeq,
             Ty::Bytes | Ty::File(_) | Ty::Pattern | Ty::Match => Rt::WriteObj,
             Ty::Fn(_) => return Err(backend("printing a function value".to_string())),
             Ty::Exec | Ty::Future | Ty::Results | Ty::Held(_) => {
@@ -1465,6 +1466,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
                 }
             },
             Rvalue::Wrap(op) => self.wrap(*op, self.func.locals[dest.0]),
+            Rvalue::Box(op) => self.boxed(*op),
             Rvalue::Unwrap(op) => self.unwrap(*op, dest),
             Rvalue::IsNone(op) => {
                 let v = self.operand(*op);
@@ -1548,6 +1550,9 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             | Ty::Set(_)
             | Ty::View(_) => Rt::StrFromSeq,
             Ty::Bytes | Ty::File(_) | Ty::Pattern | Ty::Match => Rt::ObjStr,
+            // Lowering takes a `str` out of its box first, so this is
+            // the `repr` of anything else, which is its `str`.
+            Ty::Dyn => Rt::StrFromSeq,
             Ty::Exc => Rt::ExcStr,
             Ty::Obj(_) => Rt::StrFromSeq,
             Ty::Fn(_) => return Err(backend("`str` of a function value".to_string())),

@@ -270,6 +270,7 @@ impl FnBuilder<'_, '_> {
         v: Operand,
         span: Span,
     ) -> Result<()> {
+        let v = self.fit(v, ty, span);
         let v = self.expect(v, ty, span)?;
         self.move_into(dest, v, span);
         Ok(())

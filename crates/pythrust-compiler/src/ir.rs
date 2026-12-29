@@ -132,6 +132,34 @@ pub enum Ty {
     /// instance and its captures, a counted `F` object (step 6-3c, D223);
     /// `types[id]` is a [`Compound::Fn`].
     Fn(TypeId),
+    /// A `dyn` (D280): an immutable, reference-counted box of a value and
+    /// its [`dyn_tag`], whose own descriptor says what it holds.
+    Dyn,
+}
+
+/// The tag a box holding a value of `ty` carries, `None` for a type no
+/// `dyn` holds.
+pub fn dyn_tag(ty: Ty) -> Option<i64> {
+    DYN_TYPES
+        .iter()
+        .position(|(t, _)| *t == ty)
+        .and_then(|at| i64::try_from(at).ok())
+}
+
+/// What a `dyn` holds, by tag, with Python's name for each.
+pub const DYN_TYPES: [(Ty, &str); 6] = [
+    (Ty::Int, "int"),
+    (Ty::Float, "float"),
+    (Ty::Bool, "bool"),
+    (Ty::None, "NoneType"),
+    (Ty::Str, "str"),
+    (Ty::Bytes, "bytes"),
+];
+
+/// The fault a `dyn` of the wrong type stops with (D277), in `run` and
+/// `build` alike: the wanted type and what the box holds.
+pub fn dyn_mismatch(want: &str, got: &str) -> String {
+    format!("TypeError: expected {want}, got {got} from a `dyn`")
 }
 
 impl Ty {
@@ -159,6 +187,7 @@ impl Ty {
                 | Ty::Results
                 | Ty::Held(_)
                 | Ty::Fn(_)
+                | Ty::Dyn
         )
     }
 }
@@ -485,6 +514,10 @@ pub enum Rvalue {
     /// A value of an optional's present type, or `None`, as that
     /// optional (the destination's type).
     Wrap(Operand),
+    /// A new [`Ty::Dyn`] box of a value of a [`DYN_TYPES`] type, taking a
+    /// reference to it. [`Rvalue::Field`] reads a box back: 0 the value,
+    /// which lowering types by the tag it tested, 1 the tag.
+    Box(Operand),
     /// An optional's present value; lowering proved it is not `None`.
     Unwrap(Operand),
     /// Whether an optional is `None`: a `Bool`.
@@ -764,6 +797,7 @@ impl Rvalue {
             | Rvalue::View(a)
             | Rvalue::Field(a, _)
             | Rvalue::Wrap(a)
+            | Rvalue::Box(a)
             | Rvalue::Unwrap(a)
             | Rvalue::IsNone(a)
             | Rvalue::ToFloat(a)
