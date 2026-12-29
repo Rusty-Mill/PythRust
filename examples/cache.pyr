@@ -34,6 +34,13 @@ temper def shout(s: str) -> str:
 
 
 @cache
+temper def depth(s: str, n: int) -> int:
+    if n == 0:
+        return len(s)
+    return depth(s, n - 1) + 1
+
+
+@cache
 temper def strict(n: int) -> int raises ValueError:
     print("strict", n)
     if n < 0:
@@ -102,3 +109,4 @@ try:
     user(-2)
 except ValueError as e:
     print("user", e)
+print(depth("abc", 3), depth("abc", 3))

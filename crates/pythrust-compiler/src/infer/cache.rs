@@ -7,7 +7,7 @@
 //! A function a task runs, or reaches by name, never calls a cached
 //! one: its table is shared mutable state no task rule guards.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::scope;
 use super::{error, Type, Types};
@@ -189,7 +189,7 @@ fn renders(func: &crate::ast::Expr, own: &HashMap<&str, &FuncDef>) -> bool {
 }
 
 /// The names an executor's `submit` or `map` call hands to a task: every
-/// name in its arguments, so a function passed on as a value (`job(g, 1)`)
+/// name in its arguments but a callee, so a function passed on as a value (`job(g, 1)`)
 /// is reached too. Only a receiver typed as an executor starts a task.
 fn started(e: &Expr, types: &Types) -> Vec<(String, Span)> {
     let ExprKind::Call { func, args } = &e.kind else {
@@ -205,8 +205,18 @@ fn started(e: &Expr, types: &Types) -> Vec<(String, Span)> {
     let mut parts = Vec::new();
     args.iter()
         .for_each(|a| scope::subexprs(&a.value, &mut parts));
+    // A callee in an argument runs here, in the submitter: only the value
+    // it returns reaches the task.
+    let callees: HashSet<Span> = parts
+        .iter()
+        .filter_map(|p| match &p.kind {
+            ExprKind::Call { func, .. } => Some(func.span),
+            _ => None,
+        })
+        .collect();
     parts
         .into_iter()
+        .filter(|p| !callees.contains(&p.span))
         .filter_map(|p| match &p.kind {
             ExprKind::Name(n) => Some((n.clone(), e.span)),
             _ => None,

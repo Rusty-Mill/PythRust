@@ -298,13 +298,18 @@ fn split(def: FuncDef) -> (FuncDef, FuncDef) {
     let wrapper = FuncDef {
         mode: def.mode,
         name: def.name.clone(),
-        params,
+        params: params.clone(),
         returns: def.returns.clone(),
         raises: def.raises.clone(),
         body,
         span: def.span,
     };
+    // The body's recursive calls reach the wrapper, which owns a `str` key:
+    // the body owns it too, so it may pass it on.
     let mut hidden = def;
+    for (h, w) in hidden.params.iter_mut().zip(&params) {
+        h.mode = w.mode;
+    }
     hidden.name.name = cache_body(&hidden.name.name);
     (hidden, wrapper)
 }
