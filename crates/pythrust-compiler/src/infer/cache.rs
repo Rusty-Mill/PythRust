@@ -255,6 +255,12 @@ fn rendered(t: &Type, repr: bool, methods: &BTreeSet<String>, shown: &Shown) -> 
     let mut out = Vec::new();
     match t {
         Type::Optional(i) => return rendered(i, repr, methods, shown),
+        // A type no call site fixes here (a generic helper's parameter, a
+        // `dyn`) may be any record: every rendering method is an edge.
+        Type::Var(_) | Type::Dyn => {
+            let ends = |m: &&String| m.ends_with(".__repr__") || (!repr && m.ends_with(".__str__"));
+            return methods.iter().filter(ends).cloned().collect();
+        }
         Type::Record(r) => {
             let text = method_name(r, "__str__");
             match !repr && methods.contains(&text) {
