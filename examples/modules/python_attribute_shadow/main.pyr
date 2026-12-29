@@ -1,5 +1,5 @@
 # expect-exit: 1
-# deviation: a stubbed submodule a package attribute hides is refused (D295); CPython binds the attribute
+# deviation: a stubbed submodule a package attribute hides stops the program (D295); CPython binds the attribute
 from p import s
 
 print(s.f())

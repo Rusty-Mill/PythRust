@@ -134,7 +134,8 @@ class Helper:
             if name.endswith("?"):
                 name, missing = name[:-1], object()
                 held = getattr(value, name, missing)
-                if held is not missing and held is not sys.modules.get(f"{module}.{name}"):
+                loaded = sys.modules.get(f"{module}.{name}", missing)
+                if held is not missing and held is not loaded:
                     raise ImportError(
                         f"`{module}.{name}` is an attribute of `{module}`, not its "
                         "submodule, so its stub cannot apply"

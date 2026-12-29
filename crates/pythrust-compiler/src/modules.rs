@@ -176,6 +176,7 @@ impl Loader<'_> {
             return Ok(false);
         }
         let holds_python = listing(&dir)?.iter().any(|n| n.ends_with(".py"));
+
         Ok(holds_python && only_stubs(&dir)?)
     }
 
@@ -280,9 +281,17 @@ impl Loader<'_> {
         let mut dir = self.root.to_path_buf();
         let (last, packages) = parts.split_last().ok_or("an empty module path")?;
         // A Python package: only its stubbed modules are Pythrust's.
-        let top = dir.join(format!("{first}.pyr"));
-        if self.python_package(&parts[..1])? && (!top.is_file() || stub_file(&top)?) {
-            let stub = dir.join(format!("{}.pyr", path_of(parts)));
+        // Inside a Python package, only its stubbed modules are Pythrust's.
+        for i in 0..parts.len() {
+            let prefix = &parts[..=i];
+            let own = self.root.join(format!("{}.pyr", path_of(prefix)));
+            if own.is_file() && !stub_file(&own)? {
+                break;
+            }
+            if !self.python_package(prefix)? {
+                continue;
+            }
+            let stub = self.root.join(format!("{}.pyr", path_of(parts)));
             return Ok(match stub.is_file() {
                 true => Found::Local(stub),
                 false => Found::Foreign,
@@ -392,10 +401,12 @@ fn is_python_stub(tokens: &[Token]) -> bool {
 fn only_stubs(dir: &Path) -> Result<bool, String> {
     for name in listing(dir)? {
         let path = dir.join(&name);
-        let stubs = match path.is_dir() {
-            true => only_stubs(&path)?,
-            false => !name.ends_with(".pyr") || stub_file(&path)?,
-        };
+        // `__init__.pyr` stays D78's error, however it is written.
+        let stubs = name != "__init__.pyr"
+            && match path.is_dir() {
+                true => only_stubs(&path)?,
+                false => !name.ends_with(".pyr") || stub_file(&path)?,
+            };
         if !stubs {
             return Ok(false);
         }

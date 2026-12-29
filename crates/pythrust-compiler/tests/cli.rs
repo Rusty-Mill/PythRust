@@ -1047,6 +1047,38 @@ fn a_python_finalizer_prints_to_stderr() {
     assert_same_built(&tmp, "fin", src, &out);
 }
 
+/// What a package stub or a stubbed module inside one cannot keep is
+/// refused by name (D295, D296).
+#[test]
+fn stubs_in_a_python_package_refuse_what_they_cannot_keep() {
+    let tmp = scratch("stubs_in_a_python_package_refuse_what_they_cannot_keep");
+    fs::create_dir_all(tmp.join("p")).unwrap();
+    fs::write(tmp.join("p/__init__.py"), "").unwrap();
+    fs::write(tmp.join("p/s.py"), "def f() -> int:\n    return 1\n").unwrap();
+    fs::write(tmp.join("p/s.pyr"), "temper def f() -> int: ...\n").unwrap();
+    let both = "import p\nimport p.s\n";
+    for (name, src) in [
+        ("assign", "p = p.other\n"),
+        ("tuple", "a, p = (p, p)\n"),
+        ("loop", "for p in [1]:\n    pass\n"),
+    ] {
+        let out = pythrust("check", &tmp, name, &format!("{both}{src}"));
+        let want = "rebinding it is not supported yet";
+        assert!(text(&out.stderr).contains(want), "{name}: {out:?}");
+    }
+
+    // A `None` attribute hides the submodule as any other does.
+    fs::write(tmp.join("p/__init__.py"), "s = None\n").unwrap();
+    let out = pythrust("run", &tmp, "none", "from p import s\n");
+    let want = "`p.s` is an attribute of `p`";
+    assert!(text(&out.stderr).contains(want), "{out:?}");
+
+    fs::write(tmp.join("p/__init__.pyr"), "temper def g() -> int: ...\n").unwrap();
+    let out = pythrust("check", &tmp, "init", "import p.s\n");
+    let want = "`__init__.pyr` are not supported yet";
+    assert!(text(&out.stderr).contains(want), "{out:?}");
+}
+
 /// Python's `sys.argv` is the program's.
 #[test]
 fn python_sees_the_programs_arguments() {
