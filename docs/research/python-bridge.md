@@ -1,6 +1,6 @@
 # M6e: Python typed bridge
 
-**Status: design note, card #1287. `dyn` (M6e-2) is implemented ([grammar.md](../grammar.md#dyn-m6e-2), D277-D281); Python imports (M6e-3) work in `check` and `run` ([grammar.md](../grammar.md#python-imports-m6e-3)); not yet in `build`.** Settled rows are D243-D246 (`[default]`, revisable) and D253-D254 (`[stated]`, Nano 2026-12-24). Q32 is answered by D284 (`PythonError`); native `build` waits on Q39 ([OPEN_QUESTIONS](../handoff/OPEN_QUESTIONS.md)). The note itself adds no dependency or `unsafe`.
+**Status: design note, card #1287. `dyn` (M6e-2) is implemented ([grammar.md](../grammar.md#dyn-m6e-2), D277-D281); Python imports (M6e-3) work in `check` and `run` ([grammar.md](../grammar.md#python-imports-m6e-3)); not yet in `build`.** Settled rows are D243-D246 (`[default]`, revisable) and D253-D254 (`[stated]`, Nano 2026-12-24). Q32 is answered by D284 (`PythonError`); Q39 is answered by D289 (`[stated]`): native `build` may add `unsafe` exports inside `pythrust-rt`'s audited C ABI surface, with no new dependency. The note itself adds no dependency or `unsafe`.
 
 ## Objective
 
@@ -16,7 +16,7 @@
 
 ## Decided by Nano (2026-12-24)
 
-- **How `run` and `build` reach CPython (Q31, D253): subprocess now, embed later.** Both spawn `python3` with a small fixed helper script and a line protocol; `python3` must be installed. No bridge code and no new `unsafe` in M6e until call cost is measured; D27/D176 are unchanged and `run` and `build` behave alike. D244's crossing contract holds either way. Embedding libpython is a later, separate decision that needs Nano.
+- **How `run` and `build` reach CPython (Q31, D253): subprocess now, embed later.** Both spawn `python3` with a small fixed helper script and a line protocol; `python3` must be installed. No new `unsafe` in M6e until call cost is measured, except the native `build` exports D289 allows; D27/D176 are unchanged and `run` and `build` behave alike. D244's crossing contract holds either way. Embedding libpython is a later, separate decision that needs Nano.
 - **logsum's package (Q30, D254): `python-dateutil`.** Pure Python; parses the messy timestamps logs carry and returns `datetime`, so it exercises `dyn` and a real crossing. #1290's fetch method (pip download with hashes, or a vendored wheel) still needs approval before any new dependency.
 
 ## Obligations for #1289 (Codex review of #196, non-blocking, nothing here changes a decision)
@@ -37,7 +37,7 @@ All four stay, in this order. Each cites this note and changes only where marked
 | Card | Scope | Depends on |
 | --- | --- | --- |
 | #1288 M6e-2 | `dyn` in the front end, interpreter and native build; tempered code still rejects it (D1). Done | none |
-| #1289 M6e-3 | `import` of a Python module, stubs, crossing check, exceptions, the subprocess helper (D253), CI fixtures on the Linux and Windows lanes | none (Q32 working name) |
+| #1289 M6e-3 | `import` of a Python module, stubs, crossing check, exceptions, the subprocess helper (D253), CI fixtures on the Linux and Windows lanes | none |
 | #1290 M6e-4 | `[python]` table and lock sections; the fetch method | approval for the fetch method |
 | #1150 M6e-5 | M6 exit driver: logsum with `python-dateutil`, matched against CPython | all above |
 

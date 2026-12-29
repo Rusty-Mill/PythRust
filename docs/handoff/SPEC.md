@@ -25,7 +25,7 @@ source -> lex -> parse -> infer -> (interp | lower -> ir -> own/rc -> codegen ->
 Modular monolith: `crates/pythrust-compiler` (one module per stage; stages meet only at `span diag token ast exc ir`), `crates/pythrust-rt` (runtime native programs link). Detail: `docs/design.md`, `docs/native.md`, `docs/research/`.
 
 ## State (2026-12-28, main 7a9935c)
-M0–M5, M6a–M6d and post-M6 steps 1–5 are implemented; step 6 (functions as values) is done except its roadmap's unchecked items. M6e is designed (research/python-bridge.md), not built; `shared[T]`/channels remain parked. See [current handoff](../handoff.md#state) and [roadmap](../roadmap.md). Driver apps: fclone-lite (`apps/fclone-lite/`) and logsum (`apps/logsum/`).
+M0–M5, M6a–M6d and post-M6 steps 1–5 are implemented; step 6 (functions as values) is done except its roadmap's unchecked items. M6e (research/python-bridge.md) is partly built: `dyn`, and Python imports in `check` and `run`; native `build` of them is allowed new runtime exports (D289) and not yet built; `shared[T]`/channels remain parked. See [current handoff](../handoff.md#state) and [roadmap](../roadmap.md). Driver apps: fclone-lite (`apps/fclone-lite/`) and logsum (`apps/logsum/`).
 
 ## Acceptance — first slice (for a new thread)
 - [ ] `docs/roadmap.md` item for the thread is checked only with a test that holds it.
