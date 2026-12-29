@@ -66,12 +66,13 @@ pub struct Bridge {
 
 impl Bridge {
     /// Spawns the helper for a program in `dir`, where it finds modules
-    /// first, as `python` finds them beside a script.
-    pub fn start(dir: &str) -> Result<Bridge, String> {
-        let mut child = spawn("python3", dir)
+    /// first, as `python` finds them beside a script. `argv` is what the
+    /// program's own `sys.argv` holds, which Python's holds too.
+    pub fn start(dir: &str, argv: &[String]) -> Result<Bridge, String> {
+        let mut child = spawn("python3", dir, argv)
             // Python's Windows installer names it `python` only.
             .or_else(|e| match cfg!(windows) {
-                true => spawn("python", dir),
+                true => spawn("python", dir, argv),
                 false => Err(e),
             })
             .map_err(|e| format!("a Python import needs `python3`: cannot run it: {e}"))?;
@@ -132,9 +133,10 @@ impl Drop for Bridge {
     }
 }
 
-fn spawn(python: &str, dir: &str) -> std::io::Result<Child> {
+fn spawn(python: &str, dir: &str, argv: &[String]) -> std::io::Result<Child> {
     Command::new(python)
         .args(["-B", "-c", SCRIPT, dir])
+        .args(argv)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -341,7 +343,7 @@ mod tests {
     /// already (the conformance oracle).
     #[test]
     fn the_helper_answers_calls_and_keeps_objects() -> Result<(), String> {
-        let mut bridge = Bridge::start(".")?;
+        let mut bridge = Bridge::start(".", &[])?;
         let (_, math) = bridge.ask(&Request::Import("math"))?;
         let Reply::Value(Wire::Handle(math, kind)) = math else {
             return Err(format!("no module: {math:?}"));

@@ -94,6 +94,12 @@ fn module_dir() -> String {
     dir.map_or_else(|| ".".to_string(), |d| d.to_string_lossy().into_owned())
 }
 
+/// The program's arguments, as its `sys.argv` holds them.
+fn argv() -> Vec<String> {
+    let args = std::env::args_os();
+    args.map(|a| a.to_string_lossy().into_owned()).collect()
+}
+
 /// Closes the helper at exit, waiting for it, as `run` does.
 fn shut_down() {
     // Held by a task mid-request: leaving it closes its pipe anyway.
@@ -109,7 +115,7 @@ fn ask(request: &Request<'_>, site: Site) -> Reply {
         let mut slot = helper();
         match slot.as_mut() {
             Some(bridge) => bridge.ask(request),
-            None => Bridge::start(&module_dir()).and_then(|bridge| {
+            None => Bridge::start(&module_dir(), &argv()).and_then(|bridge| {
                 crate::at_exit(shut_down);
                 slot.insert(bridge).ask(request)
             }),

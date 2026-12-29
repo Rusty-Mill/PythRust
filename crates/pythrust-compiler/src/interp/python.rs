@@ -146,7 +146,7 @@ impl<'m> Interp<'m, '_> {
             Some(dir) if !dir.as_os_str().is_empty() => dir.to_string_lossy().into_owned(),
             _ => ".".to_string(),
         };
-        let bridge = Bridge::start(&dir).map_err(|m| rt_err(span, m))?;
+        let bridge = Bridge::start(&dir, self.argv).map_err(|m| rt_err(span, m))?;
         let bridge = Rc::new(RefCell::new(bridge));
         self.python = Some(Rc::clone(&bridge));
         Ok(bridge)

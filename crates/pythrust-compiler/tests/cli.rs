@@ -1022,6 +1022,54 @@ fn assert_same_built(dir: &Path, name: &str, src: &str, ran: &Output) {
     assert_eq!(text(&out.stderr), text(&ran.stderr), "{out:?}");
 }
 
+/// A finalizer's print goes to stderr, released or held to the end (D292).
+#[test]
+fn a_python_finalizer_prints_to_stderr() {
+    let tmp = scratch("a_python_finalizer_prints_to_stderr");
+    let module = concat!(
+        "class Made:\n",
+        "    def __init__(self, name):\n",
+        "        self.name = name\n",
+        "    def __del__(self):\n",
+        "        print('released', self.name)\n",
+        "def make(name):\n",
+        "    return Made(name)\n",
+    );
+    fs::write(tmp.join("made.py"), module).unwrap();
+    let src = "import made\nheld = made.make('held')\nmade.make('temp')\nprint('after')\n";
+
+    let out = pythrust("run", &tmp, "fin", src);
+    assert_eq!(text(&out.stdout), "after\n", "{out:?}");
+    for name in ["released temp", "released held"] {
+        assert!(text(&out.stderr).contains(name), "{out:?}");
+    }
+
+    assert_same_built(&tmp, "fin", src, &out);
+}
+
+/// Python's `sys.argv` is the program's.
+#[test]
+fn python_sees_the_programs_arguments() {
+    let tmp = scratch("python_sees_the_programs_arguments");
+    let module = "import sys\ndef seen():\n    return ','.join(sys.argv[1:])\n";
+    fs::write(tmp.join("args.py"), module).unwrap();
+    let src = "import args\ns: str = args.seen()\nprint(s)\n";
+    let path = source(&tmp, "argv", src);
+    let ran = Command::new(env!("CARGO_BIN_EXE_pythrust"))
+        .arg("run")
+        .arg(&path)
+        .args(["a b", "c"])
+        .output()
+        .unwrap();
+    assert_eq!(text(&ran.stdout), "a b,c\n", "{ran:?}");
+
+    build_runtime(Path::new(env!("CARGO_BIN_EXE_pythrust")));
+    assert!(pythrust("build", &tmp, "argv", src).status.success());
+    let exe = path.with_extension(std::env::consts::EXE_EXTENSION);
+    let out = Command::new(exe).args(["a b", "c"]).output().unwrap();
+    assert_eq!(text(&out.stdout), "a b,c\n", "{out:?}");
+}
+
 /// `from` looks a module's attribute up once, as CPython does.
 #[test]
 fn a_python_from_import_looks_the_name_up_once() {

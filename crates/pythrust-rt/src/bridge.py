@@ -1,5 +1,5 @@
 # The Python bridge's helper (D253). Pythrust spawns it as
-# `python3 -B -c <this file> <program dir>` and speaks length-prefixed
+# `python3 -B -c <this file> <program dir> <sys.argv>...` and speaks length-prefixed
 # binary frames over its stdin and a copy of its stdout; `bridge.rs`
 # describes them. One request is handled at a time (D258).
 import importlib
@@ -205,7 +205,7 @@ def main():
     os.dup2(2, 1)  # writes past `sys.stdout` must not corrupt replies
     sys.stdin = io.StringIO()
     sys.path[0] = sys.argv[1]
-    sys.argv = sys.argv[1:]
+    sys.argv = sys.argv[2:]
     helper = Helper()
     while True:
         length = struct.unpack("<I", read(requests, 4))[0]
@@ -213,6 +213,7 @@ def main():
         op = request.take(1)
         if op == b"R":
             helper.handles.pop(request.number("<Q"), None)
+            sys.stdout.flush()  # a finalizer's print, on stderr (D292)
             continue
         printed = io.StringIO()
         sys.stdout = printed

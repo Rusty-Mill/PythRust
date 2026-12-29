@@ -245,6 +245,7 @@ This is the canonical documented deviations-from-CPython list. Thread E treats t
 - **Python imports (M6e-3, [above](#python-imports-m6e-3)):** `PythonError` is Pythrust's own class, so CPython cannot name it (`modules/python_error`), and CPython neither reads stubs nor checks them.
 - **Python and local import order (D290):** after an import that runs Python, an import in the same file that would first run a local `.pyr` module is "not supported yet"; CPython runs both in import order. Import local modules first (`modules/python_order`, beside `modules/python_package`).
 - **Stubs inside a Python package (D291):** `from p import s` of a stubbed `s`, and a stubbed module of `p` beside an import of `p` without a stub, are "not supported yet".
+- **Python finalizers (D292):** a Python object's `__del__` runs when Pythrust releases the object, or when the helper exits, not at CPython's points, and what it prints goes to the program's stderr.
 - Spaces only: a tab outside a string or comment is an error, not just in indentation.
 - An unknown string escape (`'\q'`) is an error; CPython keeps the backslash and warns.
 - `\N{name}` escapes are not supported.
@@ -414,7 +415,7 @@ D243-D245, D253, D257, D258, D283-D289. Implemented in `check`, `run` and `build
 - **Crossing:** a result that does not match its stub is a fatal fault naming the function and both types, as is an `int` outside 64 bits. No `except` catches it.
 - **Python objects:** a `dyn` may hold one. It can be stored, passed back, returned and printed, and its attributes read and methods called, each giving a `dyn` (D285). Operators, indexing, iteration and keyword arguments are refused. An attribute of a `dyn` holding a scalar is a fatal fault.
 - **Exceptions** (D284): what Python raises is a `PythonError`, whose message is Python's last traceback line. A stub and a `temper def` write `raises PythonError` (or `Exception`); loose code infers it. A stub that declares none and raises is a fatal fault.
-- **How it runs** (D253): one `python3` subprocess per program (`python` on Windows if there is no `python3`), started at the first use, with the program's directory first on `sys.path` (a built program's is its executable's, D288, so its Python modules sit beside it). Python's `print` appears in order with the program's (but not one made by an object's `__str__` or `__repr__`, which is dropped); Python code cannot read the program's standard input.
+- **How it runs** (D253): one `python3` subprocess per program (`python` on Windows if there is no `python3`), started at the first use, with the program's directory first on `sys.path` (a built program's is its executable's, D288, so its Python modules sit beside it). Python's `print` appears in order with the program's (but not one made by an object's `__str__` or `__repr__`, which is dropped); Python code cannot read the program's standard input. A finalizer's print is the exception: it goes to stderr ([deviations](#deviations-from-python)).
 
 ## Open syntax questions (M3 blockers)
 
