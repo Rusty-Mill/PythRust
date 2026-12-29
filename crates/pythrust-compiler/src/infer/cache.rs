@@ -120,7 +120,7 @@ fn records(t: &Type, out: &mut Vec<String>) {
     match t {
         Type::Record(r) => out.push(r.clone()),
         Type::Tuple(items) => items.iter().for_each(|i| records(i, out)),
-        Type::Optional(i) | Type::List(i) | Type::Set(i) => records(i, out),
+        Type::Optional(i) | Type::List(i) | Type::Set(i) | Type::View(_, i) => records(i, out),
         Type::Dict(k, v) => {
             records(k, out);
             records(v, out);
