@@ -10,9 +10,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::scope;
-use super::tasks::task_function;
 use super::{error, Type, Types};
-use crate::ast::{cache_body, method_name, ExprKind, FuncDef, Module, StmtKind, FORMAT};
+use crate::ast::{cache_body, method_name, Expr, ExprKind, FuncDef, Module, StmtKind, FORMAT};
 use crate::diag::Result;
 use crate::span::Span;
 
@@ -189,6 +188,32 @@ fn renders(func: &crate::ast::Expr, own: &HashMap<&str, &FuncDef>) -> bool {
             || n == FORMAT)
 }
 
+/// The names an executor's `submit` or `map` call hands to a task: every
+/// name in its arguments, so a function passed on as a value (`job(g, 1)`)
+/// is reached too. Only a receiver typed as an executor starts a task.
+fn started(e: &Expr, types: &Types) -> Vec<(String, Span)> {
+    let ExprKind::Call { func, args } = &e.kind else {
+        return Vec::new();
+    };
+    let ExprKind::Attr { value, attr } = &func.kind else {
+        return Vec::new();
+    };
+    let executor = matches!(types.at(value.span), Some(Type::Executor));
+    if !executor || !matches!(attr.name.as_str(), "submit" | "map") {
+        return Vec::new();
+    }
+    let mut parts = Vec::new();
+    args.iter()
+        .for_each(|a| scope::subexprs(&a.value, &mut parts));
+    parts
+        .into_iter()
+        .filter_map(|p| match &p.kind {
+            ExprKind::Name(n) => Some((n.clone(), e.span)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// No function a task runs, or reaches by name, calls a cached one.
 fn in_tasks(
     defs: &[&FuncDef],
@@ -198,11 +223,11 @@ fn in_tasks(
 ) -> Result<()> {
     let by_name: HashMap<&str, &FuncDef> =
         defs.iter().map(|f| (f.name.name.as_str(), *f)).collect();
-    let started = defs
+    let mut todo: Vec<(String, Span)> = defs
         .iter()
         .flat_map(|f| scope::exprs(&f.body))
-        .filter_map(|e| task_function(e).map(|n| (n, e.span)));
-    let mut todo: Vec<(String, Span)> = started.map(|(n, s)| (n.to_string(), s)).collect();
+        .flat_map(|e| started(e, types))
+        .collect();
     let mut seen = BTreeSet::new();
     while let Some((name, at)) = todo.pop() {
         if cached.contains(&name) {
