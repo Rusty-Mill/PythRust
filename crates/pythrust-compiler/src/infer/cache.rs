@@ -12,8 +12,9 @@ use std::collections::{BTreeSet, HashMap};
 use super::scope;
 use super::tasks::task_function;
 use super::{error, Type, Types};
-use crate::ast::{cache_body, FuncDef, Module, StmtKind};
+use crate::ast::{cache_body, ExprKind, FuncDef, Module, StmtKind};
 use crate::diag::Result;
+use crate::span::Span;
 
 /// A key of D20: `int`, `str`, `bool`, `None`, tuples and optionals of them.
 fn key_type(t: &Type) -> bool {
@@ -110,27 +111,65 @@ fn check(module: &Module, defs: &[&FuncDef], types: &Types) -> Result<()> {
             return Err(error(span, msg));
         }
     }
-    in_tasks(defs, &cached)
+    in_tasks(defs, &cached, &module.methods())
+}
+
+/// The names `f` may run besides the ones it reads (D269): a method
+/// call `x.m(...)` or a property read `x.m` may run any record's `P.m`,
+/// and naming a class `P` may run its `__init__` and the dunders that
+/// render or enter it. Reaching more than a run does only refuses more.
+fn implied(f: &FuncDef, methods: &BTreeSet<String>) -> Vec<(String, Span)> {
+    let mut out = Vec::new();
+    for e in scope::exprs(&f.body) {
+        let ExprKind::Attr { attr, .. } = &e.kind else {
+            continue;
+        };
+        let suffix = format!(".{}", attr.name);
+        out.extend(
+            methods
+                .iter()
+                .filter(|m| m.ends_with(&suffix))
+                .map(|m| (m.clone(), e.span)),
+        );
+    }
+    for (n, span) in scope::name_uses(f) {
+        let dunders = ["__init__", "__repr__", "__str__", "__enter__", "__exit__"];
+        let own = dunders.iter().map(|d| format!("{n}.{d}"));
+        out.extend(own.filter(|m| methods.contains(m)).map(|m| (m, span)));
+    }
+    out
 }
 
 /// No function a task runs, or reaches by name, calls a cached one.
-fn in_tasks(defs: &[&FuncDef], cached: &BTreeSet<String>) -> Result<()> {
+fn in_tasks(
+    defs: &[&FuncDef],
+    cached: &BTreeSet<String>,
+    methods: &BTreeSet<String>,
+) -> Result<()> {
     let by_name: HashMap<&str, &FuncDef> =
         defs.iter().map(|f| (f.name.name.as_str(), *f)).collect();
     let started = defs
         .iter()
         .flat_map(|f| scope::exprs(&f.body))
         .filter_map(|e| task_function(e).map(|n| (n, e.span)));
-    let mut todo: Vec<(&str, crate::span::Span)> = started.collect();
+    let mut todo: Vec<(String, Span)> = started.map(|(n, s)| (n.to_string(), s)).collect();
     let mut seen = BTreeSet::new();
     while let Some((name, at)) = todo.pop() {
-        if cached.contains(name) {
+        if cached.contains(&name) {
             return Err(error(at, TASK.to_string()));
         }
-        let Some(f) = by_name.get(name).filter(|_| seen.insert(name)) else {
+        let Some(f) = by_name
+            .get(name.as_str())
+            .filter(|_| seen.insert(name.clone()))
+        else {
             continue;
         };
-        todo.extend(scope::name_uses(f));
+        todo.extend(
+            scope::name_uses(f)
+                .into_iter()
+                .map(|(n, s)| (n.to_string(), s)),
+        );
+        todo.extend(implied(f, methods));
     }
     Ok(())
 }

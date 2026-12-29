@@ -218,7 +218,7 @@ fn globals(body: &[Stmt]) -> BTreeSet<String> {
         .into_iter()
         .chain(defs)
         .chain(records(body))
-        .filter(|n| !n.contains(COMP_MARK) && !n.contains('.'))
+        .filter(|n| !n.contains(COMP_MARK) && (!n.contains('.') || crate::ast::is_cache_hidden(n)))
         .collect()
 }
 
@@ -465,6 +465,17 @@ mod tests {
             assert!(!seen.iter().any(|s| s == n), "{n} left in {seen:?}");
         }
         assert!(seen.iter().any(|s| s.starts_with("X@")), "{seen:?}");
+    }
+
+    #[test]
+    fn a_cached_functions_hidden_names_are_qualified_with_it() {
+        let src = "from functools import cache\n@cache\ndef f(n: int) -> int:\n    return n\n";
+        let (m, _) = qualified(src, "a");
+        let seen = names(&m);
+        for n in ["a.f", "a.f.body'", "a.f.table'"] {
+            assert!(seen.iter().any(|s| s == n), "{n} not in {seen:?}");
+        }
+        assert_eq!(m.cached().into_iter().collect::<Vec<_>>(), ["a.f"]);
     }
 
     #[test]

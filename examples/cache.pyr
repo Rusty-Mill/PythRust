@@ -61,6 +61,11 @@ def zero() -> float:
     return 0.5
 
 
+def shadow(fib: int, label: str) -> int:
+    return fib + len(label)
+
+
+print(shadow(1, "é"))
 print(fib(80), fib(80), fib(10))
 print(label("héllo", True), label("héllo", True), label("héllo", False))
 print(collatz(27), collatz(27))

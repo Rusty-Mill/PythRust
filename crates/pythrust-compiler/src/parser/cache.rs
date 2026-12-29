@@ -306,17 +306,30 @@ pub fn check_uses(module: &Module) -> Result<()> {
     if cached.is_empty() {
         return Ok(());
     }
-    let tops: Vec<&Stmt> = module
-        .body
-        .iter()
-        .filter(|s| !matches!(s.kind, StmtKind::FuncDef(_)))
+    // Each scope's own names hide a cached one: a parameter or local `f`
+    // is no use of cached `f`.
+    let mut all: Vec<(&Expr, bool)> = Vec::new();
+    for s in &module.body {
+        let StmtKind::FuncDef(f) = &s.kind else {
+            let tops = scope::exprs(std::slice::from_ref(s));
+            all.extend(tops.into_iter().map(|e| (e, false)));
+            continue;
+        };
+        let mut locals = scope::assigned(&f.body);
+        locals.extend(f.params.iter().map(|p| p.name.name.clone()));
+        let local = |e: &Expr| matches!(&e.kind, ExprKind::Name(n) if locals.contains(n));
+        let hidden = |e: &Expr| match &e.kind {
+            ExprKind::Call { func, .. } => local(func),
+            ExprKind::Attr { value, .. } => local(value),
+            _ => local(e),
+        };
+        all.extend(scope::exprs(&f.body).into_iter().map(|e| (e, hidden(e))));
+    }
+    let all: Vec<&Expr> = all
+        .into_iter()
+        .filter(|(_, h)| !h)
+        .map(|(e, _)| e)
         .collect();
-    let bodies = module.body.iter().filter_map(|s| match &s.kind {
-        StmtKind::FuncDef(f) => Some(scope::exprs(&f.body)),
-        _ => None,
-    });
-    let top = tops.iter().map(|s| scope::exprs(std::slice::from_ref(*s)));
-    let all: Vec<&Expr> = bodies.chain(top).flatten().collect();
     let mut callee: HashSet<Span> = HashSet::new();
     for e in &all {
         let ExprKind::Call { func, args } = &e.kind else {
@@ -420,6 +433,9 @@ mod tests {
         assert!(err(&format!("{f}g = f\n")).contains("not a function value"));
         assert!(err(&format!("{f}f.cache_clear()\n")).contains("`cache_clear` is not supported"));
         assert!(parse(&format!("{HEAD}{f}print(f(1))\n")).is_ok());
+        // A parameter or local of the same name is no use of it.
+        let shadow = "def g(f: int) -> int:\n    h = f + 1\n    return h\n";
+        assert!(parse(&format!("{HEAD}{f}{shadow}")).is_ok());
     }
 
     #[test]

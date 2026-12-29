@@ -73,6 +73,13 @@ impl Module {
 /// The suffix of a cached function's hidden body (D269): the apostrophe
 /// no source can spell, so no method or name is taken for one.
 const CACHE_BODY: &str = ".body'";
+const CACHE_TABLE: &str = ".table'";
+
+/// Whether `name` is one of the hidden names of a cached function (D269),
+/// which a module qualifies with its wrapper's.
+pub fn is_cache_hidden(name: &str) -> bool {
+    name.ends_with(CACHE_BODY) || name.ends_with(CACHE_TABLE)
+}
 
 /// The hidden def holding the body of `@cache` function `name` (D269).
 pub fn cache_body(name: &str) -> String {
@@ -81,7 +88,7 @@ pub fn cache_body(name: &str) -> String {
 
 /// The hidden global dict holding the results of `@cache` function `name`.
 pub fn cache_table(name: &str) -> String {
-    format!("{name}.table'")
+    format!("{name}{CACHE_TABLE}")
 }
 
 /// A `pause` marker (M6c): the keyword, and the expression it covers.
