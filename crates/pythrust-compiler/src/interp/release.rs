@@ -155,6 +155,7 @@ mod tests {
                 fields: Vec::new(),
                 methods: Vec::new(),
                 statics: Vec::new(),
+                props: Vec::new(),
                 kind: RecordKind::Plain,
                 span: Z,
             };

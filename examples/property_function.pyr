@@ -1,0 +1,9 @@
+# deviation: D268: @property on a function; CPython builds a property object.
+# expect-error: `@property` applies only to a method in a class body
+# expect-exit: 1
+@property
+def x(n: int) -> int:
+    return n
+
+
+print(1)

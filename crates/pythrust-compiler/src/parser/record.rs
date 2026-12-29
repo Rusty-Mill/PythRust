@@ -6,13 +6,13 @@
 //! [`method_name`]) right after the record, its `self` annotated `P`, so
 //! every later stage sees an ordinary function.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use super::closure::{expr_mut, walk_mut};
 use super::{error, Parser};
 use crate::ast::{
-    method_name, Expr, ExprKind, Field, FuncDef, Ident, LocalModule, Module, ParamMode, RecordDef,
-    RecordKind, Stmt, StmtKind, Target, TargetKind, TypeExpr,
+    method_name, Arg, Expr, ExprKind, Field, FuncDef, Ident, LocalModule, Module, ParamMode,
+    RecordDef, RecordKind, Stmt, StmtKind, Target, TargetKind, TypeExpr,
 };
 use crate::diag::Result;
 use crate::exc::ExcKind;
@@ -25,8 +25,20 @@ use crate::token::TokenKind;
 const SPELLING: &str =
     "write `@dataclass` or `@dataclass(frozen=True)`; other spellings are not supported yet";
 
-/// D267's error for `@staticmethod` anywhere but on a class's method.
-pub(super) const STATIC_OUTSIDE: &str = "`@staticmethod` applies only to a method in a class body";
+/// The error for `@staticmethod` or `@property` (D267, D268) anywhere
+/// but on a class's method, when `name` is one of them.
+pub(super) fn decorator_outside(name: &str) -> Option<String> {
+    matches!(name, "staticmethod" | "property")
+        .then(|| format!("`@{name}` applies only to a method in a class body"))
+}
+
+/// The fixed decorator before a method (D267, D268).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Deco {
+    Plain,
+    Static,
+    Property,
+}
 
 /// What a record's body holds, gathered member by member.
 #[derive(Default)]
@@ -35,14 +47,33 @@ pub(super) struct Body {
     pub methods: Vec<FuncDef>,
     /// The names of the methods under `@staticmethod` (D267).
     pub statics: Vec<String>,
+    /// The names of the methods under `@property` (D268).
+    pub props: Vec<String>,
 }
 
 impl Body {
-    /// Whether `name` is a field or method already.
-    fn has(&self, name: &str) -> bool {
+    /// Whether `name` is a field or method already, unless it is a field
+    /// and a property of one name: that is `check_clash`'s message (D268).
+    /// `adding` is the decorator of the method added, `None` for a field.
+    fn has(&self, name: &str, adding: Option<Deco>) -> bool {
         let field = self.fields.iter().any(|f| f.name.name == name);
         let method = self.methods.iter().any(|m| m.name.name == name);
-        field || method
+        let prop = self.props.iter().any(|p| p == name);
+        match adding {
+            Some(Deco::Property) => method,
+            None => field || (method && !prop),
+            Some(_) => field || method,
+        }
+    }
+
+    /// Records `def`, just checked, under its fixed decorator.
+    pub(super) fn note(&mut self, deco: Deco, def: &FuncDef) {
+        let name = def.name.name.clone();
+        match deco {
+            Deco::Static => self.statics.push(name),
+            Deco::Property => self.props.push(name),
+            Deco::Plain => {}
+        }
     }
 }
 
@@ -62,10 +93,12 @@ impl Parser<'_> {
         self.no_bases(&name, "records")?;
         self.expect(&TokenKind::Colon)?;
         let body = self.record_body(&name, frozen)?;
+        check_clash(&name, &body.fields, &named(&body, &body.props))?;
         let span = self.span_from(start);
         let record = RecordDef {
             name: name.clone(),
-            statics: statics(&body),
+            statics: named(&body, &body.statics),
+            props: named(&body, &body.props),
             fields: body.fields,
             methods: body.methods.iter().map(|m| m.name.clone()).collect(),
             kind: match frozen {
@@ -83,25 +116,36 @@ impl Parser<'_> {
         Ok(std::iter::once(first).chain(methods).collect())
     }
 
-    /// The decorator line before a method, if any: `@staticmethod`
-    /// alone (D267), whether the method is static. Any other decorator,
-    /// or two, is a named error (D131, D149).
-    pub(super) fn method_decorator(&mut self) -> Result<bool> {
+    /// The decorator line before a method, if any: `@staticmethod` or
+    /// `@property` alone (D267, D268). Any other decorator, or two, is a
+    /// named error (D131, D149); so is a setter or deleter.
+    pub(super) fn method_decorator(&mut self) -> Result<Deco> {
         if !self.at(&TokenKind::At) {
-            return Ok(false);
+            return Ok(Deco::Plain);
         }
         let at = self.tok(0).span;
-        let fixed = matches!(&self.tok(1).kind, TokenKind::Name(n) if n == "staticmethod")
-            && self.tok(2).kind == TokenKind::Newline
+        let deco = match &self.tok(1).kind {
+            TokenKind::Name(n) if n == "staticmethod" => Some(Deco::Static),
+            TokenKind::Name(n) if n == "property" => Some(Deco::Property),
+            _ => None,
+        };
+        let lone = self.tok(2).kind == TokenKind::Newline
             && matches!(self.tok(3).kind, TokenKind::Def | TokenKind::Temper);
-        if !fixed {
-            let msg = "decorators on methods are not supported yet";
+        let Some(deco) = deco.filter(|_| lone) else {
+            let accessor = self.tok(2).kind == TokenKind::Dot
+                && matches!(&self.tok(3).kind, TokenKind::Name(n) if n == "setter" || n == "deleter");
+            let msg = match accessor {
+                true => {
+                    "property setters and deleters are not supported yet; a property is read-only"
+                }
+                false => "decorators on methods are not supported yet",
+            };
             return Err(error(at, msg));
-        }
+        };
         (0..3).for_each(|_| {
             self.bump();
         });
-        Ok(true)
+        Ok(deco)
     }
 
     /// The decorator line before `class`: `@dataclass(frozen=True)`, or
@@ -110,8 +154,8 @@ impl Parser<'_> {
     fn decorator(&mut self) -> Result<bool> {
         let at = self.expect(&TokenKind::At)?.span;
         let name = self.expect_name("a decorator name")?;
-        if name.name == "staticmethod" {
-            return Err(error(at.merge(name.span), STATIC_OUTSIDE));
+        if let Some(msg) = decorator_outside(&name.name) {
+            return Err(error(at.merge(name.span), msg));
         }
         if name.name != "dataclass" {
             let msg = "decorators are not supported yet, except `@dataclass(frozen=True)` \
@@ -192,22 +236,21 @@ impl Parser<'_> {
                 Ok(())
             }
             TokenKind::Def | TokenKind::Temper | TokenKind::At => {
-                let is_static = self.method_decorator()?;
+                let deco = self.method_decorator()?;
                 let def = self.nested(|p| p.func_head(|p| p.expect_name("a method name")))?;
                 let kind = if frozen {
                     RecordKind::Frozen
                 } else {
                     RecordKind::Data
                 };
-                check_method(record, kind, is_static, &def, body)?;
-                body.statics
-                    .extend(is_static.then(|| def.name.name.clone()));
+                check_method(record, kind, deco, &def, body)?;
+                body.note(deco, &def);
                 body.methods.push(def);
                 Ok(())
             }
             TokenKind::Name(_) if self.tok(1).kind == TokenKind::Colon => {
                 let field = self.field()?;
-                check_member(&field.name, body, RecordKind::Frozen)?;
+                check_member(&field.name, body, RecordKind::Frozen, None)?;
                 body.fields.push(field);
                 Ok(())
             }
@@ -268,14 +311,14 @@ fn frozen_only(call: &Expr) -> Result<()> {
 }
 
 /// A member's name is new to the record, and not a dunder (D132).
-fn check_member(name: &Ident, body: &Body, kind: RecordKind) -> Result<()> {
+fn check_member(name: &Ident, body: &Body, kind: RecordKind, adding: Option<Deco>) -> Result<()> {
     let n = &name.name;
     // A plain class's dunders are checked by `class::check_dunder`.
     if kind != RecordKind::Plain && n.starts_with("__") && n.ends_with("__") {
         let msg = format!("`{n}` in a record is not supported yet");
         return Err(error(name.span, msg));
     }
-    if body.has(n) {
+    if body.has(n, adding) {
         let msg = format!("`{n}` is declared twice in this record; give each member its own name");
         return Err(error(name.span, msg));
     }
@@ -288,14 +331,17 @@ fn check_member(name: &Ident, body: &Body, kind: RecordKind) -> Result<()> {
 pub(super) fn check_method(
     record: &Ident,
     kind: RecordKind,
-    is_static: bool,
+    deco: Deco,
     def: &FuncDef,
     body: &Body,
 ) -> Result<()> {
     let frozen = kind == RecordKind::Frozen;
-    check_member(&def.name, body, kind)?;
-    if is_static {
+    check_member(&def.name, body, kind, Some(deco))?;
+    if deco == Deco::Static {
         return check_static(def);
+    }
+    if deco == Deco::Property {
+        check_property(def)?;
     }
     let Some(first) = def.params.first() else {
         let msg = format!(
@@ -396,29 +442,79 @@ fn from_self(e: &Expr) -> bool {
 /// are final, so every later stage sees an ordinary function call. Any
 /// other use of `P.m` stays what it was (D147, D190).
 pub(super) fn static_calls(module: &mut Module) {
-    let names: BTreeSet<String> = module
-        .body
-        .iter()
-        .filter_map(|s| match &s.kind {
-            StmtKind::Record(r) => Some(r),
-            _ => None,
-        })
-        .flat_map(|r| r.statics.iter().map(|m| method_name(&r.name.name, &m.name)))
-        .collect();
+    let names = module.statics();
     if names.is_empty() {
         return;
     }
-    let mut lift = |e: &mut Expr| lift_call(e, &names);
+    each_expr(module, &mut |e| lift_call(e, &names));
+}
+
+/// Calls `f` on every expression of `module`, parameter defaults included.
+fn each_expr(module: &mut Module, f: &mut impl FnMut(&mut Expr)) {
     for s in &mut module.body {
         match &mut s.kind {
-            StmtKind::FuncDef(f) => {
-                let defaults = f.params.iter_mut().filter_map(|p| p.default.as_mut());
-                defaults.for_each(|d| expr_mut(d, &mut lift));
-                walk_mut(&mut f.body, &mut lift);
+            StmtKind::FuncDef(def) => {
+                let defaults = def.params.iter_mut().filter_map(|p| p.default.as_mut());
+                defaults.for_each(|d| expr_mut(d, f));
+                walk_mut(&mut def.body, f);
             }
-            _ => walk_mut(std::slice::from_mut(s), &mut lift),
+            _ => walk_mut(std::slice::from_mut(s), f),
         }
     }
+}
+
+/// Reads of properties as calls of their getters (D268): `p.x`, where
+/// `record_of` says the value's type is a record whose getter is `x`,
+/// becomes the call `P.x(p)`. It needs the types, so it runs after a
+/// first inference; the module is inferred again, and every later stage
+/// sees an ordinary function call. `p.x(...)` is not a read.
+pub fn lift_properties(module: &mut Module, record_of: &dyn Fn(Span) -> Option<String>) {
+    let getters = module.props();
+    if getters.is_empty() {
+        return;
+    }
+    let mut callee = HashSet::new();
+    each_expr(module, &mut |e| {
+        lift_read(e, &getters, record_of, &mut callee)
+    });
+}
+
+fn lift_read(
+    e: &mut Expr,
+    getters: &BTreeSet<String>,
+    record_of: &dyn Fn(Span) -> Option<String>,
+    callee: &mut HashSet<Span>,
+) {
+    if let ExprKind::Call { func, .. } = &e.kind {
+        callee.insert(func.span);
+    }
+    let ExprKind::Attr { value, attr } = &e.kind else {
+        return;
+    };
+    let Some(record) = record_of(value.span).filter(|_| !callee.contains(&e.span)) else {
+        return;
+    };
+    let name = method_name(&record, &attr.name);
+    if !getters.contains(&name) {
+        return;
+    }
+    let ExprKind::Attr { value, attr } = std::mem::replace(&mut e.kind, ExprKind::Bool(false))
+    else {
+        return;
+    };
+    let func = Box::new(Expr {
+        kind: ExprKind::Name(name),
+        span: attr.span,
+    });
+    let arg = Arg {
+        name: None,
+        span: value.span,
+        value: *value,
+    };
+    e.kind = ExprKind::Call {
+        func,
+        args: vec![arg],
+    };
 }
 
 fn lift_call(e: &mut Expr, names: &BTreeSet<String>) {
@@ -437,14 +533,45 @@ fn lift_call(e: &mut Expr, names: &BTreeSet<String>) {
     }
 }
 
-/// The statics' names as identifiers, for the record's own list.
-pub(super) fn statics(body: &Body) -> Vec<Ident> {
-    let named = |m: &&FuncDef| body.statics.contains(&m.name.name);
+/// The methods of `body` called `names`, as identifiers, for the
+/// record's own lists of statics and properties.
+pub(super) fn named(body: &Body, names: &[String]) -> Vec<Ident> {
+    let listed = |m: &&FuncDef| names.contains(&m.name.name);
     body.methods
         .iter()
-        .filter(named)
+        .filter(listed)
         .map(|m| m.name.clone())
         .collect()
+}
+
+/// A property (D268) has a dunder's protocol nowhere and takes only
+/// `self`; the `self` rules themselves are `check_method`'s.
+fn check_property(def: &FuncDef) -> Result<()> {
+    let n = &def.name.name;
+    if n.starts_with("__") && n.ends_with("__") {
+        let msg = format!("`{n}` cannot be a property");
+        return Err(error(def.name.span, msg));
+    }
+    match def.params.get(1) {
+        Some(extra) => Err(error(extra.span, "a property takes only `self`")),
+        None => Ok(()),
+    }
+}
+
+/// A field and a property of one name (D268): CPython's property
+/// would shadow or fail the `__init__` store.
+pub(super) fn check_clash(class: &Ident, fields: &[Field], props: &[Ident]) -> Result<()> {
+    let clash = props
+        .iter()
+        .find(|p| fields.iter().any(|f| f.name.name == p.name));
+    let Some(p) = clash else {
+        return Ok(());
+    };
+    let msg = format!(
+        "`{}` has both a field and a property named `{}`",
+        class.name, p.name
+    );
+    Err(error(p.span, msg))
 }
 
 /// A static method (D267) has no `self`, so none of `self`'s rules
@@ -771,7 +898,7 @@ mod tests {
                 "`__eq__` in a record",
             ),
             (
-                "    @property\n    def m(self):\n        pass\n",
+                "    @classmethod\n    def m(self):\n        pass\n",
                 "decorators on methods",
             ),
             (

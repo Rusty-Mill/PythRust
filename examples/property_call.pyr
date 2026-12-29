@@ -1,0 +1,14 @@
+# deviation: D268: property(...) as a call is not supported yet; CPython runs it.
+# expect-error: `property(...)` is not supported yet; use `@property`
+# expect-exit: 1
+class P:
+    def __init__(self, n: int):
+        self.n = n
+
+    def get(self) -> int:
+        return self.n
+
+    x = property(get)
+
+
+print(P(1).x)
