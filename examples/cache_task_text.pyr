@@ -1,0 +1,35 @@
+# `str` runs a record's `__str__`, not its `__repr__` (D147): only the method
+# the task's call shows the record with is a task edge (D269).
+import concurrent.futures
+from functools import cache
+
+
+@cache
+def fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+
+class Box:
+    def __init__(self, n: int):
+        self.n = n
+
+    def __str__(self) -> str:
+        return "Box" + str(self.n)
+
+    def __repr__(self) -> str:
+        return "Box(" + str(fib(self.n)) + ")"
+
+
+def job(b: Box) -> str:
+    return str(b)
+
+
+def main() -> None:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        f = ex.submit(job, Box(5))
+        print(f.result())
+
+
+main()

@@ -131,7 +131,7 @@ fn records(t: &Type, out: &mut Vec<String>) {
 /// method call `x.m(...)` or a property read `x.m` runs `P.m` for the
 /// record `P` that `x` is typed as; naming a class `P` runs its
 /// `__init__`; and an argument of `print`, `str`, `repr` or an f-string
-/// field that holds a record `P` runs `P.__str__` and `P.__repr__`. A
+/// field that is or holds a record runs the method that shows it (`rendered`). A
 /// field read, a member of another record of the same name, or a record
 /// merely held is no edge.
 fn implied(
@@ -149,12 +149,11 @@ fn implied(
                 }
             }
             ExprKind::Call { func, args } if renders(func, own) => {
-                let mut held = Vec::new();
-                let held_types = args.iter().filter_map(|a| types.at(a.value.span));
-                held_types.for_each(|t| records(t, &mut held));
-                for r in held {
-                    out.push((method_name(&r, "__str__"), e.span));
-                    out.push((method_name(&r, "__repr__"), e.span));
+                let repr = matches!(&func.kind, ExprKind::Name(n) if n == "repr");
+                for t in args.iter().filter_map(|a| types.at(a.value.span)) {
+                    for m in rendered(t, repr, methods) {
+                        out.push((m, e.span));
+                    }
                 }
             }
             _ => {}
@@ -178,6 +177,22 @@ fn body_uses(f: &FuncDef) -> Vec<(String, Span)> {
         .into_iter()
         .map(|(n, s)| (n.to_string(), s))
         .collect()
+}
+
+/// The methods rendering a value of type `t` runs (D147): a record shown
+/// directly runs its `__str__`, else its `__repr__`, and `repr` or a record
+/// nested in another value runs only `__repr__`.
+fn rendered(t: &Type, repr: bool, methods: &BTreeSet<String>) -> Vec<String> {
+    let Type::Record(r) = t else {
+        let mut held = Vec::new();
+        records(t, &mut held);
+        return held.iter().map(|r| method_name(r, "__repr__")).collect();
+    };
+    let text = method_name(r, "__str__");
+    match !repr && methods.contains(&text) {
+        true => vec![text],
+        false => vec![method_name(r, "__repr__")],
+    }
 }
 
 /// Whether `func` names a builtin that renders its arguments; a function
