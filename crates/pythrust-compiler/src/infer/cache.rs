@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap};
 use super::scope;
 use super::tasks::task_function;
 use super::{error, Type, Types};
-use crate::ast::{cache_body, ExprKind, FuncDef, Module, StmtKind};
+use crate::ast::{cache_body, method_name, ExprKind, FuncDef, Module, StmtKind};
 use crate::diag::Result;
 use crate::span::Span;
 
@@ -111,32 +111,29 @@ fn check(module: &Module, defs: &[&FuncDef], types: &Types) -> Result<()> {
             return Err(error(span, msg));
         }
     }
-    in_tasks(defs, &cached, &module.methods())
+    in_tasks(defs, &cached, &module.methods(), types)
 }
 
-/// The names `f` may run besides the ones it reads (D269): a method
-/// call `x.m(...)` or a property read `x.m` may run any record's `P.m`,
-/// and naming a class `P` may run its `__init__` and the dunders that
-/// render or enter it. Reaching more than a run does only refuses more.
-fn implied(f: &FuncDef, methods: &BTreeSet<String>) -> Vec<(String, Span)> {
+/// The names `f` runs besides the ones it reads (D269): a method call
+/// `x.m(...)` or a property read `x.m` runs `P.m` for the record `P`
+/// that `x` is typed as, and naming a class `P` runs its `__init__` and
+/// the dunders that render or enter it. A field read, or a member of
+/// another record of the same name, is no edge.
+fn implied(f: &FuncDef, methods: &BTreeSet<String>, types: &Types) -> Vec<(String, Span)> {
     let mut out = Vec::new();
     for e in scope::exprs(&f.body) {
-        let ExprKind::Attr { attr, .. } = &e.kind else {
+        let ExprKind::Attr { value, attr } = &e.kind else {
             continue;
         };
-        let suffix = format!(".{}", attr.name);
-        out.extend(
-            methods
-                .iter()
-                .filter(|m| m.ends_with(&suffix))
-                .map(|m| (m.clone(), e.span)),
-        );
+        if let Some(Type::Record(r)) = types.at(value.span) {
+            out.push((method_name(r, &attr.name), e.span));
+        }
     }
     for (n, span) in scope::name_uses(f) {
         let dunders = ["__init__", "__repr__", "__str__", "__enter__", "__exit__"];
-        let own = dunders.iter().map(|d| format!("{n}.{d}"));
-        out.extend(own.filter(|m| methods.contains(m)).map(|m| (m, span)));
+        out.extend(dunders.iter().map(|d| (format!("{n}.{d}"), span)));
     }
+    out.retain(|(m, _)| methods.contains(m));
     out
 }
 
@@ -145,6 +142,7 @@ fn in_tasks(
     defs: &[&FuncDef],
     cached: &BTreeSet<String>,
     methods: &BTreeSet<String>,
+    types: &Types,
 ) -> Result<()> {
     let by_name: HashMap<&str, &FuncDef> =
         defs.iter().map(|f| (f.name.name.as_str(), *f)).collect();
@@ -169,7 +167,7 @@ fn in_tasks(
                 .into_iter()
                 .map(|(n, s)| (n.to_string(), s)),
         );
-        todo.extend(implied(f, methods));
+        todo.extend(implied(f, methods, types));
     }
     Ok(())
 }
