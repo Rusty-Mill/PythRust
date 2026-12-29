@@ -29,6 +29,10 @@ pub(crate) fn include(
     let text = include_str!("../../../stdlib/ui.pyr");
     let base = sources.add_module("<stdlib/ui.pyr>", text, "ui");
     let tokens = lex_at(text, base).map_err(|d| sources.render(&d))?;
+    // Going in first moves every local module the hoists name along.
+    for hoist in &mut graph.hoists {
+        hoist.0 += 1;
+    }
     graph.locals.insert(
         0,
         Local {
@@ -92,7 +96,7 @@ fn run_workbench(args: &[String], main: &str) -> Result<std::process::ExitCode, 
         python: vec![],
         foreign: vec![],
         packages: vec![],
-        reorders: vec![],
+        hoists: vec![],
     };
     let mut rust = Vec::new();
     let import = Ident {

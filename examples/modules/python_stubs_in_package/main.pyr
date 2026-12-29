@@ -1,0 +1,12 @@
+# Stubs for a Python package and for modules inside it (D291, D295, D296),
+# beside unstubbed imports of the same package.
+import shapes
+import shapes.flat
+import shapes.other
+import ns.deep
+from shapes import solid
+
+area: int = shapes.flat.square(3)
+volume: int = solid.cube(2)
+sides: int = shapes.count()
+print(area, volume, sides, shapes.other.name, shapes.flat.square(4), ns.deep.one())

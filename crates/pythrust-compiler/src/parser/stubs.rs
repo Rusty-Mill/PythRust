@@ -155,6 +155,17 @@ impl<'a> Parser<'a> {
         let path = format!("{}.{}", binding.name, attr.name);
         let span = first.merge(attr.span);
         if !binding.funcs.iter().any(|f| f.name.name == path) {
+            // A stubbed module inside the stubbed package.
+            let mut imported = self.imported_bindings.iter().copied();
+            if let Some(inner) = imported.find(|b| b.python && b.name == path) {
+                return self.binding_func(inner, span);
+            }
+            // Or a package on the way to one.
+            let prefix = format!("{path}.");
+            let mut imported = self.imported_bindings.iter();
+            if imported.any(|b| b.python && b.name.starts_with(&prefix)) {
+                return self.package_name(path, span);
+            }
             let msg = format!(
                 "the stub for `{}` has no `{}`; its functions are: {}",
                 binding.name,

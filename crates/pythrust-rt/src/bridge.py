@@ -129,6 +129,18 @@ class Helper:
             value = importlib.import_module(module)
             if not name:
                 return self.handle(value)
+            # `name?`: a stubbed submodule to be bound by `from`, which
+            # CPython would not import past another attribute of the name.
+            if name.endswith("?"):
+                name, missing = name[:-1], object()
+                held = getattr(value, name, missing)
+                loaded = sys.modules.get(f"{module}.{name}", missing)
+                if held is not missing and held is not loaded:
+                    raise ImportError(
+                        f"`{module}.{name}` is an attribute of `{module}`, not its "
+                        "submodule, so its stub cannot apply"
+                    )
+                return b"N"
             # `name!site`: what `from` binds, kept for the calls of it.
             if "!" in name:
                 self.bound[(module, name)] = getattr(value, name.partition("!")[0])

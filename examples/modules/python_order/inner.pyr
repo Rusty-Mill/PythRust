@@ -1,0 +1,5 @@
+print("inner body")
+
+
+def name() -> str:
+    return "inner"

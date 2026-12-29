@@ -1047,6 +1047,89 @@ fn a_python_finalizer_prints_to_stderr() {
     assert_same_built(&tmp, "fin", src, &out);
 }
 
+/// What a package stub or a stubbed module inside one cannot keep is
+/// refused by name (D295, D296).
+#[test]
+fn stubs_in_a_python_package_refuse_what_they_cannot_keep() {
+    let tmp = scratch("stubs_in_a_python_package_refuse_what_they_cannot_keep");
+    fs::create_dir_all(tmp.join("p")).unwrap();
+    fs::write(tmp.join("p/__init__.py"), "").unwrap();
+    fs::write(tmp.join("p/s.py"), "def f() -> int:\n    return 1\n").unwrap();
+    fs::write(tmp.join("p/s.pyr"), "temper def f() -> int: ...\n").unwrap();
+    let both = "import p\nimport p.s\n";
+    for (name, src) in [
+        ("assign", "p = p.other\n"),
+        ("tuple", "a, p = (p, p)\n"),
+        ("loop", "for p in [1]:\n    pass\n"),
+    ] {
+        let out = pythrust("check", &tmp, name, &format!("{both}{src}"));
+        let want = "rebinding it is not supported yet";
+        assert!(text(&out.stderr).contains(want), "{name}: {out:?}");
+    }
+
+    // `from p import s` mixes the name too, so the stub is checked.
+    let wrong = "import p\nfrom p import s\np.s.f(1)\n";
+    let out = pythrust("check", &tmp, "from_mix", wrong);
+    assert!(!out.status.success(), "{out:?}");
+    // An `as` name is what that import names, not the package.
+    let aliased = "import p\nimport p.s as p\nprint(p.f())\n";
+    let out = pythrust("run", &tmp, "aliased", aliased);
+    assert_eq!(text(&out.stdout), "1\n", "{out:?}");
+
+    // Through a package on the way to a stubbed module, in either order.
+    fs::create_dir_all(tmp.join("p/sub")).unwrap();
+    fs::write(tmp.join("p/sub/t.py"), "def f() -> int:\n    return 2\n").unwrap();
+    fs::write(tmp.join("p/sub/t.pyr"), "temper def f() -> int: ...\n").unwrap();
+    fs::write(tmp.join("p.pyr"), "temper def g() -> int: ...\n").unwrap();
+    let deep = "import p.sub.t\nimport p\nprint(p.sub.t.f())\n";
+    let out = pythrust("run", &tmp, "deep", deep);
+    assert_eq!(text(&out.stdout), "2\n", "{out:?}");
+    fs::remove_file(tmp.join("p.pyr")).unwrap();
+
+    // An `__init__.pyr` above a deeper package is refused too.
+    fs::create_dir_all(tmp.join("ns/q")).unwrap();
+    fs::write(tmp.join("ns/q/__init__.py"), "").unwrap();
+    fs::write(tmp.join("ns/__init__.pyr"), "temper def g() -> int: ...\n").unwrap();
+    let out = pythrust("check", &tmp, "above", "import ns.q\n");
+    let want = "`__init__.pyr` are not supported yet";
+    assert!(text(&out.stderr).contains(want), "{out:?}");
+
+    // The bundled `ui`, going in first, leaves the import order alone (D290).
+    for name in ["first", "last"] {
+        fs::write(
+            tmp.join(format!("{name}.pyr")),
+            format!("print(\"{name}\")\n"),
+        )
+        .unwrap();
+    }
+    fs::write(tmp.join("noisy.py"), "print(\"noisy\", flush=True)\n").unwrap();
+    fs::write(tmp.join("noisy.pyr"), "temper def g() -> int: ...\n").unwrap();
+    let ordered = "import first\nimport noisy\nimport last\nimport ui\n";
+    let out = pythrust("run", &tmp, "ordered", ordered);
+    assert_eq!(text(&out.stdout), "first\nnoisy\nlast\n", "{out:?}");
+
+    // A stub beside a directory of directories is as ambiguous from below.
+    fs::create_dir_all(tmp.join("amb/q")).unwrap();
+    fs::write(tmp.join("amb/q/__init__.py"), "").unwrap();
+    fs::write(tmp.join("amb/q.pyr"), "temper def g() -> int: ...\n").unwrap();
+    fs::write(tmp.join("amb.pyr"), "temper def g() -> int: ...\n").unwrap();
+    for source in ["import amb\n", "import amb.q\n"] {
+        let out = pythrust("check", &tmp, "ambiguous", source);
+        assert!(!out.status.success(), "{source}: {out:?}");
+    }
+
+    // A `None` attribute hides the submodule as any other does.
+    fs::write(tmp.join("p/__init__.py"), "s = None\n").unwrap();
+    let out = pythrust("run", &tmp, "none", "from p import s\n");
+    let want = "`p.s` is an attribute of `p`";
+    assert!(text(&out.stderr).contains(want), "{out:?}");
+
+    fs::write(tmp.join("p/__init__.pyr"), "temper def g() -> int: ...\n").unwrap();
+    let out = pythrust("check", &tmp, "init", "import p.s\n");
+    let want = "`__init__.pyr` are not supported yet";
+    assert!(text(&out.stderr).contains(want), "{out:?}");
+}
+
 /// Python's `sys.argv` is the program's.
 #[test]
 fn python_sees_the_programs_arguments() {
