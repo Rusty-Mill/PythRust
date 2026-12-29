@@ -828,6 +828,7 @@ mod tests {
             main: lexer::lex(src)?,
             foreign: Vec::new(),
             packages: Vec::new(),
+            reorders: Vec::new(),
         };
         front(&graph, &[])
     }
