@@ -1,0 +1,28 @@
+# deviation: D269: a cached function reached from a task through a parameter named like a rendering builtin; CPython runs it.
+# expect-error: a cached function is called inside a task; its cache is shared mutable state
+# expect-exit: 1
+import concurrent.futures
+from functools import cache
+from typing import Callable
+
+
+@cache
+def f(n: int) -> int:
+    return n + 1
+
+
+def bad(n: int) -> str:
+    return "n" + str(f(n))
+
+
+def job(str: Callable[[int], str]) -> str:
+    return str(1)
+
+
+def main() -> None:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        r = ex.submit(job, bad)
+        print(r.result())
+
+
+main()

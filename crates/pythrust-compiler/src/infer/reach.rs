@@ -231,7 +231,8 @@ fn call(
     if p.defs.contains_key(n.as_str()) && !locals.contains(n) {
         return push(n.clone());
     }
-    if renders(n) {
+    // A local named like a builtin hides it too: it is a function value.
+    if renders(n) && !locals.contains(n) {
         return rendering(p, n == "repr", args, push);
     }
     value_call(p, func, args, push);
