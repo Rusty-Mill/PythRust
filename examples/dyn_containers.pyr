@@ -1,0 +1,48 @@
+# `dyn` (M6e-2) inside lists and dicts: a second program beside `dyn_box`,
+# which alone would pass the native size bound (D137).
+from __future__ import annotations
+
+
+def build(n: int) -> list[dyn]:
+    out: list[dyn] = []
+    for i in range(n):
+        out.append(i)
+        out.append("é" + str(i))
+        out.insert(0, None)
+    return out
+
+
+def fail(v: dyn) -> None:
+    held: list[dyn] = [v, "kept"]
+    print(held)
+    raise ValueError("stop")
+
+
+xs: list[dyn] = [1, "naïve ✓", None, 2.5, True]
+s: str = xs[1]
+
+
+d: dict[str, dyn] = {"a": 1, "b": "two"}
+d["c"] = 3.5
+d["a"] = "replaced"
+del d["b"]
+print(d, d.get("c"), d.get("z", "none"), d.pop("c"), "a" in d)
+d.setdefault("e", True)
+print(list(d.values()))
+
+xs.append("more")
+xs[0] = "changed"
+last: str = xs.pop()
+print(xs, last)
+
+
+nested: list[list[dyn]] = [build(3), []]
+nested[1].extend(nested[0][:4])
+print(nested)
+copy: list[dyn] = list(nested[0])
+print(copy)
+
+try:
+    fail(s)
+except ValueError as e:
+    print("caught", e)

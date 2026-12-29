@@ -1,0 +1,7 @@
+{'a': 'replaced'} 3.5 none 3.5 True
+['replaced', True]
+['changed', 'naïve ✓', None, 2.5, True] more
+[[None, None, None, 0, 'é0', 1, 'é1', 2, 'é2'], [None, None, None, 0]]
+[None, None, None, 0, 'é0', 1, 'é1', 2, 'é2']
+['naïve ✓', 'kept']
+caught stop
