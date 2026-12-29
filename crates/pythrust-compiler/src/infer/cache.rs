@@ -11,7 +11,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::scope;
 use super::{error, Type, Types};
-use crate::ast::{cache_body, method_name, Expr, ExprKind, FuncDef, Module, StmtKind, FORMAT};
+use crate::ast::{
+    cache_body, method_name, Expr, ExprKind, FuncDef, Module, RecordKind, StmtKind, FORMAT,
+};
 use crate::diag::Result;
 use crate::span::Span;
 
@@ -169,14 +171,39 @@ fn implied(
     out
 }
 
-/// The names `f`'s body reads: its defaults ran where the `def` stands,
-/// not when a task calls it.
+/// The names `f`'s body reads. A default ran where the `def` stands, so a
+/// callee in one is no task edge, but a function value in one (`h=g`) is
+/// called by the task that uses it.
 fn body_uses(f: &FuncDef) -> Vec<(String, Span)> {
     let mut bare = f.clone();
     bare.params.iter_mut().for_each(|p| p.default = None);
-    scope::name_uses(&bare)
+    let mut out: Vec<(String, Span)> = scope::name_uses(&bare)
         .into_iter()
         .map(|(n, s)| (n.to_string(), s))
+        .collect();
+    let defaults = f.params.iter().filter_map(|p| p.default.as_ref());
+    out.extend(defaults.flat_map(values));
+    out
+}
+
+/// The names `e` reads that are not called in it: its function values.
+fn values(e: &Expr) -> Vec<(String, Span)> {
+    let mut parts = Vec::new();
+    scope::subexprs(e, &mut parts);
+    let callees: HashSet<Span> = parts
+        .iter()
+        .filter_map(|p| match &p.kind {
+            ExprKind::Call { func, .. } => Some(func.span),
+            _ => None,
+        })
+        .collect();
+    parts
+        .into_iter()
+        .filter(|p| !callees.contains(&p.span))
+        .filter_map(|p| match &p.kind {
+            ExprKind::Name(n) => Some((n.clone(), p.span)),
+            _ => None,
+        })
         .collect()
 }
 
@@ -195,6 +222,11 @@ fn shown(module: &Module) -> Shown {
     });
     let mut out = Shown::new();
     for r in recs {
+        // Only a dataclass's generated `repr` shows its fields.
+        let explicit = r.methods.iter().any(|m| m.name == "__repr__");
+        if r.kind == RecordKind::Plain || explicit {
+            continue;
+        }
         let mut held = Vec::new();
         r.fields
             .iter()
@@ -262,25 +294,9 @@ fn started(e: &Expr, types: &Types) -> Vec<(String, Span)> {
     if !executor || !matches!(attr.name.as_str(), "submit" | "map") {
         return Vec::new();
     }
-    let mut parts = Vec::new();
     args.iter()
-        .for_each(|a| scope::subexprs(&a.value, &mut parts));
-    // A callee in an argument runs here, in the submitter: only the value
-    // it returns reaches the task.
-    let callees: HashSet<Span> = parts
-        .iter()
-        .filter_map(|p| match &p.kind {
-            ExprKind::Call { func, .. } => Some(func.span),
-            _ => None,
-        })
-        .collect();
-    parts
-        .into_iter()
-        .filter(|p| !callees.contains(&p.span))
-        .filter_map(|p| match &p.kind {
-            ExprKind::Name(n) => Some((n.clone(), e.span)),
-            _ => None,
-        })
+        .flat_map(|a| values(&a.value))
+        .map(|(n, _)| (n, e.span))
         .collect()
 }
 

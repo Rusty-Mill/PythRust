@@ -1,0 +1,40 @@
+# A plain class's explicit `__repr__` shows only what it writes: an annotated
+# field's own `__repr__`, which calls a cached function, never runs (D269).
+import concurrent.futures
+from functools import cache
+
+
+@cache
+def fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+
+class Inner:
+    def __init__(self, n: int):
+        self.n = n
+
+    def __repr__(self) -> str:
+        return "Inner" + str(fib(self.n))
+
+
+class Outer:
+    def __init__(self, inner: Inner):
+        self.inner: Inner = inner
+
+    def __repr__(self) -> str:
+        return "Outer"
+
+
+def job(o: Outer) -> str:
+    return str(o)
+
+
+def main() -> None:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        f = ex.submit(job, Outer(Inner(5)))
+        print(f.result())
+
+
+main()
