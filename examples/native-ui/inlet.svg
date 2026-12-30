@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="424" height="208" viewBox="0 0 424 208">
+  <title>Last light above the inlet</title>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#ef8d71"/><stop offset="1" stop-color="#ffe7b3"/>
+    </linearGradient>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#87b4ac"/><stop offset="1" stop-color="#285c65"/>
+    </linearGradient>
+  </defs>
+  <rect width="424" height="208" fill="url(#sky)"/>
+  <circle cx="264" cy="92" r="49" fill="#fff4cc"/>
+  <path fill="#a66c6a" d="M0 84 45 46 87 81 107 75 158 112 199 96 266 132 327 77 352 89 424 33V148H0Z"/>
+  <path fill="#575968" d="M0 54 77 110 136 93 203 133H0ZM424 66 386 88 365 85 293 133H424Z"/>
+  <path fill="url(#sea)" d="M0 132H424V208H0Z"/>
+  <path d="M229 136h65m-58 6h43m-59 8h69m-53 9h37m-17 11h33m-59 16h35" stroke="#ffdeb2" stroke-width="3" stroke-linecap="round"/>
+  <path fill="#183e48" d="M0 110 51 127 79 144 136 153 0 166ZM424 104 378 129 333 140 424 151Z"/>
+  <path fill="#102f36" d="M0 173Q58 161 107 180T231 208H0ZM424 161 380 174 339 181 301 208H424Z"/>
+  <g fill="#102f36">
+    <path d="M33 189V84l-17 38h9L8 152h11L0 181ZM33 189V84l17 38h-9l17 30H47l19 29Z"/>
+    <path d="M387 182V101l-15 37h8l-18 27h9l-15 20ZM387 182V101l15 37h-8l18 27h-9l15 20Z"/>
+  </g>
+  <path d="M142 53q6-2 11 4 4-6 11-4m8-12q5-2 9 3 3-5 8-3" stroke="#493e4f" stroke-width="2" fill="none"/>
+</svg>

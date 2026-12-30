@@ -12,6 +12,191 @@ def expect(actual, expected):
 def test_boards():
     flow: ui.Storyboard = ui.Storyboard()
     first: ui.Artboard = flow.current()
+    pose = ui.ReferencePlacement()
+    pose.center(480, 400, 960, 600, True)
+    if pose.scale != 50 or pose.x != 0 or pose.y != 50:
+        raise ValueError("fit reference")
+    pose.update("down 30 40", 10, 20, 480, 400, 50)
+    pose.update("drag 32 48", 10, 20, 480, 400, 50)
+    pose.update("up 15 42", 10, 20, 480, 400, 50)
+    pose.update("Shift+Down", 10, 20, 480, 400, 50)
+    if pose.x != -30 or pose.y != 64 or pose.dragging:
+        raise ValueError("drag reference at half zoom")
+    pose.update("Home", 10, 20, 480, 400, 50)
+    if pose.scale != 100 or pose.x != 0 or pose.y != 0:
+        raise ValueError("reference reset")
+    original_source = flow.source()
+    pose.place(-12, 42, 85)
+    flow.set_reference(-1, ui.SavedReference("Before", "baseline.png", pose, 1, 60))
+    pose.place(20, -3, 100)
+    flow.set_reference(-1, ui.SavedReference("After", "next.png", pose, 3, 50))
+    saved = flow.source()
+    restored_refs = ui.Storyboard()
+    if not restored_refs.restore(saved) or restored_refs.source() != saved or len(restored_refs.references) != 2:
+        raise ValueError("restore saved references")
+    for invalid in ["../unsafe.png", ".png", "file.pyr", "C:bad.png"]:
+        if restored_refs.restore(saved.replace("baseline.png", invalid)) or restored_refs.source() != saved:
+            raise ValueError("reference path validation")
+    if restored_refs.restore(saved.replace("After|", "before|")) or restored_refs.restore(saved.replace("|85|", "|500|")):
+        raise ValueError("invalid reference metadata")
+    if not restored_refs.append_page(False) or not restored_refs.restore(restored_refs.source()) or len(restored_refs.references) != 2:
+        raise ValueError("multi-board reference round trip")
+    portable = ui.SavedReference("Portable", "pixel.png", pose, 2, 30)
+    portable.data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    picture = ui.Artboard()
+    picture.add("1|Image|20|30|160|90|0|1|Preview|~i" + portable.data)
+    picture_layer: ui.Layer = picture.layers[0]
+    picture.resize_layer(picture_layer, 208, 112)
+    cropper = ui.ImageCrop()
+    cropper.start(picture_layer, 0, 0, 100, 100)
+    cropper.width = 200
+    cropper.height = 200
+    cropper.reset()
+    cropper.update("down 0 0")
+    cropper.update("drag 10 25")
+    cropper.update("up 10 25")
+    if cropper.region() != "20,50,180,150":
+        raise ValueError("crop drag did not scale to source pixels")
+    cropper.update("down 50 50")
+    cropper.update("up -5 -5")
+    if cropper.region() != "0,0,180,150":
+        raise ValueError("crop move bounds")
+    cropper.aspect(4, 5)
+    if cropper.region() != "20,0,160,200":
+        raise ValueError("portrait crop")
+    cropper.update("Home")
+    if cropper.region() != "":
+        raise ValueError("crop reset")
+    picture_layer.pins = 8
+    picture_layer.crop_image("0,0,1,1")
+    try:
+        picture_layer.crop_image("0,0,2,1")
+        raise ValueError("out of bounds crop accepted")
+    except ValueError as crop_failure:
+        if "Invalid crop" not in str(crop_failure):
+            raise ValueError("crop validation failed")
+    picture.copy_layer(picture_layer, 2)
+    if not picture.restore(picture.source()) or len(picture.layers) != 2:
+        raise ValueError("image layer source round trip")
+    duplicate: ui.Layer = picture.layers[1]
+    if duplicate.crop != "0,0,1,1" or duplicate.image_size() != "1,1" or duplicate.cropped_data == "":
+        raise ValueError("cropped image copy")
+    if duplicate.image_data != portable.data or duplicate.height != 112 or duplicate.value != 1:
+        raise ValueError("image layer copy")
+    markup = layout_html.markup(picture)
+    returned: ui.Artboard = layout_html.parse(markup)
+    if returned.source() != picture.source():
+        raise ValueError("embedded HTML image round trip")
+    duplicate.crop_image("")
+    if duplicate.image_pixels() != portable.data or picture.restore(picture.source().replace("~c0,0,1,1", "~c0,0,2,1")):
+        raise ValueError("crop reset or invalid source crop")
+    if picture.restore(picture.source().replace(portable.data, "invalid")):
+        raise ValueError("accepted malformed image")
+    primitives = ui.Artboard()
+    primitives.place_shape(1, "Rectangle")
+    primitives.place_shape(2, "Ellipse")
+    primitives.place_shape(3, "Triangle")
+    primitives.place_path(4, "M80 0L160 80L80 160L0 80Z", "Diamond")
+    restored = ui.Artboard()
+    if not restored.restore(primitives.source()) or len(restored.layers) != 4:
+        raise ValueError("Shape round trip")
+    for slot in range(4):
+        primitive: ui.Layer = restored.layers[slot]
+        pen = ui.VectorEditor()
+        pen.start(primitive, 0, 0, 160, 160)
+        pen.edit_points(0)
+        counts = [4, 13, 3, 4]
+        if primitive.value != 2 or len(pen.point_x) != counts[slot]:
+            raise ValueError("Primitive path geometry")
+    curves = ui.Artboard()
+    curves.add("1|Image|10|10|200|100|0|0|Curve|~isvg:PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyMDAiIGhlaWdodD0iMTAwIj48cGF0aCBzdHJva2U9IiMyYjYzNjIiIHN0cm9rZS13aWR0aD0iMyIgZmlsbD0ibm9uZSIgZD0iTTEwIDgwQzIwIDEwIDE2MCAxMCAxOTAgODAiLz48L3N2Zz4=")
+    curve: ui.Layer = curves.layers[0]
+    handles = ui.VectorEditor()
+    handles.start(curve, 20, 10, 400, 200)
+    handles.edit_points(0)
+    if handles.insert_at(100, 190) or handles.data != handles.original or handles.point != 0:
+        raise ValueError("A missed click changed the path")
+    if not handles.insert_at(96, 91) or handles.point != 3 or len(handles.point_x) != 7:
+        raise ValueError("Insert at pointer missed the cubic")
+    if handles.point_x[3] != 38 or handles.point_y[3] != 41:
+        raise ValueError("Inserted point must follow the clicked position")
+    handles.remove_anchor()
+    if handles.point_x[1] != 20 or handles.point_y[2] != 10:
+        raise ValueError("Non-midpoint removal lost curve geometry")
+    handles.reset()
+    handles.edit_points(0)
+    if len(handles.point_x) != 4 or not handles.pick_point(60, 30) or handles.point != 1:
+        raise ValueError("Bezier hit test")
+    handles.move_point(5, 10)
+    if handles.point_x[1] != 25 or handles.point_y[1] != 20 or handles.point_x[0] != 10:
+        raise ValueError("Bezier handle drag")
+    handles.edit_points(0)
+    handles.move_point(3, 0)
+    if handles.point_x[1] != 28 or handles.point_x[0] != 13 or handles.point_x[2] != 160:
+        raise ValueError("Bezier anchor drag")
+    handles.split_segment()
+    if handles.point != 3 or len(handles.point_x) != 7 or handles.first_link[3] != -1:
+        raise ValueError("Cubic subdivision did not select the midpoint")
+    handles.remove_anchor()
+    if handles.point != 0 or len(handles.point_x) != 4 or handles.point_x[1] != 28 or handles.point_x[2] != 160:
+        raise ValueError("Removing a midpoint changed the original curve")
+    stable_curve = handles.data
+    try:
+        handles.remove_anchor()
+        raise ValueError("Removed the last open segment")
+    except OSError as anchor_problem:
+        if handles.data != stable_curve or handles.point != 0:
+            raise ValueError("Failed deletion changed the draft")
+    handles.apply(curve)
+    if not curves.restore(curves.source()):
+        raise ValueError("Bezier source round trip")
+    vector = ui.Artboard()
+    vector.add("1|Image|20|30|160|90|0|1|Vector|~isvg:PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0MCIgaGVpZ2h0PSIyMCI+PHJlY3Qgd2lkdGg9IjQwIiBoZWlnaHQ9IjIwIiBmaWxsPSIjZTA4MDUwIi8+PC9zdmc+")
+    logo: ui.Layer = vector.layers[0]
+    if logo.image_size() != "40,20" or layout_html.parse(layout_html.markup(vector)).source() != vector.source():
+        raise ValueError("vector HTML round trip")
+    logo.crop_image("4,2,16,10")
+    shape_editor = ui.VectorEditor()
+    shape_editor.start(logo, 0, 0, 400, 200)
+    if not shape_editor.pick(30, 20) or shape_editor.kind != "rect" or shape_editor.values[0] != "#e08050":
+        raise ValueError("shape hit test")
+    original_pixels = logo.cropped_data
+    shape_editor.change("fill", "#23B0CC")
+    shape_editor.move(1, 2)
+    if logo.image_data != shape_editor.original:
+        raise ValueError("vector draft leaked")
+    shape_editor.reset()
+    if shape_editor.data != logo.image_data:
+        raise ValueError("vector reset")
+    shape_editor.change("fill", "#11CC66")
+    try:
+        shape_editor.change("opacity", "4")
+        raise ValueError("invalid vector opacity")
+    except OSError as svg_problem:
+        if shape_editor.values[0] != "#11CC66":
+            raise ValueError("invalid edit changed draft")
+    shape_editor.apply(logo)
+    if logo.cropped_data == original_pixels or logo.crop != "4,2,16,10":
+        raise ValueError("vector edit did not refresh crop")
+    if layout_html.parse(layout_html.markup(vector)).source() != vector.source():
+        raise ValueError("vector crop round trip")
+    flow.set_reference(1, portable)
+    combined = flow.source()
+    if not restored_refs.restore(combined) or restored_refs.source() != combined:
+        raise ValueError("embedded reference did not round trip")
+    if restored_refs.restore(combined.replace(portable.data, "invalid")) or restored_refs.source() != combined:
+        raise ValueError("invalid embedded image damaged references")
+    loaded: ui.SavedReference = restored_refs.references[1]
+    try:
+        loaded.open_embedded()
+        raise ValueError("reference opened without a window")
+    except OSError as problem:
+        if "window" not in str(problem):
+            raise ValueError("embedded reference did not decode")
+    flow.remove_reference(0)
+    flow.remove_reference(0)
+    if flow.source() != original_source:
+        raise ValueError("reference removal changed runnable code")
     first.draw(11, 17)
     first.snapshot()
     if first.left != 11 or first.top != 17 or first.draw_comparison(0, 0, 100, 3, 50) != -1:

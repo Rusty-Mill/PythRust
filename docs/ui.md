@@ -416,7 +416,7 @@ overview always show the live design.
 - **Split view** shows the snapshot on the left. The same controls move
   the divider.
 - **Difference** marks changed pixels in pink. Stronger channel changes
-  appear darker. The count compares the two top-left-aligned artboards
+  appear darker. The count compares the positioned reference with the board
   before zoom, excluding editor controls and selection outlines. It includes
   pixels outside the overlap on either board. The current board bounds
   clip the displayed result, so removed areas can contribute to the count
@@ -425,7 +425,8 @@ overview always show the live design.
 **Hide** restores the widget palette. **Replace snapshot** captures the
 current board, and **Clear snapshot** frees the reference. Each window
 holds one in-memory snapshot. Designer clears it when opening a document.
-Snapshots never enter the generated program, edit history or saved files.
+Capturing alone leaves the design unchanged. Adding a named reference
+records the PNG filename and view settings in the design's undo history.
 
 Run `pythrust run examples/native-ui/compare.pyr` to try this outside
 Designer. Press **Move** to return the button to its original position
@@ -435,6 +436,202 @@ Modes 1, 2 and 3 select overlay, split and difference. Amount is a percentage.
 The method returns the changed pixel count, or −1 without a reference.
 Call `board.clear_snapshot()` to release it. Draw interactive controls in
 logical board coordinates when using this offscreen pass.
+
+### Keep named comparisons with a design
+
+Open `pythrust workbench --design examples/native-ui/references.pyr`.
+Switch to artboard 2 with **Ctrl+Right**, press **Ctrl+8** and choose
+**Split review**. Enter loads the linked PNG, restores its 99% scale and
+one-pixel offset, and shows it beside the live board. Choose **Pixel
+changes** to compare an embedded copy at its original size. You can also
+reach **References** through the PNG dialog.
+
+1. Capture with **Ctrl+M** or open a PNG with **Ctrl+N**. Adjust the
+   comparison and position, then press **Ctrl+8**.
+2. Name the view. Press **Ctrl+E** to switch between a linked file and
+   an embedded copy. Choose **Add view** (Ctrl+Enter). In linked mode,
+   Designer saves a new capture beside the design using the view name.
+   If that name exists, choose another. Multiple views can link to one PNG.
+   Embedded mode stores the current pixels in the design itself.
+3. Save the design with **Ctrl+S**. Keep linked PNGs beside it when moving
+   the design. Reopening a document reads the list without loading images.
+   Select an entry with the arrows and press Enter to read its current PNG.
+4. To replace an entry, select it while a comparison is active and choose
+   **Update selected** (Ctrl+U). This uses the current image, name,
+   placement, storage choice, mode and opacity or split percentage. **Remove**
+   requires confirmation and leaves the file on disk. Undo and redo
+   restore list changes without creating or deleting files.
+
+Each design supports up to 32 uniquely named views. The reusable
+`ui.Storyboard` stores them as `ui.SavedReference` entries. Use
+`flow.set_reference(-1, entry)` to append, a zero-based index to replace,
+or `flow.remove_reference(index)` to unlink. The generated program stores
+the records as comments. Running the prototype does not require the PNGs.
+
+Use embedded mode for a portable review or a fixed baseline. The copy
+reflects the comparison pixels, including any transparency flattened onto
+white. It does not follow changes to an external PNG. The full design
+must fit within 1 MiB, including the Base64 PNG data for each embedded
+view. If a copy is too large, keep the reference linked.
+
+In an open window, call `entry.embed()` to copy the active snapshot into
+a saved reference and `entry.open_embedded()` to restore it. The latter
+returns the dimensions as text. In `examples/native-ui/compare.pyr`,
+Ctrl+E restores the initial card after loading a different reference.
+
+### Align a reference
+
+Capture a snapshot with **Ctrl+M** or open a PNG reference. Choose
+**Position** in the left panel or press **Ctrl+Space**. Drag on the board
+to move the reference without moving layers. Arrow keys nudge it by one
+logical pixel. Page Up and Page Down adjust the scale by one percentage
+point, from 1% to 400%. Hold Shift for steps of ten.
+
+**Center** (End) keeps the scale and centers the reference. **Fit**
+(Ctrl+F) scales it proportionally to fit the current board and centers it.
+**Reset** (Home) returns to 100% at the top left. Enter applies the changes
+and Escape restores the previous placement. The placement follows the
+reference between boards until you capture or open a new one.
+
+Comparison exports use the applied position and scale. Saving the reference
+writes the original pixels. Scaled comparisons sample the nearest source
+pixel. Parts of the reference outside the current board still count as
+differences.
+
+In `examples/native-ui/compare.pyr`, drag to reposition the snapshot and
+use Page Up, Page Down or Home to change the scale or reset it.
+`ui.ReferencePlacement()` holds the logical offsets and scale. Pass it as
+the last argument to `board.draw_aligned(x, y, zoom, mode, amount, placement)`
+and `board.export_aligned(path, mode, amount, placement)`. Route drag events
+to `placement.update(event, x, y, board.width, board.height, zoom)` using
+the same origin and display zoom as the drawing pass.
+
+### Place an image on the artboard
+
+Choose **Image** in Widgets, press **Ctrl+9** or select **Image** in the PNG dialog.
+Enter a PNG or SVG filename beside the design and press Enter. The image starts
+centered, scaled down if needed to leave a 16-pixel margin. Drag to move
+it and resize with the corner handle. In Properties, choose **Fit** to
+show the whole image, **Cover** to crop from the center, or **Fill** to
+stretch to the layer bounds. Transparent pixels reveal the layers below.
+
+Select an image and choose **Crop** or press **Ctrl+7**. Drag a corner
+to resize the crop, drag inside to move it, or draw a new rectangle from
+outside the selection. Arrow keys move by one source pixel. Shift+arrows
+adjust width and height. The 1, 2 and 3 keys start centered crops at
+1:1, 4:5 and 16:9. Choose **Apply crop** or press Enter to commit one
+undoable change. Escape discards the draft. Reset (Home) followed by Enter
+restores the original. Fit, Cover and Fill apply to the cropped region.
+
+Save with **Ctrl+S**. The design contains the image, so you can move it
+without the original file. Use a static PNG up to 16 MiB or a UTF-8 SVG
+up to 256 KiB. Both have a maximum intrinsic size of 1600 × 1000.
+The whole design, including the re-encoded Base64 data, must fit in 1 MiB.
+The F10 HTML exchange accepts embedded PNG data URLs within its fragment
+limit and does not load external images. The layer label supplies alt text.
+
+Try **Ctrl+9** with `inlet.svg` in the `examples/native-ui` folder, or open
+`vectors.pyr` for the finished example. Designer embeds the SVG source
+and rasterizes it at the layer size, including after a crop. The static
+subset supports paths, basic shapes, groups, gradients and clip paths.
+Outline text and expand symbol instances before importing. Scripts,
+external images, filters, live text and style elements are unsupported.
+An SVG stays one image layer. Select it and click **Shapes** or press
+**Ctrl+6** to edit the full artwork, including areas outside a crop.
+Click a shape or use Page Up and Page Down to cycle through the source
+order. Use the keyboard to reach obscured shapes. Drag to move a shape
+or use arrow keys when the value field has no focus.
+
+Choose Fill or Stroke to use a swatch, enter a six-digit hex color with
+a leading #, or choose None. Width is the stroke width. Opacity runs
+from 0 to 1. For a path, the Path field accepts SVG path commands.
+An empty field means the property has no explicit attribute on this
+shape. Tab moves between properties and previews the current edit.
+Reset restores the original artwork for this session. Enter applies
+all changes as one undo step. Escape discards the draft. Save with
+Ctrl+S. The imported file stays untouched.
+
+To start without a file, click **Rect**, **Oval** or **Tri** below Snap in
+Widgets, or drag the button onto the board. Escape cancels a drag.
+Ctrl+2, Ctrl+3 and Ctrl+4 insert a rectangle, ellipse and triangle respectively.
+Resize the layer by its corner to stretch the shape. Ctrl+6 opens paint
+and path editing, then Ctrl+5 shows the anchors.
+
+```python
+board = ui.Artboard()
+board.place_shape(1, "Ellipse")
+board.place_path(2, "M80 0L160 80L80 160L0 80Z", "Diamond")
+```
+
+Each call adds a centered, embedded SVG layer. Use a unique layer key.
+The presets are `Rectangle`, `Ellipse` and `Triangle`. Custom paths use
+160 × 160 coordinates. The default fill is teal. Set the layer's position
+to arrange multiple shapes, which initially overlap.
+
+For example, open `examples/native-ui/vectors.pyr`, select the landscape
+and press Ctrl+6. Page Down selects the sun. Choose a new fill and
+press Enter. In PythRust, create `editor = ui.VectorEditor()`, call
+`editor.start(layer, x, y, width, height)`, then `editor.select(1)`,
+`editor.change("fill", "#FFF482")` and `editor.apply(layer)`.
+`editor.pick(x, y)` selects by pointer position. `editor.draw()` paints
+the draft with selection bounds. Inline CSS declarations take precedence
+and must be converted to attributes before editing the affected property.
+
+### Edit SVG anchors and Bézier handles
+
+In `vectors.pyr`, select the landscape, press **Ctrl+6**, then press
+**Page Up** four times to select the foreground shoreline. Choose
+**Points** or press **Ctrl+5**. Hollow blue squares mark anchors and
+solid orange squares mark control handles. The selected point has an
+outer border. Drag a point, or press Tab and Shift+Tab to cycle through
+the points. Arrow keys move one artwork pixel and Shift+arrows move ten.
+Moving an anchor carries its attached handles. Moving a handle alone
+changes the curve without moving its endpoints.
+
+Click the selected path to insert a new anchor at the nearest point on
+the curve. Keep the button down and drag to reshape it immediately.
+Existing anchors and handles take priority within eight preview pixels.
+Clicks farther than six preview pixels from the path leave it unchanged.
+For a standalone example, run `examples/native-ui/curves.pyr`. The
+example starts with an extra anchor on the first curve. Delete removes
+it and Home restores the original path. Changes stay in memory.
+
+Choose **Split segment** or press **Insert** to add an anchor halfway
+along the segment after the selected anchor. Selecting a handle splits
+its own curve. At the end of an open path, Insert splits the last
+segment. At the end of a closed path it splits the closing edge.
+The new anchor stays selected. Splitting preserves the shape of a line,
+quadratic or cubic curve.
+
+Choose **Remove anchor** or press **Delete** on a blue anchor. Removing
+an unchanged midpoint restores the original segment. Removing another
+interior anchor joins its neighbors and can change the shape. An open
+subpath keeps at least two anchors and a closed one keeps at least three.
+
+**Done** returns to the path commands. **Apply** commits the entire
+shape draft in one step. Escape cancels all changes since opening Shapes.
+On the first point edit, relative and shorthand commands expand into
+absolute commands and elliptical arcs become cubic approximations.
+Paths with more than 1,024 points and handles use the Path field instead.
+
+In PythRust, call `editor.edit_points(0)` on a selected path, then
+`editor.pick_point(x, y)` and `editor.move_point(dx, dy)`. The picker
+and `editor.insert_at(x, y)` use window coordinates. Insertion returns
+False on a miss and selects the new point on success. Movement uses
+artwork pixels. Use
+`editor.split_segment()` and `editor.remove_anchor()` on the selection. Call
+`editor.apply(layer)` to update the embedded design.
+
+F10 exports a PNG preview with the SVG source in `data-original` so
+Designer can restore the vector when importing the fragment.
+
+Use `board.place_png(key, path, label)` or `board.place_svg(key, path, label)`
+to add an image from PythRust.
+Use `layer.crop_image("24,24,432,240")` for a rectangle specified as
+left, top, width and height in original pixels. An empty string clears
+the crop. `ui.ImageCrop` manages a draft with `start(layer, x, y, w, h)`,
+`update(event)`, `aspect(horizontal, vertical)` and `region()`.
+See `examples/native-ui/images.pyr` for a runnable cropped design.
 
 ### Save a reference or export a PNG
 
@@ -449,13 +646,14 @@ file and leave existing files untouched.
 | Artboard | The current board at its logical size, without selection outlines or editor controls |
 | Save ref | The original snapshot, even after you have changed the design |
 | Open ref | A PNG loaded into the comparison panel at 50% opacity |
+| Image | An editable PNG or static SVG layer on the current board |
 | Comparison | The active overlay, split or difference view at the current board size |
 
 For example, capture a reference with **Ctrl+M**, choose **Save ref** and
 save `reference.png`. Reopen the design and choose **Open ref** to use that
 file again. A successful load replaces the in-memory reference. An invalid
 file leaves it intact. Use a static PNG up to 1600 × 1000 and 16 MiB.
-Transparent pixels are composited over white.
+For comparison references, transparent pixels are composited over white.
 
 The reusable artboard API offers `board.save_snapshot(path)`,
 `board.load_snapshot(path)` and `board.export_png(path, mode, amount)`.
@@ -773,7 +971,12 @@ The parser accepts up to 65,536 characters. Try this fragment
 ```
 
 Use simple containers, headings, labels, paragraphs, buttons, text inputs,
-checkboxes, range controls, progress bars and horizontal rules. Quote
+checkboxes, range controls, progress bars, horizontal rules and embedded
+PNG images. For images use an `img` tag with a `data:image/png;base64,`
+source and `object-fit` set to `contain`, `cover` or `fill`. Cropped images
+export the visible region in `src` and keep the original in `data-original`
+with a `data-crop` rectangle. Both count toward the fragment limit.
+**The original pixels remain accessible to recipients.** Quote
 attributes. Use whole pixels for sizes, offsets, padding and gaps. The
 importer handles simple vertical stacks, explicit positions and three-
 or six-digit hex colors. HTML exported by Designer preserves color pairs.
@@ -790,6 +993,9 @@ x, y, width, height, palette index, value, escaped label, optional parent ID
 and optional shared widget ID. A final resize field stores horizontal mode
 (0 left, 1 right, 2 stretch) plus three times vertical mode (0 top, 1 bottom,
 2 stretch). Existing rows without pins keep their original behavior.
+Image rows append an optional `|~cX,Y,W,H` crop followed by `|~i` and the
+original Base64 PNG data or `svg:` and Base64 SVG data. Their value selects
+Fit (0), Cover (1) or Fill (2).
 A multi-screen file uses `ui.Storyboard` and stores the one-based destination
 in the button value. Zero means no link. The reader
 checks the complete generated source before visual editing. Custom programs

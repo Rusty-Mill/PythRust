@@ -311,17 +311,22 @@ impl Session {
             .file
             .as_mut()
             .ok_or_else(|| io::Error::other("Open a source file first"))?;
-        if action == "png.path" {
+        if matches!(action, "png.path" | "image.path") {
+            let extension = value.to_ascii_lowercase();
+            let accepted = extension.ends_with(".png")
+                || (action == "image.path" && extension.ends_with(".svg"));
             if value.len() > 120
                 || value.starts_with(['.', ' '])
-                || !value.to_ascii_lowercase().ends_with(".png")
+                || !accepted
                 || !value
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || b"._- ".contains(&c))
             {
-                return Err(io::Error::other(
-                    "Use a .png filename in the document folder",
-                ));
+                return Err(io::Error::other(if action == "image.path" {
+                    "Use a .png or .svg filename in the document folder"
+                } else {
+                    "Use a .png filename in the document folder"
+                }));
             }
             return doc
                 .path
@@ -429,6 +434,9 @@ mod tests {
         ] {
             assert!(session.action("png.path", name).is_err());
         }
+        assert!(session.action("image.path", "../other.svg").is_err());
+        assert!(session.action("png.path", "logo.svg").is_err());
+        assert!(session.action("image.path", "logo.SVG").is_ok());
         let output = session.action("png.path", "Board 2.PNG").unwrap();
         assert_eq!(Path::new(&output), dir.path().join("Board 2.PNG"));
         assert!(!Path::new(&output).exists());

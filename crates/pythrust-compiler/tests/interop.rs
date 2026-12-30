@@ -1414,6 +1414,10 @@ fn bundled_ui_examples_and_headless_regressions() {
         "examples/native-ui/library-tree.pyr",
         "examples/native-ui/reconcile.pyr",
         "examples/native-ui/compare.pyr",
+        "examples/native-ui/references.pyr",
+        "examples/native-ui/images.pyr",
+        "examples/native-ui/vectors.pyr",
+        "examples/native-ui/curves.pyr",
         "examples/native-ui/controls.pyr",
         "examples/native-ui/workspace.pyr",
     ] {

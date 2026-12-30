@@ -656,6 +656,27 @@ class Workbench:
         if self.window.width < 936 or self.window.height < 672:
             return
         action = self.design.update(event)
+        if action.startswith("reference."):
+            try:
+                reference_path = ""
+                if self.design.saved_path != "":
+                    reference_path = _studio.request("png.path", self.design.saved_path)
+                self.design.saved_file(action, reference_path)
+            except OSError as error:
+                self.design.saved_error = str(error)
+                return
+            except ValueError as error:
+                self.design.saved_error = str(error)
+                return
+        if action == "png.place":
+            try:
+                self.design.place_image(_studio.request("image.path", self.design.png_name.text.strip()))
+            except OSError as error:
+                self.design.png_error = str(error)
+                return
+            except ValueError as error:
+                self.design.png_error = str(error)
+                return
         if action == "png.file":
             try:
                 self.design.png_file(_studio.request("png.path", self.design.png_name.text.strip()))

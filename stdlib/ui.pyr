@@ -137,7 +137,7 @@ class Actions:
             captions.append(item.caption)
             messages.append(item.message)
         self.messages = messages
-        self.buttons = Buttons(x, y, width, captions)
+        self.buttons: Buttons = Buttons(x, y, width, captions)
 
     def update(self, event):
         index = self.buttons.update(event)
@@ -2312,6 +2312,9 @@ def stack_bounds(spec: str, lower: int, upper: int) -> list[int]:
 class Layer:
     def __init__(self, key: int, kind: str, x: int, y: int, width: int, height: int, tone: int, value: int, title: str):
         self.key = key
+        self.image_data = ""
+        self.crop = ""
+        self.cropped_data = ""
         self.parent = -1
         self.component = 0
         self.variant = "Default"
@@ -2360,6 +2363,33 @@ class Layer:
         self.check: CheckBox = CheckBox(title, value > 0)
         self.slider: Slider = Slider(100, value)
 
+    def image_size(self):
+        return surface.image_size(self.image_data)
+
+    def crop_image(self, region: str):
+        if self.kind != "Image":
+            raise ValueError("Select an image to crop")
+        pixels = ""
+        if region != "":
+            pixels = surface.crop_png(self.image_data, region)
+            if pixels == "":
+                raise ValueError("Invalid crop or cropped PNG too large")
+        self.crop = region
+        self.cropped_data = pixels
+
+    def export_pixels(self):
+        if self.image_data.startswith("svg:") and self.crop == "":
+            return surface.crop_png(self.image_data, "0,0," + self.image_size())
+        return self.image_pixels()
+
+    def image_pixels(self):
+        if self.crop != "":
+            return self.cropped_data
+        return self.image_data
+
+    def draw_original(self, x: int, y: int, w: int, h: int):
+        surface.image(x, y, w, h, 2, self.image_data)
+
     def typography(self, size: int, face: int, align: int):
         if self.kind not in ["Heading", "Label"] or size < 8 or size > 64 or face < 0 or face > 7 or align < 0 or align > 2:
             raise ValueError("Invalid text style")
@@ -2388,7 +2418,7 @@ class Layer:
         fields = [1, 2]
         if self.kind in ["Heading", "Label"]:
             fields.append(4)
-        if self.kind in ["Checkbox", "Slider", "Progress"]:
+        if self.kind in ["Checkbox", "Slider", "Progress", "Image"]:
             fields.append(8)
         return fields
 
@@ -2484,6 +2514,10 @@ class Layer:
                 flags += 2
             name = self.name.replace("%", "%25").replace("\\", "%5C").replace('"', "%22").replace("|", "%7C").replace("\n", " ").replace("\r", " ")
             text += "|@" + str(flags) + name
+        if self.kind == "Image":
+            if self.crop != "":
+                text += "|~c" + self.crop
+            text += "|~i" + self.image_data
         return f"{self.key}|{self.kind}|{self.x}|{self.y}|{self.width}|{self.height}|{self.tone}|{self.value}|{text}"
 
     def draw(self, left, top):
@@ -2498,7 +2532,12 @@ class Layer:
         y = top + self.y
         w = self.width
         color = tokens.ink(self.tone)
-        if self.kind == "Panel":
+        if self.kind == "Image":
+            pixels = self.image_pixels()
+            if self.image_data.startswith("svg:") and self.crop != "":
+                pixels = self.image_data + ":" + self.crop
+            surface.image(x, y, w, self.height, self.value, pixels)
+        elif self.kind == "Panel":
             panel(x, y, w, self.height, tokens.fill(self.tone))
         elif self.kind in ["Heading", "Label"]:
             lines = self.text_lines()
@@ -2535,6 +2574,398 @@ class Layer:
         elif self.kind == "Slider":
             self.slider.update(event)
         return ""
+
+
+class ImageCrop:
+    def __init__(self):
+        self.width = 1
+        self.height = 1
+        self.x = 0
+        self.y = 0
+        self.w = 1
+        self.h = 1
+        self.left = 0
+        self.top = 0
+        self.view_w = 1
+        self.view_h = 1
+        self.drag = ""
+        self.ax = 0
+        self.ay = 0
+
+    def start(self, node: Layer, x: int, y: int, w: int, h: int):
+        size = node.image_size().split(",")
+        if len(size) != 2 or w < 1 or h < 1:
+            raise ValueError("Expected an image and positive crop viewport")
+        self.width = int(size[0])
+        self.height = int(size[1])
+        self.view_w = max(1, min(w, h * self.width // self.height))
+        self.view_h = max(1, min(h, w * self.height // self.width))
+        self.left = x + (w - self.view_w) // 2
+        self.top = y + (h - self.view_h) // 2
+        self.reset()
+        if node.crop != "":
+            parts = node.crop.split(",")
+            self.x = int(parts[0])
+            self.y = int(parts[1])
+            self.w = int(parts[2])
+            self.h = int(parts[3])
+
+    def reset(self):
+        self.x = 0
+        self.y = 0
+        self.w = self.width
+        self.h = self.height
+        self.drag = ""
+
+    def aspect(self, horizontal: int, vertical: int):
+        if horizontal < 1 or vertical < 1 or horizontal > 1600 or vertical > 1600:
+            raise ValueError("Invalid crop ratio")
+        self.w = max(1, min(self.width, self.height * horizontal // vertical))
+        self.h = max(1, min(self.height, self.width * vertical // horizontal))
+        self.x = (self.width - self.w) // 2
+        self.y = (self.height - self.h) // 2
+        self.drag = ""
+
+    def region(self):
+        if self.w == self.width and self.h == self.height:
+            return ""
+        return f"{self.x},{self.y},{self.w},{self.h}"
+
+    def bounds(self) -> list[int]:
+        x = self.left + self.x * self.view_w // self.width
+        y = self.top + self.y * self.view_h // self.height
+        right = self.left + (self.x + self.w) * self.view_w // self.width
+        bottom = self.top + (self.y + self.h) * self.view_h // self.height
+        return [x, y, max(1, right - x), max(1, bottom - y)]
+
+    def update(self, event: str):
+        if event == "Home":
+            self.reset()
+        elif event == "blur":
+            self.drag = ""
+        elif event in ["Left", "Right", "Up", "Down", "Shift+Left", "Shift+Right", "Shift+Up", "Shift+Down"]:
+            dx = 0
+            dy = 0
+            if event.endswith("Left"):
+                dx = -1
+            elif event.endswith("Right"):
+                dx = 1
+            elif event.endswith("Up"):
+                dy = -1
+            else:
+                dy = 1
+            if event.startswith("Shift+"):
+                self.w = max(1, min(self.width - self.x, self.w + dx))
+                self.h = max(1, min(self.height - self.y, self.h + dy))
+            else:
+                self.x = max(0, min(self.width - self.w, self.x + dx))
+                self.y = max(0, min(self.height - self.h, self.y + dy))
+        elif event.startswith("down ") or event.startswith("drag ") or event.startswith("up "):
+            parts = event.split(" ")
+            mx = int(parts[1])
+            my = int(parts[2])
+            px = max(0, min(self.width, ((mx - self.left) * self.width + self.view_w // 2) // self.view_w))
+            py = max(0, min(self.height, ((my - self.top) * self.height + self.view_h // 2) // self.view_h))
+            if parts[0] == "down":
+                if not contains(self.left - 6, self.top - 6, self.view_w + 13, self.view_h + 13, mx, my):
+                    return
+                rect = self.bounds()
+                for i in range(4):
+                    if contains(rect[0] + i % 2 * rect[2] - 6, rect[1] + i // 2 * rect[3] - 6, 13, 13, mx, my):
+                        self.ax = self.x + (1 - i % 2) * self.w
+                        self.ay = self.y + (1 - i // 2) * self.h
+                        self.drag = "corner"
+                        return
+                if contains(rect[0], rect[1], rect[2], rect[3], mx, my):
+                    self.drag = "move"
+                    self.ax = px - self.x
+                    self.ay = py - self.y
+                else:
+                    self.ax = px
+                    self.ay = py
+                    self.drag = "corner"
+                return
+            if self.drag == "move":
+                self.x = max(0, min(self.width - self.w, px - self.ax))
+                self.y = max(0, min(self.height - self.h, py - self.ay))
+            elif self.drag == "corner" and px != self.ax and py != self.ay:
+                self.x = min(px, self.ax)
+                self.y = min(py, self.ay)
+                self.w = max(px, self.ax) - self.x
+                self.h = max(py, self.ay) - self.y
+            if parts[0] == "up":
+                self.drag = ""
+
+
+class VectorEditor:
+    def __init__(self):
+        self.original = ""
+        self.data = ""
+        self.index = 0
+        self.count = 0
+        self.kind = ""
+        self.fields = ["fill", "stroke", "stroke-width", "opacity", "d"]
+        self.values: list[str] = []
+        self.bounds: list[int] = []
+        self.view: ImageCrop = ImageCrop()
+        self.point_x: list[int] = []
+        self.point_y: list[int] = []
+        self.first_link: list[int] = []
+        self.second_link: list[int] = []
+        self.point = -1
+
+    def start(self, node: Layer, x: int, y: int, width: int, height: int):
+        if not node.image_data.startswith("svg:"):
+            raise ValueError("Select an embedded SVG")
+        self.view.start(node, x, y, width, height)
+        self.original = node.image_data
+        self.select_data(self.original, 0)
+
+    def select_data(self, data: str, index: int):
+        info = surface.vector_shape(data, index, "info", "").split("|")
+        self.index = index
+        self.data = data
+        self.count = int(info[0])
+        self.kind = info[1]
+        self.values = info[2:7]
+        self.bounds = [int(info[7]), int(info[8]), int(info[9]), int(info[10])]
+        self.point = -1
+
+    def edit_points(self, index: int):
+        if self.kind != "path":
+            raise ValueError("Choose a path to edit its points")
+        items = surface.vector_shape(self.data, self.index, "points", "").split("|")
+        if index < 0 or index >= len(items):
+            raise ValueError("Choose a point on this path")
+        self.point_x = []
+        self.point_y = []
+        self.first_link = []
+        self.second_link = []
+        for item in items:
+            parts = item.split(",")
+            self.point_x.append(int(parts[0]))
+            self.point_y.append(int(parts[1]))
+            self.first_link.append(int(parts[2]))
+            self.second_link.append(int(parts[3]))
+        self.point = index
+
+    def point_left(self, i: int):
+        return self.view.left + (self.point_x[i] * self.view.view_w + self.view.width // 2) // self.view.width
+
+    def point_top(self, i: int):
+        return self.view.top + (self.point_y[i] * self.view.view_h + self.view.height // 2) // self.view.height
+
+    def pick_point(self, x: int, y: int):
+        if self.point < 0:
+            return False
+        best = 65
+        selected = -1
+        for i in range(len(self.point_x)):
+            dx = self.point_left(i) - x
+            dy = self.point_top(i) - y
+            if -8 <= dx and dx <= 8 and -8 <= dy and dy <= 8:
+                dist = dx * dx + dy * dy
+                if dist < best:
+                    selected = i
+                    best = dist
+        if selected < 0:
+            return False
+        self.point = selected
+        return True
+
+    def change_anchors(self, operation: str):
+        if self.point < 0 or operation not in ["split", "remove"]:
+            raise ValueError("Select a path point first")
+        result = surface.vector_shape(self.data, self.index, operation, str(self.point)).split("|")
+        self.select_data(result[1], self.index)
+        self.edit_points(int(result[0]))
+
+    def insert_at(self, x: int, y: int):
+        if self.point < 0:
+            raise ValueError("Select a path point first")
+        v: ImageCrop = self.view
+        if not contains(v.left, v.top, v.view_w + 1, v.view_h + 1, x, y):
+            return False
+        spec = f"{x - v.left},{y - v.top};{v.view_w},{v.view_h}"
+        updated = surface.vector_shape(self.data, self.index, "place", spec)
+        if updated == "":
+            return False
+        result = updated.split("|")
+        self.select_data(result[1], self.index)
+        self.edit_points(int(result[0]))
+        return True
+
+    def split_segment(self):
+        self.change_anchors("split")
+
+    def remove_anchor(self):
+        self.change_anchors("remove")
+
+    def move_point(self, dx: int, dy: int):
+        selected = self.point
+        if selected < 0:
+            raise ValueError("Select a path point first")
+        if dx != 0 or dy != 0:
+            self.change("point", f"{selected},{dx},{dy}")
+            self.edit_points(selected)
+
+    def guide(self, i: int, j: int):
+        if j < 0:
+            return
+        v: ImageCrop = self.view
+        x = self.point_left(i)
+        y = self.point_top(i)
+        dx = self.point_left(j) - x
+        dy = self.point_top(j) - y
+        steps = min(160, max(max(dx, -dx), max(dy, -dy)) // 3)
+        for k in range(1, steps):
+            px = x + dx * k // steps
+            py = y + dy * k // steps
+            if contains(v.left, v.top, v.view_w, v.view_h, px, py):
+                panel(px, py, 2, 2, 16766030)
+
+    def draw_points(self):
+        v: ImageCrop = self.view
+        for i in range(len(self.point_x)):
+            if self.first_link[i] >= 0:
+                self.guide(i, self.first_link[i])
+                self.guide(i, self.second_link[i])
+        for j in range(len(self.point_x) + 1):
+            i = j
+            if i == len(self.point_x):
+                i = self.point
+            x = self.point_left(i)
+            y = self.point_top(i)
+            if contains(v.left, v.top, v.view_w + 1, v.view_h + 1, x, y):
+                color = 1784156
+                if self.first_link[i] >= 0:
+                    color = 16753970
+                if i == self.point:
+                    panel(x - 7, y - 7, 15, 15, theme.paper)
+                    panel(x - 6, y - 6, 13, 13, theme.ink)
+                panel(x - 4, y - 4, 9, 9, theme.paper)
+                panel(x - 3, y - 3, 7, 7, color)
+                if self.first_link[i] < 0:
+                    panel(x - 1, y - 1, 3, 3, theme.paper)
+
+    def select(self, index: int):
+        self.select_data(self.data, index)
+
+    def pick(self, x: int, y: int):
+        v: ImageCrop = self.view
+        if not contains(v.left, v.top, v.view_w, v.view_h, x, y):
+            return False
+        px = (x - v.left) * v.width // v.view_w
+        py = (y - v.top) * v.height // v.view_h
+        found = int(surface.vector_shape(self.data, self.index, "hit", f"{px},{py}"))
+        if found < 0:
+            return False
+        self.select(found)
+        return True
+
+    def change(self, field: str, value: str):
+        updated = surface.vector_shape(self.data, self.index, field, value)
+        self.select_data(updated, self.index)
+
+    def move(self, dx: int, dy: int):
+        if dx != 0 or dy != 0:
+            self.change("move", f"{dx},{dy}")
+
+    def reset(self):
+        self.select_data(self.original, self.index)
+
+    def apply(self, node: Layer):
+        if node.image_data != self.original:
+            raise ValueError("The original SVG changed. Reopen Shapes.")
+        pixels = ""
+        if node.crop != "":
+            pixels = surface.crop_png(self.data, node.crop)
+            if pixels == "":
+                raise ValueError("Edit exceeds the cropped image limit")
+        node.image_data = self.data
+        node.cropped_data = pixels
+
+    def draw(self):
+        v: ImageCrop = self.view
+        surface.image(v.left, v.top, v.view_w, v.view_h, 2, self.data)
+        if self.point >= 0:
+            self.draw_points()
+            return
+        if self.bounds[2] > self.bounds[0] or self.bounds[3] > self.bounds[1]:
+            x = v.left + self.bounds[0] * v.view_w // v.width
+            y = v.top + self.bounds[1] * v.view_h // v.height
+            w = max(2, v.left + self.bounds[2] * v.view_w // v.width - x)
+            h = max(2, v.top + self.bounds[3] * v.view_h // v.height - y)
+            panel(x, y, w, 1, theme.accent)
+            panel(x, y + h, w, 1, theme.accent)
+            panel(x, y, 1, h, theme.accent)
+            panel(x + w, y, 1, h, theme.accent)
+            for corner in range(4):
+                hx = x + corner % 2 * w
+                hy = y + corner // 2 * h
+                panel(hx - 3, hy - 3, 7, 7, theme.accent)
+                panel(hx - 1, hy - 1, 3, 3, theme.paper)
+
+
+class ReferencePlacement:
+    # Logical artboard units. A placement can follow the reference across boards.
+    def __init__(self):
+        self.x = 0
+        self.y = 0
+        self.scale = 100
+        self.dragging = False
+        self.start_x = 0
+        self.start_y = 0
+        self.base_x = 0
+        self.base_y = 0
+
+    def place(self, x, y, scale):
+        self.x = max(-6400, min(6400, x))
+        self.y = max(-4000, min(4000, y))
+        self.scale = max(1, min(400, scale))
+
+    def center(self, width, height, source_width, source_height, fit):
+        scale = self.scale
+        if fit:
+            scale = max(1, min(400, width * 100 // max(1, source_width), height * 100 // max(1, source_height)))
+        self.place((width - max(1, source_width * scale // 100)) // 2, (height - max(1, source_height * scale // 100)) // 2, scale)
+
+    def update(self, event, left, top, width, height, zoom):
+        if event == "blur":
+            self.dragging = False
+        if event.startswith("down ") or event.startswith("drag ") or event.startswith("up "):
+            parts = event.split(" ")
+            px = int(parts[1]) - left
+            py = int(parts[2]) - top
+            if parts[0] == "down":
+                self.dragging = contains(0, 0, width * zoom // 100, height * zoom // 100, px, py)
+                self.start_x = px
+                self.start_y = py
+                self.base_x = self.x
+                self.base_y = self.y
+            elif self.dragging:
+                self.place(self.base_x + (px - self.start_x) * 100 // max(1, zoom), self.base_y + (py - self.start_y) * 100 // max(1, zoom), self.scale)
+            if parts[0] == "up":
+                self.dragging = False
+            return
+        step = 1
+        if event.startswith("Shift+"):
+            step = 10
+            event = event[6:]
+        if event == "Left":
+            self.place(self.x - step, self.y, self.scale)
+        elif event == "Right":
+            self.place(self.x + step, self.y, self.scale)
+        elif event == "Up":
+            self.place(self.x, self.y - step, self.scale)
+        elif event == "Down":
+            self.place(self.x, self.y + step, self.scale)
+        elif event == "PageUp":
+            self.place(self.x, self.y, self.scale + step)
+        elif event == "PageDown":
+            self.place(self.x, self.y, self.scale - step)
+        elif event == "Home":
+            self.place(0, 0, 100)
 
 
 class Artboard:
@@ -2712,7 +3143,7 @@ class Artboard:
         return False
 
     def can_fill_height(self, child: Layer):
-        if child.kind not in ["Panel", "Rule"] or child.hug_height:
+        if child.kind not in ["Panel", "Rule", "Image"] or child.hug_height:
             return False
         index = self.lookup(child.parent)
         if index < 0:
@@ -2945,7 +3376,7 @@ class Artboard:
                 y += (available - height) // 2
             elif panel.cross == 2:
                 y += available - height
-            elif panel.cross == 3 and member.kind in ["Panel", "Rule"] and not member.hug_height:
+            elif panel.cross == 3 and member.kind in ["Panel", "Rule", "Image"] and not member.hug_height:
                 height = available
             plan[member.key] = (x, y, size, height)
         return max(2, starts[-1] + panel.inset - gap)
@@ -2996,7 +3427,7 @@ class Artboard:
                     y += (line_height - height) // 2
                 elif panel.cross == 2:
                     y += line_height - height
-                elif panel.cross == 3 and member.kind in ["Rule", "Panel"] and not member.hug_height:
+                elif panel.cross == 3 and member.kind in ["Rule", "Panel", "Image"] and not member.hug_height:
                     height = line_height
                 plan[member.key] = (x, y, size, height)
             top += line_height
@@ -3124,7 +3555,7 @@ class Artboard:
                                 y = py + (ph - h) // 2
                             if group.cross == 2:
                                 y = py + ph - pad - h
-                            if group.cross == 3 and not layer.hug_height and layer.kind in ["Panel", "Rule"]:
+                            if group.cross == 3 and not layer.hug_height and layer.kind in ["Panel", "Rule", "Image"]:
                                 h = ph - pad * 2
                         else:
                             if layer.key in sizes:
@@ -3231,8 +3662,53 @@ class Artboard:
             return ""
         return "    " + name + '.size("' + str(self.width) + "x" + str(self.height) + '")\n'
 
+    def place_png(self, key, path, label):
+        self.place_media(key, surface.image_png(path), label)
+
+    def place_svg(self, key, path, label):
+        self.place_media(key, surface.image_svg(path), label)
+
+    def place_path(self, key, commands: str, label: str):
+        # A single teal path on a 160 x 160 SVG canvas. Route new geometry
+        # through the same parser and validation as an edited SVG path.
+        template = "svg:PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNjAiIGhlaWdodD0iMTYwIj48cGF0aCBmaWxsPSIjMTk3QzcwIiBkPSJNOCA4SDE1MlYxNTJIOFoiLz48L3N2Zz4="
+        data = surface.vector_shape(template, 0, "d", commands)
+        self.place_media(key, "160|160|" + data, label)
+        node: Layer = self.layers[len(self.layers) - 1]
+        node.value = 2
+
+    def place_shape(self, key, shape: str):
+        if shape == "Rectangle":
+            self.place_path(key, "M0 0H160V160H0Z", shape)
+        elif shape == "Ellipse":
+            self.place_path(key, "M80 0C124.183 0 160 35.817 160 80C160 124.183 124.183 160 80 160C35.817 160 0 124.183 0 80C0 35.817 35.817 0 80 0Z", shape)
+        elif shape == "Triangle":
+            self.place_path(key, "M80 0L160 160L0 160Z", shape)
+        else:
+            raise ValueError("Unknown vector shape")
+
+    def place_media(self, key, payload, label):
+        parts = payload.split("|")
+        natural_width = int(parts[0])
+        natural_height = int(parts[1])
+        w = min(natural_width, self.width - 32)
+        h = max(2, natural_height * w // natural_width)
+        if h > self.height - 32:
+            h = self.height - 32
+            w = max(1, natural_width * h // natural_height)
+        w = max(48, w)
+        node = Layer(key, "Image", (self.width - w) // 2, (self.height - h) // 2, w, h, 0, 0, label)
+        node.image_data = parts[2]
+        self.add(node.row())
+
     def add(self, row):
         cells = row.split("|")
+        image_data = ""
+        crop = ""
+        if len(cells) > 9 and cells[1] == "Image" and cells[-1].startswith("~i"):
+            image_data = cells.pop()[2:]
+            if len(cells) > 9 and cells[-1].startswith("~c"):
+                crop = cells.pop()[2:]
         flags = 0
         name = ""
         if len(cells) > 9 and cells[-1].startswith("@"):
@@ -3279,7 +3755,7 @@ class Artboard:
                 raise ValueError("Expected a caption or stack for Hug width")
         vertical = [0, 2, 1000]
         if len(cells) > 9 and cells[-1].startswith(":"):
-            if cells[1] not in ["Panel", "Rule"]:
+            if cells[1] not in ["Panel", "Rule", "Image"]:
                 raise ValueError("Only panels and rules can fill height")
             vertical = stack_bounds(cells.pop()[1:], 2, 1000)
         sizing = [0, 48, 1600]
@@ -3322,7 +3798,7 @@ class Artboard:
             columns = int(raw_columns)
         if len(cells) == 17 and (cells[-1] == "1" or columns > 0 and cells[-1] == "0"):
             hug = cells.pop() == "1"
-        if len(cells) not in [9, 10, 11, 12, 16] or cells[1] not in self.kinds or len(self.layers) >= 64:
+        if len(cells) not in [9, 10, 11, 12, 16] or cells[1] not in self.kinds and cells[1] != "Image" or len(self.layers) >= 64:
             raise ValueError("Invalid layout")
         numeric = [0, 2, 3, 4, 5, 6, 7]
         if len(cells) >= 10 and cells[9] != "":
@@ -3344,6 +3820,11 @@ class Artboard:
             text = text.replace("%0A", "\n")
         text = text.replace("%7C", "|").replace("%22", '"').replace("%5C", "\\").replace("%25", "%")
         item: Layer = Layer(int(cells[0]), cells[1], int(cells[2]), int(cells[3]), int(cells[4]), int(cells[5]), int(cells[6]), int(cells[7]), text)
+        if item.kind == "Image":
+            if item.value > 2 or not surface.valid_image(image_data):
+                raise ValueError("Expected a valid embedded image and fit")
+            item.image_data = image_data
+            item.crop_image(crop)
         if len(typography) >= 3:
             item.typography(int(typography[0]), int(typography[1]), int(typography[2]))
             if len(typography) >= 5:
@@ -3371,7 +3852,7 @@ class Artboard:
         if item.width < 48 or item.height < 2 or item.x + item.width > self.width or item.y + item.height > self.height or item.tone >= len(self.tokens.names) or item.kind != "Button" and item.value > 100 or len(text) > 1024 or len(text) > 100 and item.kind not in ["Label", "Heading"]:
             raise ValueError("Layer out of range")
         for j in range(len(self.kinds)):
-            if len(typography) == 0 and self.kinds[j] == item.kind and item.kind not in ["Panel", "Rule"] and item.height != self.heights[j]:
+            if len(typography) == 0 and self.kinds[j] == item.kind and item.kind not in ["Panel", "Rule", "Image"] and item.height != self.heights[j]:
                 raise ValueError("Invalid control height")
         for idx in range(len(self.layers)):
             other: Layer = self.layers[idx]
@@ -3391,7 +3872,7 @@ class Artboard:
         item.overrides = overrides
         if len(cells) >= 12:
             item.pins = int(cells[11])
-            if item.pins > 8 or item.pins >= 6 and item.kind not in ["Panel", "Rule"]:
+            if item.pins > 8 or item.pins >= 6 and item.kind not in ["Panel", "Rule", "Image"]:
                 raise ValueError("Invalid resize constraints")
         if len(cells) == 16:
             item.hug_height = hug
@@ -3478,7 +3959,7 @@ class Artboard:
             if not self.reflow(-1, self.width, self.height):
                 node.width = previous_width
             return
-        if node.kind in ["Panel", "Rule"]:
+        if node.kind in ["Panel", "Rule", "Image"]:
             node.height = max(h, min(bottom - node.y, height))
         elif node.kind in ["Heading", "Label"]:
             step = node.line_height()
@@ -3536,6 +4017,9 @@ class Artboard:
             original: Layer = self.layers[i]
             if original.key in keys:
                 copy: Layer = Layer(serial, original.kind, original.x, original.y, original.width, original.height, original.tone, original.value, original.title)
+                copy.image_data = original.image_data
+                copy.crop = original.crop
+                copy.cropped_data = original.cropped_data
                 copy.component = original.component
                 copy.variant = original.variant
                 copy.origin_id = original.origin_id
@@ -3592,7 +4076,7 @@ class Artboard:
     def restore(self, source):
         # Decode only canonical output. Never execute or overwrite custom code.
         draft: Artboard = Artboard()
-        if not source.startswith("# PythRust Designer 1\n") or len(source) > 65536:
+        if not source.startswith("# PythRust Designer 1\n") or len(source) > 1048576:
             return False
         try:
             for line in source.split("\n"):
@@ -3705,21 +4189,27 @@ class Artboard:
         return surface.snapshot_png(path, False)
 
     def export_png(self, path, mode, amount):
+        self.export_aligned(path, mode, amount, ReferencePlacement())
+
+    def export_aligned(self, path, mode, amount, placement: ReferencePlacement):
         left = self.left
         top = self.top
         surface.begin_canvas(self.width, self.height)
         self.draw(0, 0)
         self.left = left
         self.top = top
-        surface.export_canvas(path, mode, amount)
+        surface.export_canvas(path, mode, amount, placement.x, placement.y, placement.scale)
 
     def clear_snapshot(self):
         surface.snapshot(True)
 
     def draw_comparison(self, x, y, percent, mode, amount):
+        return self.draw_aligned(x, y, percent, mode, amount, ReferencePlacement())
+
+    def draw_aligned(self, x, y, percent, mode, amount, placement: ReferencePlacement):
         surface.begin_canvas(self.width, self.height)
         self.draw(0, 0)
-        changed = surface.compare_canvas(mode, amount)
+        changed = surface.compare_canvas(mode, amount, placement.x, placement.y, placement.scale)
         surface.end_canvas(x, y, percent)
         return changed
 
@@ -3774,11 +4264,90 @@ class Artboard:
 
 
 # Native multi-screen prototypes. Button values are one-based destinations.
+class SavedReference:
+    def __init__(self, label: str, filename: str, pose: ReferencePlacement, mode: int, amount: int):
+        self.label = label
+        self.filename = filename
+        self.x = pose.x
+        self.y = pose.y
+        self.scale = pose.scale
+        self.mode = mode
+        self.amount = amount
+        self.data = ""
+
+    def embed(self):
+        self.data = surface.snapshot_data()
+
+    def open_embedded(self):
+        return surface.restore_snapshot(self.data)
+
+    def row(self):
+        result = self.label + "|" + self.filename + f"|{self.x}|{self.y}|{self.scale}|{self.mode}|{self.amount}"
+        if self.data != "":
+            result += "|" + self.data
+        return result
+
+
 class Storyboard:
     def __init__(self):
         self.pages: list[Artboard] = [Artboard()]
         self.index = 0
         self.nav: Tabs = Tabs(["1"], 60)
+        self.references: list[SavedReference] = []
+
+    def set_reference(self, index: int, entry: SavedReference):
+        if index < -1 or index >= len(self.references) or index == -1 and len(self.references) >= 32:
+            raise ValueError("Choose a reference or remove one of the 32 entries")
+        if entry.label.strip() != entry.label or len(entry.label) < 1 or len(entry.label) > 40:
+            raise ValueError("Use a name of 1 to 40 characters")
+        for ch in entry.label:
+            if ch in ["|", "\n", "\r", "\t", "\\"]:
+                raise ValueError("Invalid reference name")
+        for i in range(len(self.references)):
+            existing: SavedReference = self.references[i]
+            if i != index and existing.label.lower() == entry.label.lower():
+                raise ValueError("Choose a different reference name")
+        if entry.data != "" and not surface.valid_snapshot(entry.data):
+            raise ValueError("Invalid embedded reference")
+        name = entry.filename
+        if len(name) < 5 or len(name) > 120 or name.startswith(".") or name != name.strip() or not name.lower().endswith(".png"):
+            raise ValueError("Choose a PNG beside the design")
+        for ch in name:
+            if ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._- ":
+                raise ValueError("Invalid PNG filename")
+        if entry.mode not in [1, 2, 3] or entry.amount < 0 or entry.amount > 100 or entry.scale < 1 or entry.scale > 400 or entry.x < -6400 or entry.x > 6400 or entry.y < -4000 or entry.y > 4000:
+            raise ValueError("Invalid reference placement")
+        if index == -1:
+            self.references.append(entry)
+        else:
+            self.references[index] = entry
+
+    def remove_reference(self, index: int):
+        if index < 0 or index >= len(self.references):
+            raise ValueError("Choose a saved reference")
+        self.references = self.references[:index] + self.references[index + 1:]
+
+    def read_reference(self, row: str):
+        fields = row.split("|")
+        if len(fields) not in [7, 8]:
+            raise ValueError("Invalid reference")
+        for value in fields[2:7]:
+            digits = value
+            if value.startswith("-"):
+                digits = value[1:]
+            if len(digits) < 1 or len(digits) > 4:
+                raise ValueError("Invalid reference value")
+            for digit in digits:
+                if digit not in "0123456789":
+                    raise ValueError("Invalid reference value")
+        pose = ReferencePlacement()
+        pose.place(int(fields[2]), int(fields[3]), int(fields[4]))
+        entry = SavedReference(fields[0], fields[1], pose, int(fields[5]), int(fields[6]))
+        if len(fields) == 8:
+            entry.data = fields[7]
+        if entry.row() != row:
+            raise ValueError("Invalid reference values")
+        self.set_reference(-1, entry)
 
     def current(self) -> Artboard:
         return self.pages[self.index]
@@ -4012,6 +4581,9 @@ class Storyboard:
     def copy_field(self, node: Layer, source: Layer, bit: int):
         if bit == 1:
             node.title = source.title
+            node.image_data = source.image_data
+            node.crop = source.crop
+            node.cropped_data = source.cropped_data
             node.entry = TextBox(source.title, False)
             node.check.label = source.title
             node.button.captions[0] = source.title
@@ -4053,6 +4625,9 @@ class Storyboard:
                 if linked < 2:
                     return False
         backup: Layer = Layer(node.key, node.kind, node.x, node.y, node.width, node.height, node.tone, node.value, node.title)
+        backup.image_data = node.image_data
+        backup.crop = node.crop
+        backup.cropped_data = node.cropped_data
         backup.font_size = node.font_size
         backup.face = node.face
         backup.align = node.align
@@ -4307,6 +4882,9 @@ class Storyboard:
         if original.kind == "Button":
             value = 0
         node: Layer = Layer(serial, original.kind, original.x + dx, original.y + dy, original.width, original.height, original.tone, value, original.title)
+        node.image_data = original.image_data
+        node.crop = original.crop
+        node.cropped_data = original.cropped_data
         node.component = original.component
         node.variant = original.variant
         node.origin_id = original.origin_id
@@ -4751,6 +5329,13 @@ class Storyboard:
         page.add(row)
 
     def source(self):
+        result = self.program()
+        for i in range(len(self.references)):
+            entry: SavedReference = self.references[i]
+            result += "# reference " + entry.row() + "\n"
+        return result
+
+    def program(self):
         first: Artboard = self.pages[0]
         if len(self.pages) == 1:
             return first.source()
@@ -4777,6 +5362,19 @@ class Storyboard:
 
     def restore(self, source):
         draft: Storyboard = Storyboard()
+        if len(source) > 1048576:
+            return False
+        sections = source.split("\n# reference ")
+        if len(sections) > 1:
+            if not source.endswith("\n") or len(sections) > 33:
+                return False
+            sections[-1] = sections[-1][:-1]
+            try:
+                for row in sections[1:]:
+                    draft.read_reference(row)
+            except ValueError:
+                return False
+            source = sections[0] + "\n"
         if source.startswith("# PythRust Designer 1\n"):
             first: Artboard = draft.pages[0]
             if not first.restore(source):
@@ -4800,7 +5398,7 @@ class Storyboard:
                         draft.add(line[14:-2])
             except ValueError:
                 return False
-            if draft.source() != source:
+            if draft.program() != source:
                 return False
             for i in range(len(draft.pages)):
                 page: Artboard = draft.pages[i]
@@ -4811,6 +5409,7 @@ class Storyboard:
         else:
             return False
         self.pages = draft.pages
+        self.references = draft.references
         self.nav = draft.nav
         self.index = 0
         self.nav.selected = 0

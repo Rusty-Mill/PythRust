@@ -1,0 +1,95 @@
+# An in-memory path editor. All edits belong to this window.
+import ui
+
+
+def main():
+    curve = ui.Layer(1, "Image", 0, 0, 640, 260, 0, 0, "Signal")
+    curve.image_data = "svg:PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NDAiIGhlaWdodD0iMjYwIj48cGF0aCBkPSJNMzIgMTkwQzEyOCAxOTAgMTUyIDMwIDI0OCAzMEMzNDQgMzAgMzU2IDIyNCA0NTIgMjEwUTU0OCAxOTYgNjA4IDU2IiBzdHJva2U9IiMxMzc5NjciIHN0cm9rZS13aWR0aD0iNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBmaWxsPSJub25lIi8+PC9zdmc+"
+    editor = ui.VectorEditor()
+    editor.start(curve, 24, 88, 640, 260)
+    editor.edit_points(0)
+    editor.insert_at(117, 253)
+    window = ui.Window("PythRust  /  Curve studio", 688, 456)
+    window.track_pointer = True
+    window.show()
+    drag = False
+    ox = 0
+    oy = 0
+    base = ""
+    message = "Click the curve to add an anchor. Drag a point or use the arrow keys."
+    actions = ["Split segment", "Remove anchor", "Reset"]
+    while True:
+        ui.background(window.width, window.height)
+        ui.heading(24, 20, 380, "Curve studio")
+        ui.caption(26, 54, 340, 14, ui.theme.subtle, "SVG   /   ANCHORS AND HANDLES")
+        active = editor.point
+        role = "Anchor"
+        if editor.first_link[active] >= 0:
+            role = "Handle"
+        ui.caption(400, 35, 270, 16, ui.theme.accent, f"{role} {active + 1} / {len(editor.point_x)}      X {editor.point_x[active]}   Y {editor.point_y[active]}")
+        ui.panel(24, 88, 640, 260, ui.theme.paper)
+        for j in range(1, 16):
+            ui.panel(24 + j * 40, 88, 1, 260, ui.theme.control)
+        for k in range(1, 7):
+            ui.panel(24, 88 + k * 40, 640, 1, ui.theme.control)
+        editor.draw()
+        for i in range(3):
+            left = 24 + i * 156
+            ui.panel(left, 364, 148, 36, ui.theme.control)
+            ui.caption(left + 14, 371, 126, 15, ui.theme.ink, actions[i])
+        ui.caption(517, 372, 150, 14, ui.theme.subtle, "Tab   /   Next point")
+        ui.caption(24, 414, 640, 15, ui.theme.accent, message)
+        event = window.event(-1)
+        if event in ["close", "Escape"]:
+            break
+        try:
+            if event.startswith("down "):
+                parts = event.split(" ")
+                ox = int(parts[1])
+                oy = int(parts[2])
+                drag = False
+                if ui.contains(24, 364, 468, 36, ox, oy):
+                    event = ["Insert", "Delete", "Home"][(ox - 24) // 156]
+                else:
+                    drag = editor.pick_point(ox, oy)
+                    if not drag:
+                        drag = editor.insert_at(ox, oy)
+                    base = editor.data
+            if drag and (event.startswith("drag ") or event.startswith("up ")):
+                pos = event.split(" ")
+                selected = editor.point
+                editor.select_data(base, 0)
+                editor.edit_points(selected)
+                editor.move_point(int(pos[1]) - ox, int(pos[2]) - oy)
+                if pos[0] == "up":
+                    drag = False
+            elif event == "blur":
+                drag = False
+            elif event == "Home":
+                editor.reset()
+                editor.edit_points(0)
+            elif event == "Insert":
+                editor.split_segment()
+            elif event == "Delete":
+                editor.remove_anchor()
+            elif event == "Tab":
+                editor.point = (active + 1) % len(editor.point_x)
+            elif event == "BackTab":
+                editor.point = (active + len(editor.point_x) - 1) % len(editor.point_x)
+            elif event == "Right":
+                editor.move_point(1, 0)
+            elif event == "Left":
+                editor.move_point(-1, 0)
+            elif event == "Up":
+                editor.move_point(0, -1)
+            elif event == "Down":
+                editor.move_point(0, 1)
+            if event != "" and not event.startswith("move "):
+                message = "Click the curve to add an anchor. Drag a point or use the arrow keys."
+        except OSError as problem:
+            message = str(problem)
+            drag = False
+    window.close()
+
+
+main()

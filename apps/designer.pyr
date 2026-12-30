@@ -50,6 +50,16 @@ class Designer:
         self.catalog: list[ui.Layer] = []
         self.png_name = ui.TextBox("", False)
         self.png_action = 0
+        self.cropper: ui.ImageCrop = ui.ImageCrop()
+        self.shapes: ui.VectorEditor = ui.VectorEditor()
+        self.shape_box: ui.TextBox = ui.TextBox("", False)
+        self.shape_field = 0
+        self.shape_error = ""
+        self.shape_drag = False
+        self.shape_x = 0
+        self.shape_y = 0
+        self.shape_start = ""
+        self.shape_colors = ["#174D55", "#258A79", "#7AD5B6", "#FBC069", "#F08164", "#B75C86", "#7067AE", "#FFFFFF"]
         self.png_error = ""
         self.library_path = ui.TextBox("", False)
         self.refresh_file = ""
@@ -139,6 +149,16 @@ class Designer:
         self.folded: list[int] = []
         self.reference_name = ""
         self.reference_size = ""
+        self.reference_file = ""
+        self.reference_embedded = False
+        self.saved_index = 0
+        self.saved_label = ui.TextBox("", False)
+        self.saved_error = ""
+        self.saved_path = ""
+        self.saved_embed = False
+        self.saved_remove = False
+        self.placement = ui.ReferencePlacement()
+        self.previous_placement = ui.ReferencePlacement()
         self.compare_mode = 0
         self.compare_amount = 50
         self.snap = True
@@ -152,6 +172,8 @@ class Designer:
     def open(self, source, writable):
         self.board.clear_snapshot()
         self.reference_name = ""
+        self.reference_file = ""
+        self.reference_embedded = False
         self.compare_mode = 0
         self.enabled = writable and (source == "" or self.flow.restore(source))
         self.board = self.flow.current()
@@ -379,6 +401,24 @@ class Designer:
             y = (y + 4) // 8 * 8
         self.board.move_layer(item, x, y)
 
+    def insert_shape(self, shape: str):
+        if len(self.board.layers) >= 64 or self.serial >= 10000000:
+            self.notice = "Layer limit reached"
+            return
+        self.before = self.flow.source()
+        self.board.place_shape(self.serial, shape)
+        if len(self.flow.source()) > 1048576:
+            self.board.layers.pop()
+            self.notice = "Shape exceeds the design size limit."
+            return
+        self.serial += 1
+        self.choose(len(self.board.layers) - 1)
+        node: ui.Layer = self.board.layers[self.selected]
+        self.dx = node.width // 2
+        self.dy = node.height // 2
+        self.gesture = "insert"
+        self.notice = shape + " added. Resize with the corner handle. Ctrl+6 edits paint and path."
+
     def insert(self, index):
         if len(self.board.layers) >= 64 or self.serial >= 10000000:
             self.notice = "Layer limit reached"
@@ -484,7 +524,7 @@ class Designer:
             if index == 3 and node.auto_height:
                 self.notice = "Height follows the text. Turn off Auto height in Type to set a fixed height."
                 return
-            if index == 3 and node.kind not in ["Panel", "Rule", "Heading", "Label"]:
+            if index == 3 and node.kind not in ["Panel", "Rule", "Image", "Heading", "Label"]:
                 self.notice = "This widget uses its native height."
                 return
             values = [node.x, node.y, node.width, node.height]
@@ -538,8 +578,12 @@ class Designer:
         self.notice = "Position and size stay within the parent."
 
     def show_markup(self):
+        try:
+            self.markup = ui.TextBox(layout_html.markup(self.board), True)
+        except ValueError as problem:
+            self.notice = str(problem)
+            return
         self.markup_open = True
-        self.markup = ui.TextBox(layout_html.markup(self.board), True)
         self.markup.focused = True
         self.markup.update("Ctrl+A")
         self.feedback = "Ctrl+C copies this screen. Paste a fragment to import as a new artboard."
@@ -2538,9 +2582,605 @@ class Designer:
         ui.caption(18, h - 29, 178, 14, ui.theme.accent, f"ARTBOARD  {self.flow.index + 1}  /  {len(self.flow.pages)}")
         ui.caption(192, h - 29, w - 208, 14, ui.theme.subtle, "Drag titles to arrange boards. Drag empty space to pan. Wheel to zoom. Tab to focus a board.")
 
+    def open_saved(self):
+        self.layer_mode = "Saved references"
+        self.title.focused = False
+        self.filter.focused = False
+        self.png_name.focused = False
+        self.saved_index = 0
+        self.saved_remove = False
+        self.saved_error = ""
+        self.saved_embed = self.reference_embedded
+        for i in range(len(self.flow.references)):
+            item: ui.SavedReference = self.flow.references[i]
+            if item.data != "" and self.reference_embedded and item.label == self.reference_name:
+                self.saved_index = i
+                break
+            if item.data == "" and item.filename == self.reference_file:
+                self.saved_index = i
+                if item.label == self.reference_name:
+                    break
+        label = self.reference_name
+        if self.reference_file != "" and self.reference_file == self.reference_name:
+            label = self.reference_file[:-4]
+        self.saved_label = ui.TextBox(label[:40], False)
+        self.saved_label.focused = self.compare_mode > 0
+        self.saved_label.update("Ctrl+A")
+        self.notice = "Up / Down selects a reference. Enter opens it. Ctrl+Enter adds the current view. Escape closes."
+
+    def saved_event(self, event):
+        x = self.bar_x
+        count = len(self.flow.references)
+        if event == "Escape" or event.startswith("down ") and self.inside(event, x + 368, 166, 96, 32):
+            if self.saved_remove:
+                self.saved_remove = False
+                self.saved_error = ""
+                return ""
+            self.layer_mode = ""
+            self.notice = "References closed."
+            return ""
+        if event.startswith("down "):
+            start = self.saved_index // 4 * 4
+            if self.inside(event, x + 16, 222, 448, min(4, count - start) * 40):
+                self.saved_index = start + (int(event.split(" ")[2]) - 222) // 40
+                self.saved_remove = False
+                self.saved_error = ""
+                return ""
+            if count > 4 and self.inside(event, x + 16, 388, 68, 32):
+                event = "PageUp"
+            elif count > 4 and self.inside(event, x + 90, 388, 68, 32):
+                event = "PageDown"
+            elif count > 0 and self.inside(event, x + 248, 388, 104, 32):
+                event = "Ctrl+Delete"
+            elif count > 0 and self.inside(event, x + 360, 388, 104, 32):
+                event = "Enter"
+            elif self.compare_mode > 0 and self.inside(event, x + 342, 464, 122, 32):
+                event = "Ctrl+Enter"
+            elif self.compare_mode > 0 and count > 0 and self.inside(event, x + 16, 548, 144, 32):
+                event = "Ctrl+U"
+            elif self.compare_mode > 0 and self.inside(event, x + 168, 548, 144, 32):
+                event = "Ctrl+E"
+            elif self.inside(event, x + 320, 548, 144, 32):
+                self.layer_mode = "PNG"
+                self.png_select(2)
+                return ""
+        if event in ["Up", "Down", "PageUp", "PageDown", "Tab", "BackTab"] and count > 0:
+            step = 1
+            if event in ["Up", "BackTab"]:
+                step = -1
+            if event == "PageUp":
+                step = -4
+            if event == "PageDown":
+                step = 4
+            self.saved_index = max(0, min(count - 1, self.saved_index + step))
+            self.saved_remove = False
+            self.saved_error = ""
+            return ""
+        if event == "Ctrl+E" and self.compare_mode > 0:
+            self.saved_embed = not self.saved_embed
+            self.saved_remove = False
+            self.saved_error = ""
+            return ""
+        if event == "Ctrl+Delete" and count > 0:
+            if self.saved_remove:
+                old = self.flow.source()
+                self.flow.remove_reference(self.saved_index)
+                self.saved_index = max(0, min(count - 2, self.saved_index))
+                self.remember(old, self.selected)
+                self.notice = "Reference removed. Ctrl+Z restores it. External files are unchanged."
+                self.layer_mode = ""
+            else:
+                self.saved_remove = True
+                self.saved_error = "Confirm to remove the view. External files stay on disk."
+            return ""
+        if event == "Enter" and count > 0:
+            selected: ui.SavedReference = self.flow.references[self.saved_index]
+            self.saved_path = selected.filename
+            if selected.data != "":
+                self.saved_path = ""
+            return "reference.open"
+        if event in ["Ctrl+Enter", "Ctrl+U"]:
+            self.saved_remove = False
+            if self.reference_name == "" or self.compare_mode == 0:
+                self.saved_error = "Open a PNG or capture a snapshot before adding a view."
+                return ""
+            if event == "Ctrl+U" and count == 0:
+                return ""
+            self.saved_path = self.reference_file
+            if self.saved_path == "":
+                self.saved_path = self.saved_label.text.strip() + ".png"
+            if self.saved_embed:
+                self.saved_path = ""
+            if event == "Ctrl+U":
+                return "reference.update"
+            return "reference.add"
+        self.saved_label.update(event)
+        if event.startswith("text:") or event in ["Backspace", "Delete"]:
+            self.saved_remove = False
+            self.saved_error = ""
+        return ""
+
+    def saved_file(self, action, path):
+        if action == "reference.open":
+            selected: ui.SavedReference = self.flow.references[self.saved_index]
+            if selected.data != "":
+                self.reference_size = selected.open_embedded()
+                self.reference_file = ""
+                self.reference_embedded = True
+                self.notice = "Opened embedded reference " + selected.label
+            else:
+                self.reference_size = self.board.load_snapshot(path)
+                self.reference_file = selected.filename
+                self.reference_embedded = False
+                self.notice = "Opened " + selected.label + " from " + selected.filename
+            self.reference_name = selected.label
+            self.placement = ui.ReferencePlacement()
+            self.placement.place(selected.x, selected.y, selected.scale)
+            self.compare_mode = selected.mode
+            self.compare_amount = selected.amount
+        else:
+            index = -1
+            if action == "reference.update":
+                index = self.saved_index
+            old = self.flow.source()
+            filename = self.saved_path
+            if self.saved_embed:
+                filename = "snapshot.png"
+            item = ui.SavedReference(self.saved_label.text.strip(), filename, self.placement, self.compare_mode, self.compare_amount)
+            if self.saved_embed:
+                item.embed()
+            draft = ui.Storyboard()
+            if not draft.restore(old):
+                self.saved_error = "Cannot record a reference in this design."
+                return
+            draft.set_reference(index, item)
+            if len(draft.source()) > 1048576:
+                self.saved_error = "The design is too large to add this reference."
+                return
+            if self.saved_embed:
+                self.reference_file = ""
+            elif self.reference_file == "":
+                self.board.save_snapshot(path)
+                self.reference_file = self.saved_path
+            self.flow.set_reference(index, item)
+            self.remember(old, self.selected)
+            self.reference_name = item.label
+            self.reference_embedded = self.saved_embed
+            self.notice = "Linked " + item.filename + ". Save the design to keep this reference."
+            if self.saved_embed:
+                self.notice = "Embedded " + item.label + ". Save the design to keep its pixels."
+        self.layer_mode = ""
+
+    def draw_saved(self):
+        x = self.bar_x
+        ui.panel(x + 4, 155, 480, 448, 13686232)
+        ui.panel(x, 150, 480, 448, ui.theme.paper)
+        outline(x, 150, 480, 448, ui.theme.accent)
+        ui.caption(x + 16, 170, 348, 18, ui.theme.ink, "Saved references")
+        stamp(x + 368, 166, 96, "Close", False)
+        count = len(self.flow.references)
+        start = self.saved_index // 4 * 4
+        if count == 0:
+            ui.caption(x + 16, 242, 448, 16, ui.theme.ink, "No saved references yet")
+            ui.caption(x + 16, 276, 448, 14, ui.theme.subtle, "Capture with Ctrl+M or open a PNG, then return to add a view.")
+            ui.caption(x + 16, 304, 448, 14, ui.theme.subtle, "Link a PNG or embed a copy inside the design.")
+        for i in range(start, min(count, start + 4)):
+            entry: ui.SavedReference = self.flow.references[i]
+            y = 222 + (i - start) * 40
+            stamp(x + 16, y, 206, entry.label, i == self.saved_index)
+            modes = ["Overlay", "Split", "Diff"]
+            location = entry.filename
+            if entry.data != "":
+                location = "Embedded"
+            ui.caption(x + 232, y + 6, 128, 14, ui.theme.ink, location)
+            ui.caption(x + 364, y + 6, 100, 14, ui.theme.subtle, modes[entry.mode - 1] + " " + str(entry.scale) + "%")
+        if count > 4:
+            stamp(x + 16, 388, 68, "Prev", False)
+            stamp(x + 90, 388, 68, "Next", False)
+        if count > 0:
+            ui.caption(x + 168, 394, 76, 14, ui.theme.subtle, str(self.saved_index + 1) + " of " + str(count))
+            remove = "Remove"
+            if self.saved_remove:
+                remove = "Confirm"
+            stamp(x + 248, 388, 104, remove, False)
+            stamp(x + 360, 388, 104, "Open", True)
+            if self.compare_mode > 0:
+                stamp(x + 16, 548, 144, "Update selected", False)
+        if self.compare_mode == 0:
+            if count > 0:
+                selected: ui.SavedReference = self.flow.references[self.saved_index]
+                detail = selected.filename
+                if selected.data != "":
+                    detail = "Embedded PNG   /   " + str((len(selected.data) + 1023) // 1024) + " KiB in design"
+                ui.caption(x + 16, 438, 448, 16, ui.theme.ink, detail)
+                ui.caption(x + 16, 468, 448, 14, ui.theme.subtle, f"X   {selected.x} px      Y   {selected.y} px      Scale   {selected.scale}%")
+            if self.saved_error != "":
+                ui.caption(x + 16, 510, 448, 14, 10833712, self.saved_error)
+            else:
+                ui.caption(x + 16, 510, 448, 14, ui.theme.subtle, "Open a reference to compare it with the current artboard.")
+            stamp(x + 320, 548, 144, "Open PNG...", False)
+            return
+        ui.caption(x + 16, 434, 448, 14, ui.theme.ink, "Name for current view")
+        self.saved_label.place(x + 16, 464, 316, 36)
+        self.saved_label.draw()
+        stamp(x + 342, 464, 122, "Add view", True)
+        hint = self.reference_file
+        if hint == "":
+            hint = "Capture or open a PNG to add a reference."
+            if self.reference_name != "":
+                hint = "Creates " + self.saved_label.text.strip() + ".png beside the design."
+        storage = "Linked   Ctrl+E"
+        if self.saved_embed:
+            storage = "Embed   Ctrl+E"
+            hint = "Stores the current image inside the design. No PNG file needed."
+        stamp(x + 168, 548, 144, storage, self.saved_embed)
+        if self.saved_error != "":
+            ui.caption(x + 16, 510, 448, 14, 10833712, self.saved_error)
+        else:
+            ui.caption(x + 16, 510, 448, 14, ui.theme.subtle, hint)
+        stamp(x + 320, 548, 144, "Open PNG...", False)
+
+    def open_shapes(self, node: ui.Layer):
+        if node.locked or not node.image_data.startswith("svg:"):
+            return
+        try:
+            self.shapes.start(node, self.bar_x + 20, 176, 440, 212)
+        except OSError as problem:
+            self.notice = str(problem)
+            return
+        self.title.focused = False
+        self.filter.focused = False
+        self.layer_mode = "Shapes"
+        self.shape_drag = False
+        self.shape_input(0, False)
+        self.notice = "Click a shape or use Page Up / Down. Drag or nudge with arrows. Tab edits properties. Enter applies. Escape cancels."
+
+    def shape_input(self, field, focus):
+        self.shape_field = field
+        self.shape_box = ui.TextBox(self.shapes.values[field], False)
+        self.shape_box.place(self.bar_x + 16, 484, 448, 36)
+        self.shape_box.focused = focus
+        if focus:
+            self.shape_box.update("Ctrl+A")
+        self.shape_error = ""
+
+    def shape_flush(self):
+        if self.shape_box.text != self.shapes.values[self.shape_field]:
+            self.shapes.change(self.shapes.fields[self.shape_field], self.shape_box.text)
+        self.shape_box.focused = False
+
+    def point_event(self, event):
+        x = self.bar_x
+        ed: ui.VectorEditor = self.shapes
+        v: ui.ImageCrop = ed.view
+        if event.startswith("down "):
+            if self.inside(event, x + 16, 444, 88, 32):
+                event = "BackTab"
+            elif self.inside(event, x + 376, 444, 88, 32):
+                event = "Tab"
+            elif self.inside(event, x + 16, 570, 92, 32):
+                event = "Reset"
+            elif self.inside(event, x + 252, 570, 96, 32):
+                event = "Escape"
+            elif self.inside(event, x + 356, 570, 108, 32):
+                event = "Enter"
+            elif self.inside(event, x + 16, 530, 218, 32):
+                event = "Insert"
+            elif self.inside(event, x + 242, 530, 222, 32):
+                event = "Delete"
+            elif self.inside(event, x + 16, 490, 448, 32):
+                keys = ["Left", "Up", "Down", "Right"]
+                event = keys[(int(event.split(" ")[1]) - x - 16) // 112]
+            elif self.inside(event, v.left - 8, v.top - 8, v.view_w + 17, v.view_h + 17):
+                self.shape_x = int(event.split(" ")[1])
+                self.shape_y = int(event.split(" ")[2])
+                self.shape_drag = ed.pick_point(self.shape_x, self.shape_y)
+                if not self.shape_drag:
+                    self.shape_drag = ed.insert_at(self.shape_x, self.shape_y)
+                if self.shape_drag:
+                    self.shape_error = ""
+                self.shape_start = ed.data
+        if event == "blur":
+            self.shape_drag = False
+        if self.shape_drag and (event.startswith("drag ") or event.startswith("up ")):
+            parts = event.split(" ")
+            dx = ((int(parts[1]) - self.shape_x) * v.width + v.view_w // 2) // v.view_w
+            dy = ((int(parts[2]) - self.shape_y) * v.height + v.view_h // 2) // v.view_h
+            if parts[0] == "up":
+                self.shape_drag = False
+            index = ed.point
+            ed.select_data(self.shape_start, ed.index)
+            ed.edit_points(index)
+            ed.move_point(dx, dy)
+            self.shape_error = ""
+        elif event in ["Insert", "Delete"]:
+            self.shape_drag = False
+            if event == "Insert":
+                ed.split_segment()
+            else:
+                ed.remove_anchor()
+            self.shape_error = ""
+        elif event in ["Tab", "BackTab"]:
+            self.shape_error = ""
+            count = len(ed.point_x)
+            step = 1
+            if event == "BackTab":
+                step = count - 1
+            ed.point = (ed.point + step) % count
+        elif event in ["Left", "Up", "Down", "Right", "Shift+Left", "Shift+Up", "Shift+Down", "Shift+Right"]:
+            amount = 1
+            if event.startswith("Shift+"):
+                amount = 10
+            if event.endswith("Left"):
+                ed.move_point(-amount, 0)
+            elif event.endswith("Right"):
+                ed.move_point(amount, 0)
+            elif event.endswith("Up"):
+                ed.move_point(0, -amount)
+            else:
+                ed.move_point(0, amount)
+            self.shape_error = ""
+        elif event in ["Enter", "Escape", "Reset", "PageUp", "PageDown"]:
+            ed.point = -1
+            self.shape_drag = False
+            self.shape_input(4, False)
+            return event
+        return ""
+
+    def shape_event(self, event):
+        x = self.bar_x
+        ed: ui.VectorEditor = self.shapes
+        v: ui.ImageCrop = ed.view
+        if ed.kind == "path" and (event == "Ctrl+Key5" or event.startswith("down ") and self.inside(event, x + 336, 126, 128, 32)):
+            self.shape_drag = False
+            if ed.point >= 0:
+                ed.point = -1
+                self.shape_input(4, False)
+            else:
+                self.shape_flush()
+                ed.edit_points(0)
+            return
+        if ed.point >= 0:
+            event = self.point_event(event)
+            if event == "":
+                return
+        if event == "blur":
+            self.shape_drag = False
+            self.shape_box.update(event)
+            return
+        if self.shape_drag and (event.startswith("drag ") or event.startswith("up ")):
+            parts = event.split(" ")
+            dx = (int(parts[1]) - self.shape_x) * v.width // v.view_w
+            dy = (int(parts[2]) - self.shape_y) * v.height // v.view_h
+            if parts[0] == "up":
+                self.shape_drag = False
+            ed.select_data(self.shape_start, ed.index)
+            ed.move(dx, dy)
+            return
+        if event.startswith("down "):
+            if self.inside(event, x + 16, 570, 92, 32):
+                event = "Reset"
+            elif self.inside(event, x + 252, 570, 96, 32):
+                event = "Escape"
+            elif self.inside(event, x + 356, 570, 108, 32):
+                event = "Enter"
+            elif self.inside(event, x + 312, 402, 72, 32):
+                event = "PageUp"
+            elif self.inside(event, x + 392, 402, 72, 32):
+                event = "PageDown"
+            elif self.inside(event, x + 16, 444, 448, 32):
+                field = (int(event.split(" ")[1]) - x - 16) // 90
+                if field < 4 or ed.kind == "path":
+                    self.shape_flush()
+                    self.shape_input(field, True)
+                return
+            elif self.inside(event, x + 16, 528, 448, 32) and self.shape_field < 2:
+                slot = (int(event.split(" ")[1]) - x - 16) // 44
+                color = "none"
+                if slot < 8:
+                    color = self.shape_colors[slot]
+                ed.change(ed.fields[self.shape_field], color)
+                self.shape_input(self.shape_field, False)
+                return
+            elif self.inside(event, v.left, v.top, v.view_w, v.view_h):
+                self.shape_flush()
+                self.shape_x = int(event.split(" ")[1])
+                self.shape_y = int(event.split(" ")[2])
+                if ed.pick(self.shape_x, self.shape_y):
+                    self.shape_input(0, False)
+                    self.shape_drag = True
+                    self.shape_start = ed.data
+                return
+        if event == "Escape":
+            self.layer_mode = ""
+            self.shape_drag = False
+            self.notice = "Shape edits canceled."
+        elif event == "Reset":
+            ed.reset()
+            self.shape_input(0, False)
+        elif event == "Enter":
+            self.shape_flush()
+            node: ui.Layer = self.board.layers[self.selected]
+            old = self.flow.source()
+            ed.apply(node)
+            self.flow.propagate(node)
+            self.remember(old, self.selected)
+            self.layer_mode = ""
+            self.notice = "SVG shapes updated. Ctrl+Z undoes this edit."
+        elif event in ["PageUp", "PageDown"]:
+            self.shape_flush()
+            step = 1
+            if event == "PageUp":
+                step = ed.count - 1
+            ed.select((ed.index + step) % ed.count)
+            self.shape_input(0, False)
+        elif event in ["Tab", "BackTab"]:
+            active = self.shape_box.focused
+            self.shape_flush()
+            count = 4
+            if ed.kind == "path":
+                count = 5
+            field = self.shape_field
+            if active:
+                field = (field + 1) % count
+                if event == "BackTab":
+                    field = (field + count - 2) % count
+            self.shape_input(field, True)
+        elif not self.shape_box.focused and event in ["Left", "Right", "Up", "Down"]:
+            if event == "Left":
+                ed.move(-1, 0)
+            elif event == "Right":
+                ed.move(1, 0)
+            elif event == "Up":
+                ed.move(0, -1)
+            else:
+                ed.move(0, 1)
+        else:
+            self.shape_box.update(event)
+
+    def draw_shapes(self):
+        x = self.bar_x
+        ed: ui.VectorEditor = self.shapes
+        ui.panel(x, 116, 480, 502, ui.theme.paper)
+        outline(x, 116, 480, 502, ui.theme.accent)
+        ui.caption(x + 16, 131, 240, 18, ui.theme.ink, "Edit SVG shapes")
+        if ed.kind == "path":
+            if ed.point >= 0:
+                stamp(x + 336, 126, 128, "Done   Ctrl+5", True)
+            else:
+                stamp(x + 336, 126, 128, "Points   Ctrl+5", False)
+        else:
+            ui.caption(x + 302, 135, 164, 14, ui.theme.subtle, "Full artwork   /   Ctrl+6")
+        ui.panel(x + 12, 166, 456, 230, ui.theme.control)
+        ed.draw()
+        ui.caption(x + 16, 408, 284, 16, ui.theme.ink, f"Shape {ed.index + 1} of {ed.count}    /    {ed.kind}")
+        stamp(x + 312, 402, 72, "Prev", False)
+        stamp(x + 392, 402, 72, "Next", False)
+        if ed.point >= 0:
+            stamp(x + 16, 444, 88, "Previous", False)
+            stamp(x + 376, 444, 88, "Next", False)
+            kind = "Anchor"
+            if ed.first_link[ed.point] >= 0:
+                kind = "Handle"
+            ui.caption(x + 116, 450, 252, 15, ui.theme.ink, f"{kind} {ed.point + 1} / {len(ed.point_x)}     X {ed.point_x[ed.point]}   Y {ed.point_y[ed.point]}")
+            steps = ["Left", "Up", "Down", "Right"]
+            for k in range(4):
+                stamp(x + 16 + k * 112, 490, 108, steps[k], False)
+            stamp(x + 16, 530, 218, "Split segment     Insert", False)
+            stamp(x + 242, 530, 222, "Remove anchor     Delete", False)
+        else:
+            self.draw_shape_fields(x, ed)
+        stamp(x + 16, 570, 92, "Reset", False)
+        stamp(x + 252, 570, 96, "Cancel", False)
+        stamp(x + 356, 570, 108, "Apply", True)
+        if self.shape_error != "":
+            ui.panel(x + 12, 126, 320, 32, ui.theme.paper)
+            ui.caption(x + 16, 132, 312, 14, 10833712, self.shape_error)
+
+    def draw_shape_fields(self, x, ed: ui.VectorEditor):
+        labels = ["Fill", "Stroke", "Width", "Opacity", "Path"]
+        for k in range(5):
+            if k < 4 or ed.kind == "path":
+                stamp(x + 16 + k * 90, 444, 86, labels[k], k == self.shape_field)
+        self.shape_box.draw()
+        if self.shape_field < 2:
+            for i in range(8):
+                ui.panel(x + 16 + i * 44, 528, 38, 32, ui.rgb_value(self.shape_colors[i]))
+                outline(x + 16 + i * 44, 528, 38, 32, ui.theme.control)
+            stamp(x + 368, 528, 96, "None", False)
+        else:
+            help_text = ["", "", "Stroke width in SVG units", "Opacity from 0 to 1", "SVG path commands. Select a different field to preview."]
+            ui.caption(x + 16, 535, 448, 14, ui.theme.subtle, help_text[self.shape_field])
+
+    def open_crop(self, node: ui.Layer):
+        self.cropper.start(node, self.bar_x + 20, 184, 440, 332)
+        self.layer_mode = "Crop"
+        self.title.focused = False
+        self.filter.focused = False
+        self.notice = "Drag corners to resize or drag inside to move. Arrows move one pixel. Shift+arrows resize. Home resets."
+
+    def crop_event(self, event):
+        x = self.bar_x
+        if event.startswith("down "):
+            if self.inside(event, x + 16, 568, 64, 32):
+                event = "Home"
+            elif self.inside(event, x + 84, 568, 48, 32):
+                event = "Key1"
+            elif self.inside(event, x + 136, 568, 48, 32):
+                event = "Key2"
+            elif self.inside(event, x + 188, 568, 60, 32):
+                event = "Key3"
+            elif self.inside(event, x + 252, 568, 96, 32):
+                event = "Escape"
+            elif self.inside(event, x + 356, 568, 108, 32):
+                event = "Enter"
+        if event == "Escape":
+            self.layer_mode = ""
+            self.notice = "Crop canceled."
+        elif event == "Enter":
+            node: ui.Layer = self.board.layers[self.selected]
+            old = self.flow.source()
+            try:
+                node.crop_image(self.cropper.region())
+            except ValueError as problem:
+                self.notice = str(problem)
+                return
+            self.flow.propagate(node)
+            self.layer_mode = ""
+            self.notice = "Image crop applied. Open Crop and choose Reset to restore the original."
+            self.remember(old, self.selected)
+        elif event == "Key1" or event == "text:1":
+            self.cropper.aspect(1, 1)
+        elif event == "Key2" or event == "text:2":
+            self.cropper.aspect(4, 5)
+        elif event == "Key3" or event == "text:3":
+            self.cropper.aspect(16, 9)
+        else:
+            self.cropper.update(event)
+
+    def draw_crop(self):
+        x = self.bar_x
+        c: ui.ImageCrop = self.cropper
+        node: ui.Layer = self.board.layers[self.selected]
+        ui.panel(x, 116, 480, 500, ui.theme.paper)
+        outline(x, 116, 480, 500, ui.theme.accent)
+        ui.caption(x + 16, 133, 190, 18, ui.theme.ink, "Crop image")
+        ui.caption(x + 302, 136, 162, 14, ui.theme.subtle, f"Original   {c.width} x {c.height}")
+        ui.panel(x + 12, 174, 456, 352, ui.theme.control)
+        node.draw_original(c.left, c.top, c.view_w, c.view_h)
+        rect = c.bounds()
+        if ui.theme.transparency:
+            right = rect[0] + rect[2]
+            bottom = rect[1] + rect[3]
+            ui.glass(c.left, c.top, c.view_w, rect[1] - c.top, ui.theme.chrome, 132, 0)
+            ui.glass(c.left, bottom, c.view_w, c.top + c.view_h - bottom, ui.theme.chrome, 132, 0)
+            ui.glass(c.left, rect[1], rect[0] - c.left, rect[3], ui.theme.chrome, 132, 0)
+            ui.glass(right, rect[1], c.left + c.view_w - right, rect[3], ui.theme.chrome, 132, 0)
+        outline(rect[0] - 2, rect[1] - 2, rect[2] + 4, rect[3] + 4, ui.theme.paper)
+        outline(rect[0], rect[1], rect[2], rect[3], ui.theme.accent)
+        for i in range(4):
+            hx = rect[0] + i % 2 * rect[2]
+            hy = rect[1] + i // 2 * rect[3]
+            ui.panel(hx - 5, hy - 5, 10, 10, ui.theme.accent)
+            ui.panel(hx - 2, hy - 2, 4, 4, ui.theme.paper)
+        ui.caption(x + 16, 534, 448, 15, ui.theme.ink, f"X   {c.x}        Y   {c.y}        Width   {c.w}        Height   {c.h} px")
+        stamp(x + 16, 568, 64, "Reset", False)
+        stamp(x + 84, 568, 48, "1:1", c.w == c.h)
+        stamp(x + 136, 568, 48, "4:5", c.w * 5 == c.h * 4)
+        stamp(x + 188, 568, 60, "16:9", c.w * 9 == c.h * 16)
+        stamp(x + 252, 568, 96, "Cancel", False)
+        stamp(x + 356, 568, 108, "Apply crop", True)
+
+    def open_image(self):
+        self.layer_mode = "PNG"
+        self.filter.focused = False
+        self.title.focused = False
+        self.png_select(4)
+        self.notice = "Enter a PNG or SVG filename in the design folder. Enter places it. Escape cancels."
+
     def png_select(self, index):
         self.png_action = index
-        names = ["artboard-" + str(self.flow.index + 1) + ".png", "reference.png", "reference.png", "comparison.png"]
+        names = ["artboard-" + str(self.flow.index + 1) + ".png", "reference.png", "reference.png", "comparison.png", "image.png"]
         self.png_name = ui.TextBox(names[index], False)
         self.png_name.focused = True
         self.png_name.update("Ctrl+A")
@@ -2548,6 +3188,12 @@ class Designer:
 
     def png_event(self, event):
         x = self.bar_x
+        if event == "Ctrl+Key9" or event.startswith("down ") and self.inside(event, x + 202, 384, 104, 32):
+            self.png_select(4)
+            return ""
+        if event == "Ctrl+Key8" or event.startswith("down ") and self.inside(event, x + 16, 384, 180, 32):
+            self.open_saved()
+            return ""
         if event == "Escape" or event.startswith("down ") and self.inside(event, x + 368, 174, 96, 32):
             self.layer_mode = ""
             self.png_name.focused = False
@@ -2556,8 +3202,8 @@ class Designer:
         if event in ["Tab", "BackTab"]:
             step = 1
             if event == "BackTab":
-                step = 3
-            self.png_select((self.png_action + step) % 4)
+                step = 4
+            self.png_select((self.png_action + step) % 5)
             return ""
         if event.startswith("down "):
             for i in range(4):
@@ -2565,6 +3211,8 @@ class Designer:
                     self.png_select(i)
                     return ""
         if event == "Enter" or event.startswith("down ") and self.inside(event, x + 312, 384, 152, 32):
+            if self.png_action == 4:
+                return "png.place"
             if self.png_action == 1 and self.reference_name == "":
                 self.png_error = "Capture or open a reference first."
             elif self.png_action == 3 and self.compare_mode == 0:
@@ -2577,19 +3225,46 @@ class Designer:
             self.png_error = ""
         return ""
 
+    def place_image(self, path):
+        if len(self.board.layers) >= 64 or self.serial >= 10000000:
+            self.png_error = "Layer limit reached."
+            return
+        old = self.flow.source()
+        if path.lower().endswith(".svg"):
+            self.board.place_svg(self.serial, path, self.png_name.text.strip()[:100])
+        else:
+            self.board.place_png(self.serial, path, self.png_name.text.strip()[:100])
+        if len(self.flow.source()) > 1048576:
+            self.board.layers.pop()
+            self.png_error = "This image exceeds the design limit. Choose a smaller file."
+            return
+        prior = self.selected
+        self.serial += 1
+        self.choose(len(self.board.layers) - 1)
+        self.remember(old, prior)
+        self.layer_mode = ""
+        self.png_name.focused = False
+        self.compare_mode = 0
+        self.notice = "Image placed. Resize with the corner handle. Choose Fit, Cover or Fill in Properties."
+
     def png_file(self, path):
         name = self.png_name.text.strip()
         if self.png_action == 2:
             self.reference_size = self.board.load_snapshot(path)
             self.reference_name = name
+            self.reference_file = name
+            self.reference_embedded = False
+            self.placement = ui.ReferencePlacement()
             self.compare_mode = 1
             self.compare_amount = 50
             self.notice = "Opened " + name + " as the reference. Ctrl+M cycles views."
         else:
             if self.png_action == 1:
                 self.board.save_snapshot(path)
+                self.reference_file = name
+                self.reference_embedded = False
             elif self.png_action == 3:
-                self.board.export_png(path, self.compare_mode, self.compare_amount)
+                self.board.export_aligned(path, self.compare_mode, self.compare_amount, self.placement)
             else:
                 self.board.export_png(path, 0, 0)
             self.notice = "Saved " + name + " beside the design."
@@ -2601,12 +3276,12 @@ class Designer:
         ui.panel(x + 4, 165, 480, 276, 13686232)
         ui.panel(x, 160, 480, 276, ui.theme.paper)
         outline(x, 160, 480, 276, ui.theme.accent)
-        ui.caption(x + 16, 180, 330, 18, ui.theme.ink, "PNG files")
+        ui.caption(x + 16, 180, 330, 18, ui.theme.ink, "Image files")
         stamp(x + 368, 174, 96, "Cancel", False)
         tabs = ["Artboard", "Save ref", "Open ref", "Comparison"]
         for i in range(4):
             stamp(x + 16 + i * 113, 222, 108, tabs[i], self.png_action == i)
-        hints = ["Export the current artboard at its original size.", "Save the captured reference without editor controls.", "Use a static PNG up to 1600 x 1000 as the reference.", "Export the active comparison at the current artboard size."]
+        hints = ["Export the current artboard at its original size.", "Save the captured reference without editor controls.", "Use a static PNG up to 1600 x 1000 as the reference.", "Export the active comparison at the current artboard size.", "Embed a PNG or static SVG from the design folder."]
         ui.caption(x + 16, 268, 448, 14, ui.theme.subtle, hints[self.png_action])
         self.png_name.place(x + 16, 300, 448, 36)
         self.png_name.draw()
@@ -2614,12 +3289,16 @@ class Designer:
             ui.caption(x + 16, 346, 448, 14, 10833712, self.png_error)
         else:
             ui.caption(x + 16, 346, 448, 14, ui.theme.subtle, "In the design folder. Existing files are never overwritten.")
-        ui.caption(x + 16, 390, 288, 14, ui.theme.subtle, "Tab switches actions")
-        buttons = ["Export board", "Save reference", "Open reference", "Export view"]
+        stamp(x + 16, 384, 180, "References   Ctrl+8", False)
+        stamp(x + 202, 384, 104, "Image Ctrl+9", self.png_action == 4)
+        buttons = ["Export board", "Save reference", "Open reference", "Export view", "Place image"]
         stamp(x + 312, 384, 152, buttons[self.png_action], True)
 
     def take_reference(self):
         self.board.snapshot()
+        self.reference_file = ""
+        self.reference_embedded = False
+        self.placement = ui.ReferencePlacement()
         self.reference_name = self.board.display_title(self.flow.index)
         self.reference_size = str(self.board.width) + " x " + str(self.board.height)
         self.compare_mode = 1
@@ -2634,11 +3313,16 @@ class Designer:
             return
         if event == "Ctrl+M":
             self.compare_mode = (self.compare_mode + 1) % 4
+        elif self.inside(event, 14, 198, 164, 32):
+            self.open_position()
+            return
         elif self.inside(event, 14, 490, 164, 32):
             self.take_reference()
             return
         elif self.inside(event, 14, 530, 164, 32):
             self.board.clear_snapshot()
+            self.reference_file = ""
+            self.reference_embedded = False
             self.reference_name = ""
             self.compare_mode = 0
             self.notice = "Snapshot cleared."
@@ -2652,16 +3336,78 @@ class Designer:
                 self.compare_amount = max(0, self.compare_amount - 10)
             if self.inside(event, 142, 393, 36, 32):
                 self.compare_amount = min(100, self.compare_amount + 10)
-        self.notice = "Ctrl+M cycles views. Changes are measured before zoom, aligned at the top left."
+        self.notice = "Ctrl+M cycles views. Ctrl+Space positions the reference."
         if self.compare_mode == 0:
             self.notice = "Comparison hidden. Ctrl+M returns to the snapshot."
+
+    def open_position(self):
+        self.layer_mode = "Reference"
+        self.title.focused = False
+        self.filter.focused = False
+        self.previous_placement.place(self.placement.x, self.placement.y, self.placement.scale)
+        self.notice = "Drag the reference or use arrows. Shift moves 10 px. Page Up / Down scales. Enter applies. Escape cancels."
+
+    def position_event(self, event):
+        if event.startswith("down "):
+            if self.inside(event, 14, 440, 78, 32):
+                event = "Center"
+            elif self.inside(event, 100, 440, 78, 32):
+                event = "Fit"
+            elif self.inside(event, 14, 480, 164, 32):
+                event = "Home"
+            elif self.inside(event, 14, 536, 78, 32):
+                event = "Escape"
+            elif self.inside(event, 100, 536, 78, 32):
+                event = "Enter"
+            else:
+                keys = ["Left", "Right", "Up", "Down", "PageDown", "PageUp"]
+                for k in range(3):
+                    if self.inside(event, 14, 258 + k * 56, 36, 32):
+                        event = keys[k * 2]
+                        break
+                    if self.inside(event, 142, 258 + k * 56, 36, 32):
+                        event = keys[k * 2 + 1]
+                        break
+        if event in ["Escape", "Enter", "Ctrl+Space"]:
+            self.placement.dragging = False
+            self.layer_mode = ""
+            self.notice = "Reference positioned. Ctrl+N exports the comparison."
+            if event == "Escape":
+                self.placement.place(self.previous_placement.x, self.previous_placement.y, self.previous_placement.scale)
+                self.notice = "Reference position restored."
+            return
+        if event in ["Center", "Fit", "End", "Ctrl+F"]:
+            dimensions = self.reference_size.split(" x ")
+            self.placement.center(self.board.width, self.board.height, int(dimensions[0]), int(dimensions[1]), event in ["Fit", "Ctrl+F"])
+            return
+        self.placement.update(event, self.offset_x, self.offset_y, self.board.width, self.board.height, self.zoom)
+
+    def draw_position(self, changed):
+        ui.caption(14, 204, 164, 14, ui.theme.accent, "POSITION")
+        labels = ["X", "Y", "Scale"]
+        values = [str(self.placement.x) + " px", str(self.placement.y) + " px", str(self.placement.scale) + "%"]
+        for i in range(3):
+            y = 258 + i * 56
+            ui.caption(14, y - 22, 164, 14, ui.theme.subtle, labels[i])
+            stamp(14, y, 36, "-", False)
+            ui.caption(60, y + 6, 80, 15, ui.theme.ink, values[i])
+            stamp(142, y, 36, "+", False)
+        ui.caption(14, 411, 164, 14, ui.theme.accent, str(changed) + " px changed")
+        stamp(14, 440, 78, "Center", False)
+        stamp(100, 440, 78, "Fit", False)
+        stamp(14, 480, 164, "Reset    Home", False)
+        stamp(14, 536, 78, "Cancel", False)
+        stamp(100, 536, 78, "Apply", True)
 
     def draw_compare(self, changed):
         ui.panel(0, 104, 192, self.height - 138, ui.theme.paper)
         ui.caption(14, 122, 164, 14, ui.theme.accent, "REFERENCE")
         ui.caption(14, 153, 164, 17, ui.theme.ink, self.reference_name)
         ui.caption(14, 181, 164, 14, ui.theme.subtle, self.reference_size)
-        ui.panel(14, 214, 164, 1, ui.theme.control)
+        if self.layer_mode == "Reference":
+            self.draw_position(changed)
+            return
+        stamp(14, 198, 164, "Position   Ctrl+Space", False)
         modes = ["Overlay", "Split view", "Difference"]
         for i in range(3):
             stamp(14, 236 + i * 42, 164, modes[i], self.compare_mode == i + 1)
@@ -2697,6 +3443,22 @@ class Designer:
             return ""
         if self.canvas_open:
             return self.canvas_event(event)
+        if self.layer_mode == "Reference":
+            self.position_event(event)
+            return ""
+        if self.layer_mode == "Saved references":
+            return self.saved_event(event)
+        if self.layer_mode == "Shapes":
+            try:
+                self.shape_event(event)
+            except OSError as problem:
+                self.shape_error = str(problem)
+            except ValueError as problem:
+                self.shape_error = str(problem)
+            return ""
+        if self.layer_mode == "Crop":
+            self.crop_event(event)
+            return ""
         if self.layer_mode == "PNG":
             return self.png_event(event)
         if self.layer_mode in ["Library file", "Library items"]:
@@ -2750,7 +3512,7 @@ class Designer:
                     if self.selected >= 0:
                         current: ui.Layer = self.board.layers[self.selected]
                         count = 3
-                        if not current.auto_height and not current.hug_height and current.kind in ["Panel", "Rule", "Heading", "Label"]:
+                        if not current.auto_height and not current.hug_height and current.kind in ["Panel", "Rule", "Image", "Heading", "Label"]:
                             count = 4
                     step = 1
                     if event == "BackTab":
@@ -2815,6 +3577,29 @@ class Designer:
                 self.finish(True)
             return ""
         if not self.preview:
+            if event in ["Ctrl+Key2", "Ctrl+Key3", "Ctrl+Key4"] and not self.filter.focused and not self.title.focused:
+                self.previous = self.selected
+                presets = ["Rectangle", "Ellipse", "Triangle"]
+                self.insert_shape(presets[int(event[-1]) - 2])
+                self.finish(False)
+                return ""
+            if event == "Ctrl+Key6" and len(self.selection.indices) == 1:
+                self.open_shapes(self.board.layers[self.selected])
+                return ""
+            if event == "Ctrl+Key7" and len(self.selection.indices) == 1:
+                photo: ui.Layer = self.board.layers[self.selected]
+                if photo.kind == "Image" and not photo.locked:
+                    self.open_crop(photo)
+                return ""
+            if event == "Ctrl+Key9":
+                self.open_image()
+                return ""
+            if event == "Ctrl+Key8":
+                self.open_saved()
+                return ""
+            if event == "Ctrl+Space" and self.compare_mode > 0:
+                self.open_position()
+                return ""
             if event == "Ctrl+N" or event.startswith("down ") and self.inside(event, self.bar_x + 146, self.bar_y + 58 + self.screen(self.board.height), 54, 32):
                 self.filter.focused = False
                 self.title.focused = False
@@ -2979,7 +3764,7 @@ class Designer:
                         active.hug_width = False
                 else:
                     options = 2
-                    if active.kind in ["Panel", "Rule"]:
+                    if active.kind in ["Panel", "Rule", "Image"]:
                         options = 3
                     active.pins = active.pins % 3 + (active.pins // 3 + step + options) % options * 3
                 self.remember(old, self.selected)
@@ -3243,7 +4028,7 @@ class Designer:
                         pinned.hug_width = False
                 if ui.contains(r, 334, 192, 114, x, y):
                     vertical = (y - 334) // 38
-                    if vertical < 2 or pinned.kind in ["Panel", "Rule"]:
+                    if vertical < 2 or pinned.kind in ["Panel", "Rule", "Image"]:
                         pinned.pins = vertical * 3 + pinned.pins % 3
                 self.remember(old, self.selected)
                 self.notice = "Resize the artboard or parent panel to test these constraints."
@@ -3276,7 +4061,10 @@ class Designer:
             else:
                 self.catalog_page += 1
             return
-        if ui.contains(14, 218, 164, 40 * len(self.tools), x, y):
+        pitch = 37
+        if self.library:
+            pitch = 40
+        if ui.contains(14, 218, 164, pitch * len(self.tools), x, y):
             if self.library:
                 component: ui.Layer = self.catalog[self.tools[(y - 218) // 40]]
                 self.before = self.flow.source()
@@ -3291,8 +4079,16 @@ class Designer:
                 else:
                     self.notice = "The component needs more space or more available layers."
                 return
+            tool = self.tools[(y - 218) // pitch]
+            if tool == -1:
+                self.open_image()
+                return
             self.before = self.flow.source()
-            self.insert(self.tools[(y - 218) // 40])
+            self.insert(tool)
+            return
+        if not self.library and ui.contains(14, 636, 164, 32, x, y) and (x - 14) % 56 < 52:
+            shapes = ["Rectangle", "Ellipse", "Triangle"]
+            self.insert_shape(shapes[(x - 14) // 56])
             return
         if ui.contains(14, 594, 94, 32, x, y):
             self.snap = not self.snap
@@ -3378,6 +4174,22 @@ class Designer:
                 return
             if ui.contains(r, 226, 192, 62, x, y):
                 self.set_field((y - 226) // 32 * 2 + (x - r) // 96)
+                return
+            if item.image_data.startswith("svg:") and ui.contains(r + 60, 414, 132, 32, x, y):
+                if ui.contains(r + 64, 414, 64, 32, x, y):
+                    self.open_shapes(item)
+                elif not item.locked and ui.contains(r + 132, 414, 56, 32, x, y):
+                    self.open_crop(item)
+                return
+            if item.kind == "Image" and ui.contains(r + 84, 414, 108, 32, x, y):
+                if not item.locked and ui.contains(r + 88, 414, 100, 32, x, y):
+                    self.open_crop(item)
+                return
+            if item.kind == "Image" and ui.contains(r, 292, 192, 32, x, y):
+                old = self.flow.source()
+                item.value = (x - r) // 64
+                self.flow.propagate(item)
+                self.remember(old, self.selected)
                 return
             if ui.contains(r, 292, 192, 28, x, y) and item.kind in ["Label", "Heading", "Rule", "Panel", "Button"]:
                 old = self.flow.source()
@@ -3515,17 +4327,28 @@ class Designer:
             stamp(14, 544, 164, "Import file   Ctrl+P", False)
         for j in range(len(self.board.kinds)):
             if not self.library and self.filter.text.lower() in self.board.kinds[j].lower():
-                y = 218 + len(self.tools) * 40
+                y = 218 + len(self.tools) * 37
                 self.tools.append(j)
                 ui.panel(14, y, 28, 28, ui.theme.control)
                 ui.caption(22, y + 3, 20, 15, ui.theme.accent, glyph[j])
                 ui.caption(54, y + 3, 124, 15, ui.theme.ink, self.board.kinds[j])
                 ui.caption(160, y + 2, 16, 16, ui.theme.subtle, "+")
+        if not self.library and self.filter.text.lower() in "image png svg":
+            y = 218 + len(self.tools) * 37
+            self.tools.append(-1)
+            ui.panel(14, y, 28, 28, ui.theme.control)
+            ui.caption(22, y + 3, 20, 15, ui.theme.accent, "I")
+            ui.caption(54, y + 3, 104, 15, ui.theme.ink, "Image")
+            ui.caption(160, y + 2, 16, 16, ui.theme.subtle, "+")
         snap = "Snap off"
         if self.snap:
             snap = "Snap 8 px"
         stamp(14, 594, 94, snap, self.snap)
         stamp(114, 594, 64, "Clear", False)
+        if not self.library:
+            stamp(14, 636, 52, "Rect", False)
+            stamp(70, 636, 52, "Oval", False)
+            stamp(126, 636, 52, "Tri", False)
         self.zoom = min(self.limit, (w - 442) * 100 // self.board.width, (h - 250) * 100 // self.board.height)
         vw = self.screen(self.board.width)
         vh = self.screen(self.board.height)
@@ -3563,7 +4386,7 @@ class Designer:
         if self.compare_mode > 0 and not self.preview:
             self.offset_x = left
             self.offset_y = top
-            changed = self.board.draw_comparison(left, top, self.zoom, self.compare_mode, self.compare_amount)
+            changed = self.board.draw_aligned(left, top, self.zoom, self.compare_mode, self.compare_amount, self.placement)
             self.draw_compare(changed)
         else:
             self.board.draw_scaled(left, top, self.zoom)
@@ -3634,7 +4457,7 @@ class Designer:
             node: ui.Layer = self.board.layers[self.selected]
             px = left + self.screen(node.x)
             py = top + self.screen(node.y)
-            if self.layer_mode != "Pick layer":
+            if self.layer_mode not in ["Pick layer", "Reference"]:
                 outline(px - 3, py - 3, self.screen(node.width) + 6, self.screen(node.height) + 6, ui.theme.accent)
                 ui.panel(left + self.screen(node.x + node.width) - 5, top + self.screen(node.y + node.height) - 5, 10, 10, ui.theme.accent)
             ui.caption(r, 155, 98, 15, ui.theme.ink, node.kind + " " + str(node.key))
@@ -3661,7 +4484,7 @@ class Designer:
                     self.number.place(fx + 19, fy, 72, 28)
                     self.number.draw()
                 else:
-                    if field != 3 or not node.auto_height and not node.hug_height and node.kind in ["Panel", "Rule", "Heading", "Label"]:
+                    if field != 3 or not node.auto_height and not node.hug_height and node.kind in ["Panel", "Rule", "Image", "Heading", "Label"]:
                         ui.panel(fx + 19, fy, 72, 28, ui.theme.canvas)
                     ui.code(fx + 29, fy + 4, 56, ui.theme.ink, str(values[field]))
             if node.kind in ["Label", "Heading", "Rule", "Panel", "Button"]:
@@ -3675,6 +4498,10 @@ class Designer:
                     ui.panel(r + z * 48, 292, 40, 24, shade)
                     if slot == node.tone:
                         ui.panel(r + z * 48 + 14, 302, 12, 4, ui.contrast_ink(shade))
+            elif node.kind == "Image":
+                fits = ["Fit", "Cover", "Fill"]
+                for f in range(3):
+                    stamp(r + f * 64, 292, 60, fits[f], node.value == f)
             elif node.kind != "Input":
                 ui.label(r, 292, 192, "Value   " + str(node.value))
             buttons = ["-", "+", "Align", "Back", "Front", "Copy"]
@@ -3687,6 +4514,13 @@ class Designer:
                 if grouped:
                     group_title = "Release"
                 stamp(r + 96, 414, 92, group_title, grouped)
+            elif node.image_data.startswith("svg:"):
+                stamp(r, 414, 60, "Delete", False)
+                stamp(r + 64, 414, 64, "Shapes", False)
+                stamp(r + 132, 414, 56, "Crop", node.crop != "")
+            elif node.kind == "Image":
+                stamp(r, 414, 84, "Delete", False)
+                stamp(r + 88, 414, 100, "Crop Ctrl+7", node.crop != "")
             elif node.kind in ["Heading", "Label"]:
                 stamp(r, 414, 84, "Delete", False)
                 stamp(r + 88, 414, 100, "Type " + str(node.font_size) + " px", False)
@@ -3751,7 +4585,7 @@ class Designer:
                         stamp(r + 98, 264, 92, "Hug", pinned.hug_width)
                     else:
                         stamp(r, 188 + pin * 38, 190, horizontal[pin], pinned.pins % 3 == pin)
-                    if pin < 2 or pinned.kind in ["Panel", "Rule"]:
+                    if pin < 2 or pinned.kind in ["Panel", "Rule", "Image"]:
                         stamp(r, 334 + pin * 38, 190, vertical[pin], pinned.pins // 3 == pin)
         if not self.preview:
             if self.guide_x >= 0:
@@ -3800,8 +4634,17 @@ class Designer:
             if self.watch_alerts > 0:
                 title = "Libraries (" + str(self.watch_alerts) + ")   Ctrl+W"
             stamp(r, h - 34, 192, title, self.watch_alerts > 0)
-        ui.caption(18, h - 28, notice_width, 14, ui.theme.accent, self.notice)
-        if self.layer_mode == "PNG":
+        hint = self.notice
+        if self.layer_mode == "Shapes" and self.shapes.point >= 0:
+            hint = "Click the curve to add an anchor. Drag to reshape. Tab cycles points. Arrows nudge. Insert splits halfway. Enter applies."
+        ui.caption(18, h - 28, notice_width, 14, ui.theme.accent, hint)
+        if self.layer_mode == "Saved references":
+            self.draw_saved()
+        elif self.layer_mode == "Shapes":
+            self.draw_shapes()
+        elif self.layer_mode == "Crop":
+            self.draw_crop()
+        elif self.layer_mode == "PNG":
             self.draw_png()
         elif self.layer_mode == "Libraries":
             self.draw_watches()
@@ -3817,7 +4660,7 @@ class Designer:
             self.draw_overrides()
         elif self.layer_mode == "Pick layer":
             self.draw_overlap(left, top)
-        elif self.layer_mode != "":
+        elif self.layer_mode not in ["", "Reference"]:
             self.draw_layer_dialog()
         if self.boards_open:
             self.draw_boards()
