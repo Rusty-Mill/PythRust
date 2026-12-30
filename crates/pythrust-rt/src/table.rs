@@ -182,6 +182,57 @@ fn slots_only(desc: &[u8]) -> bool {
         .is_some_and(|fields| fields.iter().all(|ty| matches!(ty, b'i' | b'b' | b'n')))
 }
 
+/// The field types of key type `desc` when it is a tuple of ints, bools,
+/// `None`s and strings, a byte each: such a key is hashed and compared
+/// field by field, a string by its bytes, with no walk.
+fn leaf_fields(desc: &[u8]) -> Option<&[u8]> {
+    let [b't', n, rest @ ..] = desc else {
+        return None;
+    };
+    let fields = rest.get(..usize::from(*n))?;
+    (fields.iter())
+        .all(|ty| matches!(ty, b'i' | b'b' | b'n' | b's'))
+        .then_some(fields)
+}
+
+/// The hash of a [`leaf_fields`] tuple: [`hash_slots`] over its slots,
+/// with a string's slot standing for the hash of its bytes.
+///
+/// # Safety
+///
+/// `v` is a live tuple with those `fields`.
+unsafe fn hash_leaves(fields: &[u8], v: u64) -> usize {
+    const A: u64 = 0x9e37_79b9_7f4a_7c15;
+    // SAFETY: guaranteed by the caller.
+    let slots = unsafe { seq::seq(v) }.items.borrow();
+    let mut h = slots.len() as u64;
+    for (slot, ty) in slots.iter().zip(fields) {
+        let part = match ty {
+            // SAFETY: a string field holds a live string.
+            b's' => hash_bytes(unsafe { key_bytes(*slot) }) as u64,
+            _ => *slot,
+        };
+        h = fold(h ^ part, A);
+    }
+    fold(h, A) as usize
+}
+
+/// Whether [`leaf_fields`] tuples `a` and `b` are equal.
+///
+/// # Safety
+///
+/// `a` and `b` are live tuples with those `fields`.
+unsafe fn same_leaves(fields: &[u8], a: u64, b: u64) -> bool {
+    // SAFETY: guaranteed by the caller.
+    let (x, y) = unsafe { (seq::seq(a).items.borrow(), seq::seq(b).items.borrow()) };
+    x.len() == y.len()
+        && (x.iter().zip(y.iter()).zip(fields)).all(|((p, q), ty)| match ty {
+            // SAFETY: string fields hold live strings.
+            b's' => p == q || unsafe { key_bytes(*p) == key_bytes(*q) },
+            _ => p == q,
+        })
+}
+
 /// The hash of the slots of a [`slots_only`] tuple.
 fn hash_slots(slots: &[u64]) -> usize {
     const A: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -203,6 +254,8 @@ enum Keyed {
     Str,
     /// A [`slots_only`] tuple: by its slots.
     Slots,
+    /// A [`leaf_fields`] tuple that holds a string: field by field.
+    Leaves,
     /// Anything else: the general walks.
     Walked,
 }
@@ -213,6 +266,7 @@ impl Keyed {
             Some(b'i' | b'b') => Keyed::Plain,
             Some(b's') => Keyed::Str,
             Some(b't') if slots_only(desc) => Keyed::Slots,
+            Some(b't') if leaf_fields(desc).is_some() => Keyed::Leaves,
             _ => Keyed::Walked,
         }
     }
@@ -224,6 +278,8 @@ impl Keyed {
             Keyed::Str => hash_bytes(unsafe { key_bytes(v) }),
             // SAFETY: a tuple key holds a live tuple.
             Keyed::Slots => hash_slots(&unsafe { seq::seq(v) }.items.borrow()),
+            // SAFETY: as above.
+            Keyed::Leaves => unsafe { hash_leaves(leaf_fields(desc).unwrap_or_default(), v) },
             Keyed::Walked => hash_walked(desc, v),
         }
     }
@@ -237,6 +293,10 @@ impl Keyed {
             // SAFETY: tuple keys are live tuples.
             Keyed::Slots => {
                 a == b || unsafe { *seq::seq(a).items.borrow() == *seq::seq(b).items.borrow() }
+            }
+            // SAFETY: as above.
+            Keyed::Leaves => {
+                a == b || unsafe { same_leaves(leaf_fields(desc).unwrap_or_default(), a, b) }
             }
             Keyed::Walked => seq::eq(desc, a, b),
         }
@@ -586,6 +646,53 @@ pub unsafe extern "C" fn pt_list_of(x: *const PtSeq, desc: *const u8, len: usize
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tuple that holds a string is keyed field by field, the string
+    /// by its bytes: two objects with one text are one key.
+    #[test]
+    fn tuples_with_a_string_field_are_keyed_by_their_fields() {
+        const DESC: &[u8] = b"t\x03sib";
+        assert_eq!(leaf_fields(DESC), Some(&b"sib"[..]));
+        assert!(leaf_fields(b"t\x02if").is_none() && leaf_fields(b"t\x01li").is_none());
+        assert!(matches!(Keyed::of(DESC), Keyed::Leaves));
+        // The key type runs on into the value type in a dict's descriptor.
+        assert!(matches!(Keyed::of(b"t\x02sili"), Keyed::Leaves));
+        let key = |text: &str, n: i64, flag: u64| {
+            let t = empty(DESC);
+            let word = crate::str::into_ptr(crate::str::PtStr::copied(text)) as u64;
+            // SAFETY: `t` is live and takes these three; the push counts
+            // the string, so this reference to it is given up.
+            unsafe {
+                [word, n as u64, flag]
+                    .iter()
+                    .for_each(|v| seq::pt_seq_push(t, *v));
+                crate::str::pt_str_dec(word as *mut crate::str::PtStr);
+            }
+            t as u64
+        };
+        let long = "a text longer than a string holds in itself";
+        let keys = [
+            key("pear", 3, 1),
+            key("pear", 3, 1),
+            key("pear", 3, 0),
+            key("pear", -3, 1),
+            key("peas", 3, 1),
+            key("", 3, 1),
+            key(long, 3, 1),
+            key(long, 3, 1),
+        ];
+        let keyed = Keyed::of(DESC);
+        for (i, a) in keys.iter().enumerate() {
+            for (j, b) in keys.iter().enumerate() {
+                let same = i == j || (i < 2 && j < 2) || (i >= 6 && j >= 6);
+                assert_eq!(keyed.same(DESC, *a, *b), same, "{i} {j}");
+                // As the walk has them, and equal keys share a hash.
+                assert_eq!(seq::eq(DESC, *a, *b), same, "{i} {j}");
+                assert_eq!(hash_of(DESC, *a) == hash_of(DESC, *b), same, "{i} {j}");
+            }
+        }
+        keys.into_iter().for_each(|t| seq::dec(DESC, t));
+    }
 
     /// A tuple of ints, bools and `None`s is keyed by its slots; any
     /// other tuple is walked. Either way equal keys share a hash.
