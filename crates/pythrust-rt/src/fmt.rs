@@ -101,8 +101,28 @@ impl Chars<'_> {
     }
 }
 
+/// The most characters of a spec that [`parse`] reads without a buffer
+/// of their own.
+const SHORT_SPEC: usize = 24;
+
 fn parse(text: &str, kind: Kind) -> Result<Spec, String> {
-    let chars: Vec<char> = text.chars().collect();
+    // A spec is a few characters: they sit on the stack unless it is
+    // unusually long.
+    let mut short = ['\0'; SHORT_SPEC];
+    let long: Vec<char>;
+    let count = text.chars().count();
+    let chars: &[char] = match short.get_mut(..count) {
+        Some(room) => {
+            room.iter_mut()
+                .zip(text.chars())
+                .for_each(|(at, c)| *at = c);
+            room
+        }
+        None => {
+            long = text.chars().collect();
+            &long
+        }
+    };
     let invalid = || {
         format!(
             "Invalid format specifier '{text}' for object of type '{}'",
@@ -121,7 +141,7 @@ fn parse(text: &str, kind: Kind) -> Result<Spec, String> {
         prec: None,
         ty: None,
     };
-    let mut c = Chars { rest: &chars };
+    let mut c = Chars { rest: chars };
     if let Some(a) = chars.get(1).copied().and_then(align_of) {
         s.fill = chars.first().copied();
         s.align = Some(a);
@@ -276,40 +296,145 @@ fn group(digits: &str, sep: char, size: usize) -> String {
     out
 }
 
+/// The most bytes a [`Piece`] keeps without a buffer of its own.
+const PIECE: usize = 40;
+
+/// One part of a number's text. A short one, as nearly all are, sits in
+/// the value itself, so formatting a number allocates only its result.
+#[derive(Debug, PartialEq)]
+enum Piece {
+    Short { len: usize, bytes: [u8; PIECE] },
+    Long(String),
+}
+
+impl Piece {
+    fn new() -> Piece {
+        Piece::Short {
+            len: 0,
+            bytes: [0; PIECE],
+        }
+    }
+
+    /// What `args` write.
+    fn written(args: std::fmt::Arguments) -> Piece {
+        let mut piece = Piece::new();
+        // A piece takes any text, so only a value's own `Display` could
+        // fail here; it is then written the ordinary way.
+        match std::fmt::write(&mut piece, args) {
+            Ok(()) => piece,
+            Err(_) => Piece::Long(args.to_string()),
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        match self {
+            // Only whole strings are copied in, so the bytes are UTF-8.
+            Piece::Short { len, bytes } => std::str::from_utf8(&bytes[..*len]).unwrap_or(""),
+            Piece::Long(text) => text,
+        }
+    }
+
+    fn push_str(&mut self, more: &str) {
+        match self {
+            Piece::Short { len, bytes } => match bytes.get_mut(*len..*len + more.len()) {
+                Some(room) => {
+                    room.copy_from_slice(more.as_bytes());
+                    *len += more.len();
+                }
+                None => *self = Piece::Long([self.as_str(), more].concat()),
+            },
+            Piece::Long(text) => text.push_str(more),
+        }
+    }
+
+    fn push(&mut self, c: char) {
+        self.push_str(c.encode_utf8(&mut [0; 4]));
+    }
+}
+
+impl std::fmt::Write for Piece {
+    fn write_str(&mut self, more: &str) -> std::fmt::Result {
+        self.push_str(more);
+        Ok(())
+    }
+}
+
+impl std::ops::Deref for Piece {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl From<&str> for Piece {
+    fn from(text: &str) -> Piece {
+        let mut piece = Piece::new();
+        piece.push_str(text);
+        piece
+    }
+}
+
 /// A number split for layout: sign and prefix, the integer digits (which
 /// grouping applies to), and the rest (a fraction, an exponent, a `%`).
 struct Number {
     sign: &'static str,
     prefix: &'static str,
-    digits: String,
-    rest: String,
+    digits: Piece,
+    rest: Piece,
 }
 
 /// Lays `n` out by `s`: grouping, zero padding between sign and digits,
-/// then fill and alignment.
+/// then fill and alignment. Every width is counted first, so the result
+/// is written once, into one buffer.
 fn layout(n: &Number, s: &Spec, group_size: usize) -> String {
-    let head = format!("{}{}", n.sign, n.prefix);
     let fill = s.fill.unwrap_or(' ');
     let zero_pad = fill == '0' && s.align == Some(Align::Sign);
     let sep = s.group.filter(|_| s.ty != Some('n'));
-    let mut digits = n.digits.clone();
-    let grouped = |d: &str| sep.map_or_else(|| d.to_string(), |g| group(d, g, group_size));
+    // The characters `count` digits take once grouped.
+    let grouped = |count: usize| match sep {
+        Some(_) => count + count.saturating_sub(1) / group_size,
+        None => count,
+    };
+    // Sign and prefix are ASCII; the digits are, or are `inf` or `nan`.
+    let head = n.sign.len() + n.prefix.len();
+    let rest = n.rest.chars().count();
+    let mut count = n.digits.len();
     if zero_pad {
-        let room = s
-            .width
-            .saturating_sub(head.chars().count() + n.rest.chars().count());
-        while grouped(&digits).chars().count() < room {
-            digits.insert(0, '0');
+        let room = s.width.saturating_sub(head + rest);
+        while grouped(count) < room {
+            count += 1;
         }
     }
-    let body = format!("{head}{}{}", grouped(&digits), n.rest);
-    let align = s.align.unwrap_or(Align::Right);
-    if align != Align::Sign {
-        return pad(&body, s.width, fill, align);
+    let extra = s.width.saturating_sub(head + grouped(count) + rest);
+    let (left, inner, right) = match s.align.unwrap_or(Align::Right) {
+        Align::Right => (extra, 0, 0),
+        Align::Left => (0, 0, extra),
+        Align::Center => (extra / 2, 0, extra - extra / 2),
+        Align::Sign => (0, extra, 0),
+    };
+    let fills = |out: &mut String, times: usize| out.extend(std::iter::repeat_n(fill, times));
+    let mut out = String::with_capacity(s.width.max(head + grouped(count) + n.rest.len()) + 8);
+    fills(&mut out, left);
+    out.push_str(n.sign);
+    out.push_str(n.prefix);
+    fills(&mut out, inner);
+    let zeros = count - n.digits.len();
+    match sep {
+        None => {
+            out.extend(std::iter::repeat_n('0', zeros));
+            out.push_str(&n.digits);
+        }
+        // Grouped once, at the final count of digits.
+        Some(sep) => {
+            let mut digits = "0".repeat(zeros);
+            digits.push_str(&n.digits);
+            out.push_str(&group(&digits, sep, group_size));
+        }
     }
-    let tail = body.chars().skip(head.chars().count()).collect::<String>();
-    let width = s.width.saturating_sub(head.chars().count());
-    format!("{head}{}", pad(&tail, width, fill, Align::Right))
+    out.push_str(&n.rest);
+    fills(&mut out, right);
+    out
 }
 
 fn sign_of(negative: bool, s: &Spec) -> &'static str {
@@ -351,28 +476,32 @@ pub fn format_int(n: i64, spec: &str) -> Result<String, String> {
     };
     let mut digits = to_radix(n.unsigned_abs(), radix);
     if upper {
-        digits = digits.to_uppercase();
+        digits = Piece::from(digits.to_uppercase().as_str());
     }
     let num = Number {
         sign: sign_of(n < 0, &s),
         prefix: if s.alt { prefix } else { "" },
         digits,
-        rest: String::new(),
+        rest: Piece::new(),
     };
     let size = if radix == 10 { 3 } else { 4 };
     Ok(layout(&num, &s, size))
 }
 
-fn to_radix(mut n: u64, radix: u64) -> String {
-    if n == 0 {
-        return "0".to_string();
-    }
-    let mut out = Vec::new();
-    while n > 0 {
-        out.push(char::from_digit((n % radix) as u32, radix as u32).unwrap_or('0'));
+fn to_radix(mut n: u64, radix: u64) -> Piece {
+    // Filled from its end: a `u64` has at most 64 digits, in base 2.
+    let mut digits = [b'0'; 64];
+    let mut at = digits.len();
+    while n > 0 && at > 0 {
+        at -= 1;
+        digits[at] = b"0123456789abcdef"[(n % radix) as usize % 16];
         n /= radix;
     }
-    out.iter().rev().collect()
+    // Zero has no digit of its own in the loop: its one `0`.
+    let at = at.min(digits.len() - 1);
+    let mut out = Piece::new();
+    digits[at..].iter().for_each(|d| out.push(char::from(*d)));
+    out
 }
 
 // ---- float ----
@@ -397,12 +526,8 @@ fn float_with(x: f64, s: &Spec) -> Result<String, String> {
         Number {
             sign: "",
             prefix: "",
-            digits: word,
-            rest: if s.ty == Some('%') {
-                "%".to_string()
-            } else {
-                String::new()
-            },
+            digits: Piece::from(word.as_str()),
+            rest: Piece::from(if s.ty == Some('%') { "%" } else { "" }),
         }
     };
     let negative = x.is_sign_negative() && !x.is_nan();
@@ -434,9 +559,29 @@ fn layout_float(n: &Number, s: &Spec) -> String {
 /// The digits of `x` (finite, not negative) in `s`'s notation.
 fn finite(x: f64, s: &Spec) -> Number {
     let ty = s.ty.unwrap_or('\0');
+    // Fixed notation, the usual one, is split in place: its digits stay
+    // in the text they were written to.
+    let scale = match ty.to_ascii_lowercase() {
+        'f' => Some(1.0),
+        '%' => Some(100.0),
+        _ => None,
+    };
+    if let Some(scale) = scale {
+        let (digits, mut rest) = fixed(x * scale, s.prec.unwrap_or(6));
+        if rest.is_empty() && s.alt {
+            rest.push('.');
+        }
+        if ty == '%' {
+            rest.push('%');
+        }
+        return Number {
+            sign: "",
+            prefix: "",
+            digits,
+            rest,
+        };
+    }
     let (int, frac, exp) = match ty.to_ascii_lowercase() {
-        'f' => fixed(x, s.prec.unwrap_or(6)),
-        '%' => fixed(x * 100.0, s.prec.unwrap_or(6)),
         'e' => scientific(x, s.prec.unwrap_or(6) + 1),
         'g' | 'n' => general(x, s.prec.unwrap_or(6).max(1), s.alt, false),
         _ => match s.prec {
@@ -453,20 +598,90 @@ fn finite(x: f64, s: &Spec) -> Number {
     Number {
         sign: "",
         prefix: "",
-        digits: int,
-        rest: format!("{dot}{frac}{exponent}{percent}"),
+        digits: Piece::from(int.as_str()),
+        rest: Piece::written(format_args!("{dot}{frac}{exponent}{percent}")),
     }
 }
 
 /// Integer digits, fraction digits and an optional exponent.
 type Parts = (String, String, Option<i32>);
 
-fn fixed(x: f64, prec: usize) -> Parts {
-    let text = format!("{x:.prec$}");
-    match text.split_once('.') {
-        Some((i, f)) => (i.to_string(), f.to_string(), None),
-        None => (text, String::new(), None),
+/// `x` in fixed notation with `prec` fraction digits: its integer
+/// digits, then the point and the fraction when there is one.
+fn fixed(x: f64, prec: usize) -> (Piece, Piece) {
+    if let Some(parts) = fixed_exact(x, prec) {
+        return parts;
     }
+    let text = Piece::written(format_args!("{x:.prec$}"));
+    let point = text.find('.').unwrap_or(text.len());
+    let (digits, rest) = text.split_at(point);
+    (Piece::from(digits), Piece::from(rest))
+}
+
+/// The most fraction digits [`fixed_exact`] takes: `2^53 * 10^22` still
+/// fits 128 bits.
+const EXACT_PREC: usize = 22;
+
+/// [`fixed`] by integer arithmetic, for a finite `x` that is not
+/// negative, of ordinary size, to at most [`EXACT_PREC`] digits. A
+/// float is a whole number `m` times a power of two, so `x * 10^prec`
+/// is `m * 10^prec` shifted: exact in 128 bits, and rounded to nearest
+/// with ties to even from the bits shifted out, which is the rounding
+/// of the exact value that the general formatter does digit by digit.
+/// `None` when the product or the shift does not fit.
+fn fixed_exact(x: f64, prec: usize) -> Option<(Piece, Piece)> {
+    let whole = fixed_units(x, prec)?;
+    // Most results fit a machine word, which is written faster.
+    let text = match u64::try_from(whole) {
+        Ok(small) => Piece::written(format_args!("{small}")),
+        Err(_) => Piece::written(format_args!("{whole}")),
+    };
+    if prec == 0 {
+        return Some((text, Piece::new()));
+    }
+    let mut rest = Piece::from(".");
+    let Some(cut) = text.len().checked_sub(prec).filter(|cut| *cut > 0) else {
+        // Less than one: every digit is in the fraction, after zeros.
+        (text.len()..prec).for_each(|_| rest.push('0'));
+        rest.push_str(&text);
+        return Some((Piece::from("0"), rest));
+    };
+    let (int, frac) = text.split_at(cut);
+    rest.push_str(frac);
+    Some((Piece::from(int), rest))
+}
+
+/// `x * 10^prec` rounded to a whole number, ties to even on the exact
+/// value: the digits of `x` to `prec` places, as one integer. For a
+/// finite `x` that is not negative; `None` past [`EXACT_PREC`] places or
+/// when the product or its shift does not fit 128 bits.
+pub fn fixed_units(x: f64, prec: usize) -> Option<u128> {
+    if !x.is_finite() || x.is_sign_negative() && x != 0.0 || prec > EXACT_PREC {
+        return None;
+    }
+    let bits = x.to_bits();
+    let (biased, fraction) = ((bits >> 52) & 0x7ff, bits & ((1 << 52) - 1));
+    // A subnormal has no hidden bit and the least exponent.
+    let (m, e) = match biased {
+        0 => (fraction, -1074),
+        _ => (fraction | 1 << 52, i32::try_from(biased).ok()? - 1075),
+    };
+    let scaled = u128::from(m) * 10_u128.pow(u32::try_from(prec).ok()?);
+    let whole = match u32::try_from(e) {
+        Ok(up) if up < scaled.leading_zeros() => scaled << up,
+        Ok(_) => return None,
+        Err(_) => {
+            let down = e.unsigned_abs();
+            if down > 127 {
+                return None;
+            }
+            let (kept, lost) = (scaled >> down, scaled & ((1 << down) - 1));
+            let half = 1_u128 << (down - 1);
+            let up = lost > half || lost == half && kept & 1 == 1;
+            kept + u128::from(up)
+        }
+    };
+    Some(whole)
 }
 
 /// `x` as `sig` significant digits and a decimal exponent, rounded to
@@ -534,6 +749,96 @@ fn shortest(x: f64) -> Parts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The integer path gives the general formatter's text, digit for
+    /// digit, wherever it answers: ties, carries, subnormals, large values.
+    #[test]
+    fn fixed_by_integers_matches_the_general_formatter() {
+        let general = |x: f64, prec: usize| {
+            let text = format!("{x:.prec$}");
+            match text.split_once('.') {
+                Some((int, frac)) => (Piece::from(int), Piece::from(format!(".{frac}").as_str())),
+                None => (Piece::from(text.as_str()), Piece::new()),
+            }
+        };
+        let mut cases = vec![
+            0.0, 0.5, 1.5, 2.5, 0.125, 0.375, 2.675, 1.005, 0.045, 99.995, 9.5,
+        ];
+        cases.extend([
+            999.9995,
+            0.1,
+            0.2,
+            0.3,
+            1e15,
+            1e16,
+            1e22,
+            1e23,
+            123456789.125,
+            5e-324,
+        ]);
+        cases.extend([
+            2.2250738585072014e-308,
+            1e-5,
+            4.35,
+            0.285,
+            1e-22,
+            1e-23,
+            0.99999999,
+            1e38,
+        ]);
+        cases.extend([
+            9007199254740993.0,
+            4503599627370496.5,
+            f64::MAX,
+            1.7976931348623157e300,
+        ]);
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        for _ in 0..30_000 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let any = f64::from_bits(seed >> 1);
+            cases.extend([any, (seed >> 20) as f64 / 1e6, (seed >> 45) as f64 / 8.0]);
+            cases.push((seed >> 30) as f64 / 1024.0 / 1e3);
+        }
+        let mut answered = 0;
+        for x in cases.into_iter().filter(|x| x.is_finite()) {
+            for prec in [0, 1, 2, 3, 6, 9, 15, 17, EXACT_PREC] {
+                let Some(exact) = fixed_exact(x, prec) else {
+                    continue;
+                };
+                answered += 1;
+                assert_eq!(exact, general(x, prec), "{x:?} to {prec}");
+            }
+        }
+        // The usual sizes all take the integer path.
+        assert!(answered > 500_000, "{answered}");
+        assert!(fixed_exact(3.25, 2).is_some() && fixed_exact(1e15, 6).is_some());
+        assert_eq!(fixed_exact(-1.0, 2), None);
+        assert_eq!(fixed_exact(1.0, EXACT_PREC + 1), None);
+        assert_eq!(fixed_exact(f64::NAN, 2), None);
+        assert_eq!(fixed_exact(1e300, 2), None);
+    }
+
+    /// A piece holds the same text short or long, and across the switch.
+    #[test]
+    fn a_piece_keeps_its_text_at_any_length() {
+        for n in [0, 1, PIECE - 1, PIECE, PIECE + 1, 3 * PIECE] {
+            let text = "7".repeat(n);
+            assert_eq!(Piece::from(text.as_str()).as_str(), text, "{n}");
+            assert_eq!(Piece::written(format_args!("{text}")).as_str(), text);
+        }
+        let mut grown = Piece::from("é".repeat(PIECE / 2 - 1).as_str());
+        "中x".chars().for_each(|c| grown.push(c));
+        assert_eq!(grown.as_str(), "é".repeat(PIECE / 2 - 1) + "中x");
+        assert!(matches!(grown, Piece::Long(_)));
+        assert!(matches!(Piece::from("short"), Piece::Short { .. }));
+        // Wide formats still come out whole.
+        assert_eq!(format_float(1e300, ".2f").map(|t| t.len()), Ok(304));
+        assert_eq!(format_int(-1, "b").as_deref(), Ok("-1"));
+        assert_eq!(format_int(i64::MIN, "b").map(|t| t.len()), Ok(65));
+        assert_eq!(format_float(0.5, ".60f").map(|t| t.len()), Ok(62));
+    }
 
     /// Expected values are CPython 3.13's `format(value, spec)`.
     #[test]

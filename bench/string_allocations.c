@@ -81,6 +81,16 @@ void *__wrap_pt_str_new(const unsigned char *s,size_t n) {
     }
     return __real_pt_str_new(s,n);
 }
+/* A literal is made by pt_static_str since D302: the marker follows it.
+ * Weak so the same probe also links against an archive without it. */
+extern void *__real_pt_static_str(void *,const unsigned char *,size_t) __attribute__((weak));
+void *__wrap_pt_static_str(void *cell,const unsigned char *s,size_t n) {
+    if(fail_allocation && n==5 && s[0]=='L' && s[1]=='A' && s[2]=='T' && s[3]=='E' && s[4]=='R') {
+        static const char marker[]="LATER_OPERAND_EXECUTED\n";
+        (void)write(2,marker,sizeof(marker)-1);
+    }
+    return __real_pt_static_str(cell,s,n);
+}
 extern void *__real_pt_str_concat(const void *,const void *);
 void *__wrap_pt_str_concat(const void *a,const void *b) {
     inside++; void *p=__real_pt_str_concat(a,b); inside--; finish(p); objects++; return p;

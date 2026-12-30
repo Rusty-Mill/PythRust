@@ -35,11 +35,13 @@ mod closure;
 mod concat;
 mod constarg;
 mod exc;
+mod leaf;
 mod num;
 mod opt;
 mod pair;
 mod python;
 mod repr;
+mod select;
 mod seq;
 mod stdlib;
 mod task;
@@ -68,6 +70,7 @@ pub fn emit(program: &Program, render: &dyn Fn(&Diagnostic) -> String) -> Result
     cg.declare_globals(&program.globals)?;
     let ids = cg.declare(program)?;
     cg.rets = program.funcs.iter().map(|f| f.ret).collect();
+    cg.leaves = leaf::leaves(program);
     cg.firsts = (program.funcs.iter())
         .map(|f| {
             f.params
@@ -161,14 +164,22 @@ enum Rt {
     IntParse,
     SeqNew,
     StaticClosure,
+    StaticStr,
     ObjNew,
     ObjSet,
     RegisterRepr,
     RegisterDesc,
     SeqPush,
+    SeqPushPlain,
+    SeqGetPlain,
+    FieldGet,
+    FieldSet,
+    FieldPush,
+    ObjSetPlain,
     SeqLen,
     SeqGet,
     IntListGet,
+    PlainListGet,
     SeqHold,
     SeqReleaseHeld,
     SeqLenHeld,
@@ -176,6 +187,7 @@ enum Rt {
     SeqItemHeld,
     ListSet,
     IntListSet,
+    PlainListSet,
     SeqInc,
     SeqDec,
     SeqEq,
@@ -287,7 +299,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 155] = [
+    const ALL: [Rt; 164] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -320,14 +332,22 @@ impl Rt {
         Rt::IntParse,
         Rt::SeqNew,
         Rt::StaticClosure,
+        Rt::StaticStr,
         Rt::ObjNew,
         Rt::ObjSet,
         Rt::RegisterRepr,
         Rt::RegisterDesc,
         Rt::SeqPush,
+        Rt::SeqPushPlain,
+        Rt::SeqGetPlain,
+        Rt::FieldGet,
+        Rt::FieldSet,
+        Rt::FieldPush,
+        Rt::ObjSetPlain,
         Rt::SeqLen,
         Rt::SeqGet,
         Rt::IntListGet,
+        Rt::PlainListGet,
         Rt::SeqHold,
         Rt::SeqReleaseHeld,
         Rt::SeqLenHeld,
@@ -335,6 +355,7 @@ impl Rt {
         Rt::SeqItemHeld,
         Rt::ListSet,
         Rt::IntListSet,
+        Rt::PlainListSet,
         Rt::SeqInc,
         Rt::SeqDec,
         Rt::SeqEq,
@@ -479,14 +500,22 @@ impl Rt {
             Rt::IntParse => "pt_int_parse",
             Rt::SeqNew => "pt_seq_new",
             Rt::StaticClosure => "pt_static_closure",
+            Rt::StaticStr => "pt_static_str",
             Rt::ObjNew => "pt_obj_new",
             Rt::ObjSet => "pt_obj_set",
             Rt::RegisterRepr => "pt_register_repr",
             Rt::RegisterDesc => "pt_register_desc",
             Rt::SeqPush => "pt_seq_push",
+            Rt::SeqPushPlain => "pt_seq_push_plain",
+            Rt::SeqGetPlain => "pt_seq_get_plain",
+            Rt::FieldGet => "pt_field_get",
+            Rt::FieldSet => "pt_field_set",
+            Rt::FieldPush => "pt_field_push",
+            Rt::ObjSetPlain => "pt_obj_set_plain",
             Rt::SeqLen => "pt_seq_len",
             Rt::SeqGet => "pt_seq_get",
             Rt::IntListGet => "pt_int_list_get",
+            Rt::PlainListGet => "pt_plain_list_get",
             Rt::SeqHold => "pt_seq_hold",
             Rt::SeqReleaseHeld => "pt_seq_release_held",
             Rt::SeqLenHeld => "pt_seq_len_held",
@@ -494,6 +523,7 @@ impl Rt {
             Rt::SeqItemHeld => "pt_seq_item_held",
             Rt::ListSet => "pt_list_set",
             Rt::IntListSet => "pt_int_list_set",
+            Rt::PlainListSet => "pt_plain_list_set",
             Rt::SeqInc => "pt_seq_inc",
             Rt::SeqDec => "pt_seq_dec",
             Rt::SeqEq => "pt_seq_eq",
@@ -636,16 +666,21 @@ impl Rt {
             Rt::IntParse => (vec![ptr, ptr], Some(I64)),
             Rt::SeqNew | Rt::ObjNew => (vec![ptr, ptr, I64], Some(ptr)),
             Rt::StaticClosure => (vec![ptr, ptr, ptr, I64], Some(ptr)),
-            Rt::ObjSet => (vec![ptr, I64, I64], None),
+            Rt::StaticStr => (vec![ptr, ptr, ptr], Some(ptr)),
+            Rt::ObjSet | Rt::ObjSetPlain => (vec![ptr, I64, I64], None),
             Rt::RegisterRepr => (vec![I64, ptr], None),
             Rt::RegisterDesc => (vec![I64, ptr, ptr], None),
-            Rt::SeqPush => (vec![ptr, I64], None),
+            Rt::SeqPush | Rt::SeqPushPlain => (vec![ptr, I64], None),
+            Rt::SeqGetPlain => (vec![ptr, I64], Some(I64)),
+            Rt::FieldGet => (vec![ptr, I64, ptr, ptr], Some(I64)),
+            Rt::FieldSet => (vec![ptr, I64, I64, ptr, ptr], None),
+            Rt::FieldPush => (vec![ptr, I64, ptr, ptr], None),
             Rt::SeqLen | Rt::SeqLenHeld => (vec![ptr], Some(I64)),
-            Rt::SeqGet | Rt::IntListGet | Rt::SeqGetHeld | Rt::SeqItemHeld => {
+            Rt::SeqGet | Rt::IntListGet | Rt::PlainListGet | Rt::SeqGetHeld | Rt::SeqItemHeld => {
                 (vec![ptr, I64, ptr], Some(I64))
             }
             Rt::SeqHold => (vec![ptr], Some(ptr)),
-            Rt::ListSet | Rt::IntListSet => (vec![ptr, I64, I64], Some(I8)),
+            Rt::ListSet | Rt::IntListSet | Rt::PlainListSet => (vec![ptr, I64, I64], Some(I8)),
             Rt::SeqInc | Rt::SeqDec | Rt::SeqReleaseHeld | Rt::WriteSeq => (vec![ptr], None),
             Rt::SeqEq => (vec![ptr, ptr], Some(I8)),
             Rt::SeqCmp => (vec![ptr, ptr], Some(I64)),
@@ -746,11 +781,15 @@ struct Codegen<'r> {
     /// The writable word holding each capture-free closure's shared
     /// object (D228).
     statics: HashMap<ir::FuncId, DataId>,
+    /// The zeroed word of each distinct string literal's shared object.
+    str_cells: HashMap<String, DataId>,
     ptr: types::Type,
     /// `ir::Program::globals`: each a zeroed, module-private word.
     globals: Vec<(DataId, Ty)>,
     /// Each function's result type, by `ir::FuncId`.
     rets: Vec<Ty>,
+    /// Whether each function is a leaf ([`leaf`]), by `ir::FuncId`.
+    leaves: Vec<bool>,
     /// Each function's first parameter: its type, and whether the caller
     /// keeps its reference.
     firsts: Vec<Option<(Ty, bool)>>,
@@ -796,9 +835,11 @@ impl<'r> Codegen<'r> {
             rt: HashMap::new(),
             bytes: HashMap::new(),
             statics: HashMap::new(),
+            str_cells: HashMap::new(),
             ptr,
             globals: Vec::new(),
             rets: Vec::new(),
+            leaves: Vec::new(),
             firsts: Vec::new(),
             pairs: HashMap::new(),
             clones: BTreeMap::new(),
@@ -913,6 +954,23 @@ impl<'r> Codegen<'r> {
         if let Some(id) = self.statics.get(&f) {
             return Ok(*id);
         }
+        let id = self.zeroed_word()?;
+        self.statics.insert(f, id);
+        Ok(id)
+    }
+
+    /// The zeroed word that holds the shared object of the literal `text`.
+    fn str_cell(&mut self, text: &str) -> Result<DataId> {
+        if let Some(id) = self.str_cells.get(text) {
+            return Ok(*id);
+        }
+        let id = self.zeroed_word()?;
+        self.str_cells.insert(text.to_string(), id);
+        Ok(id)
+    }
+
+    /// A writable, 8-aligned, zero-initialised static word.
+    fn zeroed_word(&mut self) -> Result<DataId> {
         let id = self
             .module
             .declare_anonymous_data(true, false)
@@ -921,7 +979,6 @@ impl<'r> Codegen<'r> {
         data.define_zeroinit(8);
         data.set_align(8);
         self.module.define_data(id, &data).map_err(module_err)?;
-        self.statics.insert(f, id);
         Ok(id)
     }
 
@@ -998,6 +1055,13 @@ struct FnGen<'b, 'c, 'r> {
     /// While translating a site whose flag test is fused ([`fused`]):
     /// where its raise goes, and the local it would have defined.
     raise_to: Option<(BlockId, Option<LocalId>)>,
+    /// In a constant-divisor clone (D69): the parameter bound at entry
+    /// and its value.
+    bound: Option<(LocalId, i64)>,
+    /// While translating an arm of a branch-free conditional
+    /// ([`select`]): whether that arm is the one taken, which every
+    /// failure test is masked by.
+    fail_mask: Option<Value>,
 }
 
 impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
@@ -1060,15 +1124,30 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             blocks,
             ctx: ctx_param,
             raise_to: None,
+            bound,
+            fail_mask: None,
         };
         if registers {
             g.register_reprs()?;
         }
+        let diamonds = select::diamonds(func, |b| fused(&func.blocks[b.0]).is_none());
+        // The arms of a branch-free conditional go out with its head.
+        let merged: std::collections::BTreeSet<BlockId> =
+            diamonds.values().flat_map(|d| d.arms()).collect();
         for (i, block) in func.blocks.iter().enumerate() {
+            if merged.contains(&BlockId(i)) {
+                continue;
+            }
             if i > 0 {
                 g.b.switch_to_block(g.blocks[i]);
             }
-            g.body(block)?;
+            match (diamonds.get(&BlockId(i)), &block.term) {
+                (Some(d), Term::Branch { cond, .. }) => {
+                    g.concat_insts(&block.insts)?;
+                    g.select_arms(*cond, *d)?;
+                }
+                _ => g.body(block)?,
+            }
         }
         g.b.seal_all_blocks();
         let config = g.cg.module.target_config();
@@ -1141,9 +1220,20 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             Inst::SetField {
                 obj, field, value, ..
             } => {
+                let owner = self.func.ty(*obj);
+                let own = ir::parts(self.types, owner).get(*field).copied();
+                let plain = self.plain_slot(owner, *field);
                 let (s, v) = (self.operand(*obj), self.slot(*value));
                 let k = self.b.ins().iconst(types::I64, *field as i64);
-                self.call_rt(Rt::ObjSet, &[s, k, v]);
+                match (plain, own) {
+                    (true, _) => _ = self.call_rt(Rt::ObjSetPlain, &[s, k, v]),
+                    // The field's own type, named for the runtime.
+                    (false, Some(ty)) if matches!(owner, Ty::Obj(_)) => {
+                        let (desc, len) = self.descriptor(ty)?;
+                        self.call_rt(Rt::FieldSet, &[s, k, v, desc, len]);
+                    }
+                    (false, _) => _ = self.call_rt(Rt::ObjSet, &[s, k, v]),
+                }
             }
             Inst::Print { args, sep, end } => {
                 for (i, op) in args.iter().enumerate() {
@@ -1169,7 +1259,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             Inst::Append { list, value, .. } => {
                 let rt = match self.func.ty(*list) {
                     Ty::Set(_) => Rt::SetAdd,
-                    _ => Rt::SeqPush,
+                    ty => self.push_of(ty, 0),
                 };
                 let (s, v) = (self.operand(*list), self.slot(*value));
                 self.call_rt(rt, &[s, v]);
@@ -1393,10 +1483,27 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
                     _ => self.b.ins().band_imm_s(a, 1),
                 })
             }
-            Rvalue::Int(op, a, b) => {
+            Rvalue::Int(IntOp::FloorDiv, a, b) if self.known_divisor(*b).is_some_and(|c| c > 0) => {
                 let (a, b) = (self.operand(*a), self.operand(*b));
-                self.int_op(*op, a, b, span)
+                Ok(self.floor_div_positive(a, b))
             }
+            Rvalue::Int(IntOp::Mod, a, b) if self.known_divisor(*b).is_some_and(|c| c > 0) => {
+                // Python's remainder by a positive divisor is what the
+                // floored quotient leaves, with no adjustment.
+                let (a, b) = (self.operand(*a), self.operand(*b));
+                let q = self.floor_div_positive(a, b);
+                Ok(self.remainder_of(a, q, b))
+            }
+            Rvalue::Int(IntOp::Mod, a, b) if self.known_divisor(*b).is_some() => {
+                Ok(self.modulo_known(*a, *b))
+            }
+            Rvalue::Int(op, a, b) => match num::literal(*op, *a, *b) {
+                Some((x, c)) => self.int_literal_op(*op, x, c, span),
+                None => {
+                    let (a, b) = (self.operand(*a), self.operand(*b));
+                    self.int_op(*op, a, b, span)
+                }
+            },
             Rvalue::Neg(a) if self.func.ty(*a) == Ty::Float => {
                 let a = self.operand(*a);
                 Ok(self.b.ins().fneg(a))
@@ -1615,10 +1722,15 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
         Ok(s)
     }
 
-    /// A new string holding `text`, copied from read-only data.
+    /// A new reference to the literal `text`: one shared, never-freed
+    /// string per distinct literal, made from read-only data on first use
+    /// (`pt_static_str`), so evaluating a literal allocates nothing.
     fn str_lit(&mut self, text: &str) -> Result<Value> {
+        let cell = self.cg.str_cell(text)?;
+        let gv = self.cg.module.declare_data_in_func(cell, self.b.func);
+        let cell = self.b.ins().symbol_value(self.cg.ptr, gv);
         let (addr, len) = self.data(text.to_string())?;
-        self.call_rt_value(Rt::StrNew, &[addr, len])
+        self.call_rt_value(Rt::StaticStr, &[cell, addr, len])
     }
 
     /// The address and length of `text` in read-only data.
@@ -1673,10 +1785,16 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             .ins()
             .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, depth, MAX_DEPTH);
         self.fail_if(full, span, RECURSION)?;
-        let deeper = self.b.ins().iadd_imm_s(depth, 1);
-        self.b.ins().store(flags, deeper, addr, CTX_DEPTH);
+        // Nothing a leaf does reads the count, so its call is not counted.
+        let counted = !self.cg.leaves.get(callee.0).copied().unwrap_or(false);
+        if counted {
+            let deeper = self.b.ins().iadd_imm_s(depth, 1);
+            self.b.ins().store(flags, deeper, addr, CTX_DEPTH);
+        }
         let call = self.b.ins().call(fref, &args);
-        self.b.ins().store(flags, depth, addr, CTX_DEPTH);
+        if counted {
+            self.b.ins().store(flags, depth, addr, CTX_DEPTH);
+        }
         if scalar {
             let vals = self.b.inst_results(call);
             let vals = match vals {
@@ -1795,10 +1913,53 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
         let overflow = self.b.ins().band(min, neg1);
         self.fail_if(overflow, span, OVERFLOW)?;
         let q = self.b.ins().sdiv(a, b);
-        let r = self.b.ins().srem(a, b);
+        let r = self.remainder_of(a, q, b);
         let adjust = self.floor_adjust(r, b);
         let adjust = self.b.ins().uextend(types::I64, adjust);
         Ok(self.b.ins().isub(q, adjust))
+    }
+
+    /// The truncating remainder of `a / b` from its quotient `q`: a
+    /// multiply and a subtract, where `srem` would divide again.
+    fn remainder_of(&mut self, a: Value, q: Value, b: Value) -> Value {
+        let whole = self.b.ins().imul(q, b);
+        self.b.ins().isub(a, whole)
+    }
+
+    /// The divisor `b` when it is known now and neither 0 nor -1: an int
+    /// literal, or the parameter a constant-divisor clone binds (D69).
+    fn known_divisor(&self, b: Operand) -> Option<i64> {
+        let known = match b {
+            Operand::Int(c) => Some(c),
+            Operand::Local(l) => self.bound.filter(|(p, _)| *p == l).map(|(_, c)| c),
+            _ => None,
+        };
+        known.filter(|c| *c != 0 && *c != -1)
+    }
+
+    /// `a // b` for a divisor `b` known to be positive, without the
+    /// remainder test flooring otherwise needs. For a negative `a`,
+    /// `floor(a / b)` is `!(!a / b)`: `!a` is `-1 - a`, never negative
+    /// and never overflowing, so both cases are one unsigned division of
+    /// `a ^ sign` with the sign restored after.
+    fn floor_div_positive(&mut self, a: Value, b: Value) -> Value {
+        let sign = self.b.ins().sshr_imm_s(a, 63);
+        let magnitude = self.b.ins().bxor(a, sign);
+        let q = self.b.ins().udiv(magnitude, b);
+        self.b.ins().bxor(q, sign)
+    }
+
+    /// `a % b` for a divisor [`Self::known_divisor`] knows: no zero or
+    /// `-1` case, and the remainder comes from the quotient, which a
+    /// `//` of the same operands shares.
+    fn modulo_known(&mut self, a: Operand, b: Operand) -> Value {
+        let (a, b) = (self.operand(a), self.operand(b));
+        let q = self.b.ins().sdiv(a, b);
+        let r = self.remainder_of(a, q, b);
+        let adjust = self.floor_adjust(r, b);
+        let zero = self.b.ins().iconst(types::I64, 0);
+        let add = self.b.ins().select(adjust, b, zero);
+        self.b.ins().iadd(r, add)
     }
 
     fn modulo(&mut self, a: Value, b: Value, span: Span) -> Result<Value> {
@@ -1834,6 +1995,10 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
 
     /// Branches to a cold failure block when `cond` is nonzero.
     fn fail_if(&mut self, cond: Value, span: Span, message: &str) -> Result<()> {
+        let cond = match self.fail_mask {
+            Some(taken) => self.b.ins().band(cond, taken),
+            None => cond,
+        };
         let (fail, ok) = (self.b.create_block(), self.b.create_block());
         self.b.set_cold_block(fail);
         self.b.ins().brif(cond, fail, &[], ok, &[]);
@@ -2318,9 +2483,6 @@ mod tests {
         for (annotation, value, typed) in [
             (": list[int]", "7", true),
             ("", "7", true),
-            (": list[float]", "7.0", false),
-            ("", "7.0", false),
-            (": list[bool]", "True", false),
             (": list[str]", "\"a\"", false),
             (": list[list[int]]", "[7]", false),
             (": list[int | None]", "None", false),
@@ -2334,8 +2496,31 @@ mod tests {
                 ("pt_int_list_set", typed),
                 ("pt_seq_get", !typed),
                 ("pt_list_set", !typed),
+                ("pt_plain_list_get", false),
+                ("pt_plain_list_set", false),
             ] {
                 assert_eq!(calls.contains(&symbol), want, "{src}: {calls:?}");
+            }
+        }
+        // A float or bool list has its own entry of the same kind (D66 as
+        // widened); neither it nor any other list takes the integer one.
+        for (annotation, value) in [
+            (": list[float]", "7.0"),
+            ("", "7.0"),
+            (": list[bool]", "True"),
+        ] {
+            let calls = list_calls(&format!(
+                "def f(xs{annotation}):\n    xs[-1] = {value}\n    print(xs[-1])\nf([{value}])\n"
+            ));
+            for (symbol, want) in [
+                ("pt_plain_list_get", true),
+                ("pt_plain_list_set", true),
+                ("pt_int_list_get", false),
+                ("pt_int_list_set", false),
+                ("pt_seq_get", false),
+                ("pt_list_set", false),
+            ] {
+                assert_eq!(calls.contains(&symbol), want, "{annotation}: {calls:?}");
             }
         }
         let held =
@@ -2345,9 +2530,46 @@ mod tests {
             held.contains(&"pt_seq_get_held") || held.contains(&"pt_seq_item_held"),
             "{held:?}"
         );
-        let tuple = list_calls("def f(xs: tuple[int, int]):\n    print(xs[0])\nf((1, 2))\n");
-        assert!(tuple.contains(&"pt_seq_get"), "{tuple:?}");
-        assert!(!tuple.contains(&"pt_int_list_get"), "{tuple:?}");
+        // A tuple's field is read by its own type: plain for a number, a
+        // bool or `None`, counted for anything else.
+        for (field, read, other) in [
+            (0, "pt_seq_get_plain", "pt_field_get"),
+            (1, "pt_field_get", "pt_seq_get_plain"),
+        ] {
+            let tuple = list_calls(&format!(
+                "def f(xs: tuple[int, str]):\n    print(xs[{field}])\nf((1, \"a\"))\n"
+            ));
+            assert!(tuple.contains(&read), "{tuple:?}");
+            assert!(!tuple.contains(&other), "{tuple:?}");
+            assert!(!tuple.contains(&"pt_int_list_get"), "{tuple:?}");
+            assert!(!tuple.contains(&"pt_seq_get"), "{tuple:?}");
+        }
+    }
+
+    #[test]
+    fn a_plain_slot_is_pushed_without_its_descriptor() {
+        let build = |ty: &str, value: &str| {
+            list_calls(&format!(
+                "def f(x: {ty}):\n    xs = [x]\n    xs.append(x)\n    t = (x, 1)\n    print(xs, t)\nf({value})\n"
+            ))
+        };
+        for (ty, value) in [("int", "7"), ("float", "7.5"), ("bool", "True")] {
+            let calls = build(ty, value);
+            assert!(calls.contains(&"pt_seq_push_plain"), "{ty}: {calls:?}");
+            assert!(!calls.contains(&"pt_seq_push"), "{ty}: {calls:?}");
+        }
+        for (ty, value) in [
+            ("str", "\"a\""),
+            ("list[int]", "[7]"),
+            ("int | None", "None"),
+        ] {
+            let calls = build(ty, value);
+            // The list takes the counted push; the tuple's first field is
+            // pushed by its own type and its second, an int, plain.
+            assert!(calls.contains(&"pt_seq_push"), "{ty}: {calls:?}");
+            assert!(calls.contains(&"pt_field_push"), "{ty}: {calls:?}");
+            assert!(calls.contains(&"pt_seq_push_plain"), "{ty}: {calls:?}");
+        }
     }
 
     #[test]
@@ -2357,12 +2579,23 @@ mod tests {
             assert!(clif.contains(instruction), "{clif}");
             assert!(!clif.contains("sdiv") && !clif.contains("srem"), "{clif}");
         }
-        for divisor in ["d", "0", "-1", "-2", "1", "3", "10"] {
-            for op in ["//", "%"] {
-                let clif = arithmetic_clif(&format!("n {op} {divisor}"));
-                assert!(clif.contains("srem"), "{clif}");
-                assert_eq!(clif.contains("sdiv"), op == "//", "{clif}");
-            }
+        // Any other divisor divides. One known to be positive: one
+        // unsigned division, for `//` and for `%`. Another known one:
+        // signed, the remainder from the quotient. Unknown, 0 or -1: `//`
+        // from the quotient and `%` by `srem`.
+        let divides = |expr: &str| {
+            let clif = arithmetic_clif(expr);
+            ["udiv", "sdiv", "srem"].map(|i| clif.contains(i))
+        };
+        for divisor in ["1", "3", "10"] {
+            assert_eq!(divides(&format!("n // {divisor}")), [true, false, false]);
+            assert_eq!(divides(&format!("n % {divisor}")), [true, false, false]);
+        }
+        assert_eq!(divides("n // -2"), [false, true, false]);
+        assert_eq!(divides("n % -2"), [false, true, false]);
+        for divisor in ["d", "0", "-1"] {
+            assert_eq!(divides(&format!("n // {divisor}")), [false, true, false]);
+            assert_eq!(divides(&format!("n % {divisor}")), [false, false, true]);
         }
     }
 

@@ -9,6 +9,17 @@ python3 bench/run.py --runs 7
 
 `run.py` fails if a native program's output differs from CPython's, and reports the median wall time, including process start.
 
+
+> **Later than every number on this page (2026-12-30, D302–D312).** The runtime now keeps
+> literals as immortal objects, holds strings of at most 22 bytes inside the string object,
+> and pools freed string and sequence objects per thread, so these statements below no
+> longer describe the code: that every `+` and `str()` is a malloc (results, `tasks_alloc`),
+> that `pt_seq_dec` allocates when a freed sequence holds another (it reuses a per-thread
+> list), and that `str` of a float reallocates (`num::repr` builds one buffer). The numbers
+> themselves are Linux measurements of earlier mains and have **not** been re-measured on
+> Linux. On Windows x86-64, interleaved with CPython 3.13 and Rust, the four programs
+> measured: `numeric` 34x CPython, `sorting` 8x, `strings` 2.3x, `tuples` 33x.
+
 ## Results
 
 Linux x86-64, 4-core Intel Xeon at 2.80 GHz in a shared cloud container, CPython 3.13.17, release build, 7 runs each. Times are the median with the fastest and slowest run; the ranges are wide (the container is shared), so read the speedups to about one significant figure.

@@ -322,9 +322,32 @@ pub(crate) fn inc(desc: &[u8], v: u64) {
 
 /// Drops the reference slot `v` of type `desc` owns, if any.
 pub(crate) fn dec(desc: &[u8], v: u64) {
-    let mut freed = Vec::new();
-    dec_into(desc, v, &mut freed);
-    free_all(freed);
+    with_todo(|todo| dec_into(desc, v, todo));
+}
+
+/// The most slots of a work list a thread keeps between drops.
+const TODO_KEPT: usize = 64;
+
+/// Runs `drop` with an empty work list, then frees what it queued, as
+/// [`free_all`] does. The list's buffer is this thread's, kept from one
+/// drop to the next: freeing a tuple or object that holds a list queues
+/// that list, and would otherwise allocate a buffer for it every time. A
+/// drop that runs inside another finds the buffer taken and uses a new
+/// one, as every drop did before.
+fn with_todo(drop: impl FnOnce(&mut Vec<u64>)) {
+    thread_local! {
+        static SPARE: std::cell::Cell<Vec<u64>> = const { std::cell::Cell::new(Vec::new()) };
+    }
+    // No spare once the thread's locals are gone: a new list, as before.
+    let mut todo = SPARE.try_with(std::cell::Cell::take).unwrap_or_default();
+    drop(&mut todo);
+    while let Some(p) = todo.pop() {
+        drop_one(p, &mut todo);
+    }
+    if todo.capacity() <= TODO_KEPT {
+        // Without a spare to fill (the thread is ending), it drops here.
+        let _ = SPARE.try_with(|spare| spare.set(todo));
+    }
 }
 
 /// Drops the reference slot `v` of type `desc` owns, if any: a string's
@@ -400,9 +423,72 @@ fn drop_one(p: u64, todo: &mut Vec<u64>) {
     }
     // SAFETY: the last reference: `p` came from `Box::into_raw` and no
     // other reference remains.
-    let owned = unsafe { Box::from_raw(p as *mut PtSeq) };
+    let mut owned = unsafe { Box::from_raw(p as *mut PtSeq) };
     crate::live_dec();
-    release(owned.desc, owned.items.into_inner(), todo);
+    let mut items = std::mem::replace(&mut owned.items, Slot::new(Vec::new())).into_inner();
+    match plain_only(owned.desc) {
+        // Numbers, bools and `None`: nothing to release.
+        true => items.clear(),
+        false => release(owned.desc, items.drain(..), todo),
+    }
+    recycle(owned, items);
+}
+
+/// Whether `desc` is a list, tuple, record or object whose every slot
+/// holds a number, a bool or `None`, read straight off its bytes: such a
+/// sequence owns no reference, so freeing it walks neither its slots nor
+/// its descriptor. Field types follow the count byte, and a plain one is
+/// a single byte, so the first `n` bytes being plain makes them the `n`
+/// fields.
+fn plain_only(desc: &[u8]) -> bool {
+    let plain = |ty: &u8| matches!(ty, b'i' | b'f' | b'b' | b'n');
+    match desc {
+        [b'l', item] => plain(item),
+        [b't' | b'c' | b'm' | b'p', n, rest @ ..] => rest
+            .get(..usize::from(*n))
+            .is_some_and(|fields| fields.iter().all(plain)),
+        _ => false,
+    }
+}
+
+/// The most freed sequence objects a thread keeps for reuse.
+const POOL_MAX: usize = 1024;
+/// The most slots a kept object's buffer may have room for, so the pool
+/// holds little memory.
+const POOL_SLOTS: usize = 16;
+
+/// A freed sequence object and its emptied buffer.
+type Kept = (Box<PtSeq>, Vec<u64>);
+
+thread_local! {
+    /// Freed sequence objects, kept for [`allocate`] to hand out again: a
+    /// loop that builds and drops a small tuple or list each pass then
+    /// allocates nothing. Boxed because the objects are handed out by
+    /// address.
+    static POOL: std::cell::RefCell<Vec<Kept>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Frees a sequence object whose last reference is gone and whose slots
+/// are released, keeping it and its emptied `buffer` for reuse when this
+/// thread's pool has room. A dict or set, with its index, is not kept.
+fn recycle(dead: Box<PtSeq>, buffer: Vec<u64>) {
+    let plain = !matches!(kind(dead.desc), Kind::Dict | Kind::Set);
+    if !plain || buffer.capacity() > POOL_SLOTS {
+        return;
+    }
+    // Without a pool (the thread is ending) or room, both drop here.
+    let _ = POOL.try_with(|pool| {
+        let mut pool = pool.borrow_mut();
+        if pool.len() < POOL_MAX {
+            pool.push((dead, buffer));
+        }
+    });
+}
+
+/// A freed object from this thread's pool and its empty buffer, if the
+/// pool holds one.
+fn reuse() -> Option<Kept> {
+    POOL.try_with(|pool| pool.borrow_mut().pop()).ok()?
 }
 
 /// The types of the slots of a sequence described by `desc`, in order,
@@ -493,7 +579,11 @@ pub(crate) fn child(desc: &[u8], v: u64) -> Option<u64> {
 
 /// Drops the references `items` (slots of a sequence described by `desc`)
 /// own.
-pub(crate) fn release(desc: &'static [u8], items: Vec<u64>, todo: &mut Vec<u64>) {
+pub(crate) fn release(
+    desc: &'static [u8],
+    items: impl IntoIterator<Item = u64>,
+    todo: &mut Vec<u64>,
+) {
     for (ty, v) in Slots::new(desc).zip(items) {
         dec_into(ty, v, todo);
     }
@@ -504,6 +594,12 @@ pub(crate) fn release(desc: &'static [u8], items: Vec<u64>, todo: &mut Vec<u64>)
 fn cyclic_cached(desc: &'static [u8]) -> bool {
     thread_local! {
         static SEEN: std::cell::Cell<[(usize, bool); 8]> = const { std::cell::Cell::new([(0, false); 8]) };
+    }
+    // Only a cyclic back-reference or a function type makes a cycle
+    // possible, and each is a byte of the descriptor: without either
+    // byte anywhere in it, there is nothing to look up or remember.
+    if !desc.iter().any(|b| matches!(*b, CYCLIC | b'F')) {
+        return false;
     }
     let key = desc.as_ptr() as usize;
     let at = (key >> 3) % 8;
@@ -642,8 +738,13 @@ pub unsafe extern "C" fn pt_mark(desc: *const u8, len: usize, v: u64) {
 pub(crate) fn eq(desc: &[u8], a: u64, b: u64) -> bool {
     // What is left to compare. A pair stays reachable from its parents,
     // whose borrows `held` keeps until the walk ends.
-    let mut todo = vec![Cmp::Pair(desc, a, b, 0)];
+    // Empty until a container queues the pairs inside it: two numbers or
+    // strings are compared without allocating.
+    let mut todo = Vec::new();
     let mut held = Held::new();
+    if !eq_step(desc, a, b, 0, &mut todo, &mut held) {
+        return false;
+    }
     while let Some(step) = todo.pop() {
         let Cmp::Pair(desc, a, b, depth) = step else {
             return false;
@@ -677,7 +778,9 @@ fn eq_step<'d>(
     match kind(desc) {
         Kind::Float => f64::from_bits(a) == f64::from_bits(b),
         // SAFETY: string slots hold live strings.
-        Kind::Str => unsafe { text(a) == text(b) },
+        Kind::Str => unsafe {
+            pstr::borrow(a as *const PtStr).bytes() == pstr::borrow(b as *const PtStr).bytes()
+        },
         // SAFETY: object slots hold live objects.
         Kind::Obj => unsafe { obj::borrow(a as *const PtObj).same(obj::borrow(b as *const PtObj)) },
         // SAFETY: sequence slots hold live sequences.
@@ -1336,18 +1439,43 @@ pub unsafe extern "C" fn pt_seq_new(desc: *const u8, len: usize, cap: i64) -> *m
     // SAFETY: guaranteed by the caller.
     let desc: &'static [u8] = unsafe { std::slice::from_raw_parts(desc, len) };
     let cap = usize::try_from(cap).unwrap_or(0);
-    new_seq(desc, Vec::with_capacity(cap))
+    allocate(desc, Vec::new(), cap, 0)
 }
 
 /// A new sequence of type `desc` holding `items`, whose references it
 /// takes; a dict or set gets an empty index, so `items` must be empty.
 pub(crate) fn new_seq(desc: &'static [u8], items: Vec<u64>) -> *mut PtSeq {
+    allocate(desc, items, 0, 0)
+}
+
+/// A new sequence of type `desc` (not a dict or set) holding `items`,
+/// whose references it takes, gathered straight into a freed sequence's
+/// buffer when this thread kept one.
+pub(crate) fn collected(desc: &'static [u8], items: impl Iterator<Item = u64>) -> *mut PtSeq {
+    let made = allocate(desc, Vec::new(), 0, 0);
+    // SAFETY: `made` was just made and is this call's alone.
+    unsafe { seq(made as u64) }.items.borrow_mut().extend(items);
+    made
+}
+
+/// [`new_seq`] with room for `cap` slots, then `nulls` null slots after
+/// `items` (an object's, before its `__init__` runs). The object, and
+/// for `items` without a buffer of their own the buffer too, come from
+/// this thread's pool of freed ones when it holds one.
+fn allocate(desc: &'static [u8], mut items: Vec<u64>, cap: usize, nulls: usize) -> *mut PtSeq {
     if crate::gc::due() {
         crate::gc::collect();
     }
     let index = matches!(kind(desc), Kind::Dict | Kind::Set).then(Box::default);
     crate::live_inc();
-    Box::into_raw(Box::new(PtSeq {
+    let (kept, buffer) = reuse().unzip();
+    if items.capacity() == 0 {
+        items = buffer.unwrap_or_default();
+    }
+    // Nothing when the room is there already.
+    items.reserve_exact(cap.saturating_sub(items.len()));
+    items.resize(items.len() + nulls, 0);
+    let made = PtSeq {
         rc: Count::new(),
         desc,
         items: Slot::new(items),
@@ -1355,7 +1483,15 @@ pub(crate) fn new_seq(desc: &'static [u8], items: Vec<u64>) -> *mut PtSeq {
         cyc: cyclic_cached(desc),
         buffered: AtomicBool::new(false),
         place: AtomicU32::new(0),
-    }))
+    };
+    let boxed = match kept {
+        Some(mut kept) => {
+            *kept = made;
+            kept
+        }
+        None => Box::new(made),
+    };
+    Box::into_raw(boxed)
 }
 
 /// A new object described by `desc[..len]` (D150): `n` null slots, which
@@ -1369,7 +1505,27 @@ pub unsafe extern "C" fn pt_obj_new(desc: *const u8, len: usize, n: i64) -> *mut
     // SAFETY: guaranteed by the caller.
     let desc: &'static [u8] = unsafe { std::slice::from_raw_parts(desc, len) };
     let n = usize::try_from(n).unwrap_or(0);
-    new_seq(desc, vec![0; n])
+    allocate(desc, Vec::new(), n, n)
+}
+
+/// [`pt_obj_set`] for a field that holds a number, a bool or `None`:
+/// neither the new value nor the old has anything to count or mark, so
+/// the descriptor is not read. The same `Slot::replace`
+/// borrow/synchronization path is retained. An internal compiler/runtime
+/// contract, as [`pt_int_list_set`].
+///
+/// # Safety
+///
+/// `s` is a live object whose field `k` has type `int`, `float`, `bool`
+/// or `None`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_obj_set_plain(s: *const PtSeq, k: i64, v: u64) {
+    // SAFETY: guaranteed by the caller.
+    let s = unsafe { seq(s as u64) };
+    // Bounds stay checked: a compiler bug ends the program here.
+    if s.items.replace(k, v, |_| {}).is_none() {
+        crate::internal("an object field out of range");
+    }
 }
 
 /// `s.k = v` on an object: adds a reference to `v`'s target and drops the
@@ -1407,6 +1563,114 @@ pub unsafe extern "C" fn pt_seq_push(s: *const PtSeq, v: u64) {
         .push(v, |k, marked| store(slot(s.desc, k), v, marked));
 }
 
+/// [`pt_seq_push`] for a slot that holds a number, a bool or `None`:
+/// such a value has nothing to count or mark, so the descriptor is not
+/// read. The same `Slot::push` borrow/synchronization path is retained.
+/// An internal compiler/runtime contract, as [`pt_int_list_get`].
+///
+/// # Safety
+///
+/// `s` is a live list or tuple whose next slot's type is `int`, `float`,
+/// `bool` or `None`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_seq_push_plain(s: *const PtSeq, v: u64) {
+    // SAFETY: guaranteed by the caller.
+    let s = unsafe { seq(s as u64) };
+    s.items.push(v, |_, _| {});
+}
+
+/// Field `i` of tuple, record or object `s`, for a field that holds a
+/// number, a bool or `None`: nothing to count, so the descriptor is not
+/// read, and the compiler checked the range, so there is no status to
+/// report. The same
+/// `Slot::get` borrow/synchronization path is retained. An internal
+/// compiler/runtime contract, as [`pt_int_list_get`].
+///
+/// # Safety
+///
+/// `s` is a live tuple, record or object whose field `i` exists and has
+/// type `int`, `float`, `bool` or `None`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_seq_get_plain(s: *const PtSeq, i: i64) -> u64 {
+    // SAFETY: guaranteed by the caller.
+    let s = unsafe { seq(s as u64) };
+    match s.items.get(i, |_, _| {}) {
+        Some((_, v)) => v,
+        // Bounds stay checked: a compiler bug ends the program here.
+        None => crate::internal("a tuple field out of range"),
+    }
+}
+
+/// [`pt_seq_push`] for a tuple's next field, of type `ty[..len]`: the
+/// compiler names the field's type, so the walk of `s`'s descriptor to
+/// it is not made. The same `Slot::push` borrow/synchronization path is
+/// retained, with the value marked and counted as there.
+///
+/// # Safety
+///
+/// `s` is a live tuple, `v` a live value of its next field's type, and
+/// `ty` points to `len` bytes of the compiler's read-only descriptor of
+/// that field's type.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_field_push(s: *const PtSeq, v: u64, ty: *const u8, len: usize) {
+    // SAFETY: guaranteed by the caller.
+    let (s, ty): (_, &'static [u8]) =
+        unsafe { (seq(s as u64), std::slice::from_raw_parts(ty, len)) };
+    // A back-reference names its record's full type, as `slot` finds it.
+    let ty = resolve(ty);
+    s.items.push(v, |_, marked| store(ty, v, marked));
+}
+
+/// [`pt_obj_set`] for a field of type `ty[..len]`: the compiler names the
+/// field's type, so the walk of `s`'s descriptor to it is not made. The
+/// same `Slot::replace` borrow/synchronization path is retained, with
+/// the new value marked and counted, and the old one dropped, as there.
+///
+/// # Safety
+///
+/// `s` is a live object whose field `k` exists and has `v`'s type, `v`
+/// is live, and `ty` points to `len` bytes of the compiler's read-only
+/// descriptor of that field's type.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_field_set(s: *const PtSeq, k: i64, v: u64, ty: *const u8, len: usize) {
+    // SAFETY: guaranteed by the caller.
+    let (s, ty): (_, &'static [u8]) =
+        unsafe { (seq(s as u64), std::slice::from_raw_parts(ty, len)) };
+    // A back-reference names its record's full type, as `slot` finds it.
+    let ty = resolve(ty);
+    let old = s.items.replace(k, v, |marked| store(ty, v, marked));
+    // Dropped after the borrow ends: freeing may reach other sequences.
+    if let Some(old) = old {
+        dec(ty, old);
+    }
+}
+
+/// Field `i` of tuple, record or object `s`, a new reference, for a
+/// field of type `ty[..len]`: the compiler names the field's type, so
+/// the walk of `s`'s descriptor to it is not made. The compiler checked
+/// the range, so there is no status to report. The same `Slot::get`
+/// borrow/synchronization path is retained, the reference taken under
+/// it as [`pt_seq_get`] takes it.
+///
+/// # Safety
+///
+/// `s` is a live tuple, record or object whose field `i` exists; `ty`
+/// points to `len` bytes of the compiler's read-only descriptor of that
+/// field's type.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_field_get(s: *const PtSeq, i: i64, ty: *const u8, len: usize) -> u64 {
+    // SAFETY: guaranteed by the caller.
+    let (s, ty): (_, &'static [u8]) =
+        unsafe { (seq(s as u64), std::slice::from_raw_parts(ty, len)) };
+    // A back-reference names its record's full type, as `slot` finds it.
+    let ty = resolve(ty);
+    match s.items.get(i, |_, v| inc(ty, v)) {
+        Some((_, v)) => v,
+        // Bounds stay checked: a compiler bug ends the program here.
+        None => crate::internal("a field out of range"),
+    }
+}
+
 /// `list(s)`: a new list with `s`'s type and elements, each gaining a
 /// reference (a shallow copy).
 ///
@@ -1421,7 +1685,14 @@ pub unsafe extern "C" fn pt_list_copy(s: *const PtSeq) -> *mut PtSeq {
     // Retained under the read borrow, so no writer can free one first.
     let items = s.items.borrow();
     items.iter().for_each(|v| inc(desc, *v));
-    new_seq(s.desc, items.clone())
+    // Into a freed list's buffer when this thread kept one.
+    let copy = allocate(s.desc, Vec::new(), items.len(), 0);
+    // SAFETY: `copy` was just made and is this call's alone.
+    unsafe { seq(copy as u64) }
+        .items
+        .borrow_mut()
+        .extend_from_slice(&items);
+    copy
 }
 
 /// `s += t` on lists: appends `t`'s elements in order, each gaining a
@@ -1434,9 +1705,19 @@ pub unsafe extern "C" fn pt_list_copy(s: *const PtSeq) -> *mut PtSeq {
 pub unsafe extern "C" fn pt_list_extend(s: *const PtSeq, t: *const PtSeq) {
     // SAFETY: guaranteed by the caller.
     let (s, t) = unsafe { (seq(s as u64), seq(t as u64)) };
-    // A copy first, so `xs += xs` adds each element once.
-    let items = t.items.borrow().clone();
-    push_all(s, &items);
+    if std::ptr::eq(s, t) {
+        // A copy first, so `xs += xs` adds each element once.
+        let items = t.items.borrow().clone();
+        return push_all(s, &items);
+    }
+    // Two lists: `t` is read in place and appended whole, each element
+    // marked and counted under the write borrow, as a push does it.
+    let desc = slot(s.desc, 0);
+    let from = t.items.borrow();
+    let mut into = s.items.borrow_mut();
+    let marked = into.is_marked();
+    from.iter().for_each(|v| store(desc, *v, marked));
+    into.extend_from_slice(&from);
 }
 
 /// `s *= n` on a list: `n` copies of its elements in place, each copy
@@ -1512,7 +1793,7 @@ pub unsafe extern "C" fn pt_seq_fsum(s: *const PtSeq, start: f64) -> f64 {
 pub unsafe extern "C" fn pt_seq_len(s: *const PtSeq) -> i64 {
     // SAFETY: guaranteed by the caller.
     let s = unsafe { seq(s as u64) };
-    let n = s.items.borrow().len() / table::stride(s.desc);
+    let n = table::entries(s.desc, s.items.borrow().len());
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
@@ -1578,7 +1859,7 @@ pub unsafe extern "C" fn pt_seq_len_held(s: *const PtSeq) -> i64 {
     // SAFETY: guaranteed by the caller.
     let s = unsafe { seq(s as u64) };
     // SAFETY: the caller's hold is a read borrow of `s.items`.
-    let n = unsafe { s.items.held() }.len() / table::stride(s.desc);
+    let n = table::entries(s.desc, unsafe { s.items.held() }.len());
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
@@ -1600,7 +1881,11 @@ pub unsafe extern "C" fn pt_seq_get_held(s: *const PtSeq, i: i64, status: *mut u
         return 0;
     };
     let v = items[k];
-    inc(slot(s.desc, k), v);
+    // A number, bool or `None` owns no reference: its type is not
+    // walked to for each step of a loop.
+    if !plain_only(s.desc) {
+        inc(slot(s.desc, k), v);
+    }
     // SAFETY: guaranteed by the caller.
     unsafe { report(status, 0) };
     v
@@ -1680,6 +1965,30 @@ pub unsafe extern "C" fn pt_int_list_set(s: *const PtSeq, i: i64, v: u64) -> u8 
     // SAFETY: guaranteed by the caller, as for pt_list_set.
     let s = unsafe { seq(s as u64) };
     u8::from(s.items.replace(i, v, |_| {}).is_none())
+}
+
+/// [`pt_int_list_get`] for a `list[float]` or `list[bool]`: the same
+/// read, under its own name so the integer entry keeps its one type.
+///
+/// # Safety
+///
+/// `s` is a live `list[float]` or `list[bool]` and `status` points to a
+/// writable byte. This is an internal compiler/runtime contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_plain_list_get(s: *const PtSeq, i: i64, status: *mut u8) -> u64 {
+    // SAFETY: guaranteed by the caller, as for pt_int_list_get.
+    unsafe { pt_int_list_get(s, i, status) }
+}
+
+/// [`pt_int_list_set`] for a `list[float]` or `list[bool]`.
+///
+/// # Safety
+///
+/// `s` is a live `list[float]` or `list[bool]`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_plain_list_set(s: *const PtSeq, i: i64, v: u64) -> u8 {
+    // SAFETY: guaranteed by the caller, as for pt_int_list_set.
+    unsafe { pt_int_list_set(s, i, v) }
 }
 
 /// Adds a reference. Null is ignored.
@@ -1765,9 +2074,15 @@ pub unsafe extern "C" fn pt_seq_dec(s: *mut PtSeq) {
     if s.is_null() {
         return;
     }
-    let mut todo = Vec::new();
-    drop_one(s as u64, &mut todo);
-    free_all(todo);
+    // SAFETY: non-null, so live by the caller's guarantee.
+    if plain_only(unsafe { seq(s as u64) }.desc) {
+        // Nothing it holds is counted, so nothing is queued: no work
+        // list to fetch. One that is filled anyway is still freed.
+        let mut none = Vec::new();
+        drop_one(s as u64, &mut none);
+        return free_all(none);
+    }
+    with_todo(|todo| drop_one(s as u64, todo));
 }
 
 /// Sorts list `s` in place by `<`, stably, as `sorted` does in `run`:
@@ -1786,8 +2101,312 @@ pub unsafe extern "C" fn pt_list_sort(s: *const PtSeq, reverse: u8) {
     // One write borrow for the whole sort: a party rule 4 failed to keep
     // out conflicts rather than seeing the list empty mid-sort.
     let mut items = s.items.borrow_mut();
+    if sort_total(desc, &mut items, reverse != 0) {
+        return;
+    }
     let taken = std::mem::take(&mut *items);
     *items = merge_sort(desc, taken, reverse != 0);
+}
+
+/// Whether every two values of type `desc` are ordered: ints, bools and
+/// strings, and the lists and tuples made of those. A float's NaN is
+/// unordered, so a float anywhere inside makes the type not total.
+fn totally_ordered(desc: &'static [u8]) -> bool {
+    match kind(desc) {
+        Kind::Int | Kind::Bool | Kind::Str => true,
+        Kind::List => totally_ordered(slot(desc, 0)),
+        Kind::Tuple => {
+            let fields = usize::from(desc.get(1).copied().unwrap_or(0));
+            Slots::new(desc).take(fields).all(totally_ordered)
+        }
+        _ => false,
+    }
+}
+
+/// The field types of tuple type `desc` when each is an int, a bool, a
+/// string or `None`: one byte a field, read straight off the descriptor.
+fn flat_fields(desc: &[u8]) -> Option<&[u8]> {
+    let [b't', n, rest @ ..] = desc else {
+        return None;
+    };
+    let fields = rest.get(..usize::from(*n))?;
+    (fields
+        .iter()
+        .all(|ty| matches!(ty, b'i' | b'b' | b's' | b'n')))
+    .then_some(fields)
+}
+
+/// The most fields of a tuple that [`whole_key`] copies out.
+const WHOLE_MAX: usize = 4;
+
+/// Whether tuple type `desc` has at most [`WHOLE_MAX`] fields, each an
+/// int, a bool or `None`: its order is the order of its slots as ints.
+fn whole_fields(desc: &[u8]) -> bool {
+    flat_fields(desc).is_some_and(|f| f.len() <= WHOLE_MAX && !f.contains(&b's'))
+}
+
+/// The fields of a [`whole_fields`] tuple, as ints; `None` is 0, as is
+/// every field the tuple lacks.
+///
+/// # Safety
+///
+/// `t` is a live tuple of such a type.
+unsafe fn whole_key(t: u64) -> [i64; WHOLE_MAX] {
+    let mut key = [0; WHOLE_MAX];
+    // SAFETY: guaranteed by the caller.
+    let fields = unsafe { seq(t) }.items.borrow();
+    for (to, from) in key.iter_mut().zip(fields.iter()) {
+        *to = *from as i64;
+    }
+    key
+}
+
+/// Orders tuples `a` and `b` of [`flat_fields`] `fields` as `<` does:
+/// by their first unequal field; strings by code point, which their
+/// UTF-8 bytes order alike.
+///
+/// # Safety
+///
+/// `a` and `b` are live tuples with those fields.
+unsafe fn flat_cmp(fields: &[u8], a: u64, b: u64) -> Ordering {
+    // SAFETY: guaranteed by the caller.
+    let (a, b) = unsafe { (seq(a).items.borrow(), seq(b).items.borrow()) };
+    // A plain loop, as in the sorts below: each adapter and closure of
+    // an iterator chain is a function of its own in an unoptimized
+    // runtime, and the size bound (D137) counts them.
+    for (at, ty) in fields.iter().enumerate() {
+        let (x, y) = (a[at], b[at]);
+        let order = match ty {
+            // SAFETY: a string field holds a live string.
+            b's' => unsafe { text(x).as_bytes().cmp(text(y).as_bytes()) },
+            b'n' => Ordering::Equal,
+            _ => (x as i64).cmp(&(y as i64)),
+        };
+        if order.is_ne() {
+            return order;
+        }
+    }
+    Ordering::Equal
+}
+
+/// Sorts `items` in place when their type `desc` is totally ordered
+/// ([`totally_ordered`]), and says whether it did. Equal items keep
+/// their order, as [`merge_sort`] keeps it, also when reversed. Any
+/// other type stays with [`merge_sort`], which asks no total order.
+///
+/// Each closure handed to the standard sort makes its own copy of that
+/// sort in every program that links a sort, which is what the size bound
+/// on a native binary (D137) counts, about 30 KB each with a debug
+/// runtime. So every order goes through [`sort_through`], the
+/// runtime's own merge sort: one copy, a call per compare.
+fn sort_total(desc: &'static [u8], items: &mut [u64], reverse: bool) -> bool {
+    match kind(desc) {
+        // A bool slot is 0 or 1, which orders as an int does.
+        Kind::Int | Kind::Bool if items.len() >= BY_BYTES_MIN => sort_ints(items, reverse),
+        Kind::Int | Kind::Bool => sort_through(items, reverse, &|a, b| (a as i64).cmp(&(b as i64))),
+        // SAFETY: string slots hold live strings.
+        Kind::Str => sort_through(items, reverse, &|a, b| unsafe {
+            text(a).as_bytes().cmp(text(b).as_bytes())
+        }),
+        // A short tuple of ints, bools and `None`s, as a keyed sort makes
+        // of each key and its place: the fields are copied out once and
+        // the places sorted by them, so no compare reads a tuple.
+        Kind::Tuple if whole_fields(desc) => {
+            let mut keys = Vec::with_capacity(items.len());
+            let mut places = Vec::with_capacity(items.len());
+            for (place, t) in items.iter().enumerate() {
+                // SAFETY: the items are live tuples of type `desc`.
+                keys.push(unsafe { whole_key(*t) });
+                places.push(place as u64);
+            }
+            sort_through(&mut places, reverse, &|a, b| {
+                keys[a as usize].cmp(&keys[b as usize])
+            });
+            for place in places.iter_mut() {
+                *place = items[*place as usize];
+            }
+            items.copy_from_slice(&places);
+        }
+        // A tuple of ints, bools, strings and `None`s: field by field,
+        // no walk.
+        Kind::Tuple if flat_fields(desc).is_some() => {
+            let fields = flat_fields(desc).unwrap_or_default();
+            // SAFETY: the items are live tuples of type `desc`.
+            sort_through(items, reverse, &|a, b| unsafe { flat_cmp(fields, a, b) });
+        }
+        // Lists and tuples of the above: `cmp` orders every pair, so
+        // the equal it would stand for is never taken.
+        _ if totally_ordered(desc) => {
+            sort_through(items, reverse, &|a, b| {
+                cmp(desc, a, b).unwrap_or(Ordering::Equal)
+            });
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// From this many ints on, a list of them is sorted by bytes
+/// ([`sort_ints`]): under it the counting costs more than comparing.
+const BY_BYTES_MIN: usize = 256;
+
+/// Sorts int (or bool) slots by their bytes, the low byte first, each
+/// pass keeping the order the one before left: no compare, so no
+/// mispredicted branch, which is most of what sorting random ints by
+/// comparing costs. An int's slot is its value, so the slots are the
+/// keys: the sign bit is flipped for the sort so that negative ints come
+/// first, and every bit when `reverse`, and flipped back after. Equal
+/// ints are one slot value, so their order cannot show.
+fn sort_ints(items: &mut [u64], reverse: bool) {
+    let flip = match reverse {
+        true => !(1 << 63),
+        false => 1 << 63,
+    };
+    let mut counts = [[0_usize; 256]; 8];
+    for v in items.iter_mut() {
+        *v ^= flip;
+        for (byte, count) in counts.iter_mut().enumerate() {
+            count[byte_of(*v, byte)] += 1;
+        }
+    }
+    let mut spare = vec![0_u64; items.len()];
+    let (mut from, mut to) = (&mut *items, &mut spare[..]);
+    let mut moved = false;
+    for (byte, count) in counts.iter().enumerate() {
+        // A byte every slot shares orders nothing.
+        if count.contains(&from.len()) {
+            continue;
+        }
+        spread(from, to, byte, count);
+        (from, to) = (to, from);
+        moved = !moved;
+    }
+    if moved {
+        to.copy_from_slice(from);
+    }
+    for v in items.iter_mut() {
+        *v ^= flip;
+    }
+}
+
+/// Byte `byte` of `v`, counted from the low end.
+fn byte_of(v: u64, byte: usize) -> usize {
+    (v >> (8 * byte)) as usize & 0xff
+}
+
+/// Copies `from` into `to` in the order of each slot's byte `byte`,
+/// slots that share one keeping their order; `count` says how many
+/// slots have each value there.
+fn spread(from: &[u64], to: &mut [u64], byte: usize, count: &[usize; 256]) {
+    let mut next = [0_usize; 256];
+    let mut total = 0;
+    for (at, n) in next.iter_mut().zip(count) {
+        *at = total;
+        total += n;
+    }
+    for v in from {
+        let at = &mut next[byte_of(*v, byte)];
+        to[*at] = *v;
+        *at += 1;
+    }
+}
+
+/// A stretch shorter than this is put in order by insertion before any
+/// merge: under it, moving slots along beats merging them.
+const RUN: usize = 24;
+
+/// Sorts `items` by `order`, reversed when `reverse`, keeping equal
+/// items in their order: stretches already in order are found
+/// ([`next_run`]), then merged two at a time until one is left, so a
+/// list already sorted, either way round, costs one pass.
+fn sort_through(items: &mut [u64], reverse: bool, order: &dyn Fn(u64, u64) -> Ordering) {
+    // Whether `a` may not stay before `b`.
+    let after = |a: u64, b: u64| match reverse {
+        true => order(a, b) == Ordering::Less,
+        false => order(a, b) == Ordering::Greater,
+    };
+    let mut ends = Vec::new();
+    let mut at = 0;
+    while at < items.len() {
+        at = next_run(items, at, &after);
+        ends.push(at);
+    }
+    let mut spare = Vec::with_capacity(items.len() / 2 + 1);
+    while ends.len() > 1 {
+        ends = merge_pairs(items, &ends, &mut spare, &after);
+    }
+}
+
+/// Puts the stretch of `items` that starts at `from` in order and gives
+/// its end: as far as the slots already rise, or fall (then turned
+/// round, which moves no equal slots, a fall being strict), and on to
+/// [`RUN`] slots by insertion when that is shorter.
+fn next_run(items: &mut [u64], from: usize, after: &impl Fn(u64, u64) -> bool) -> usize {
+    let len = items.len();
+    let mut end = from + 1;
+    let falls = end < len && after(items[from], items[end]);
+    while end < len && after(items[end - 1], items[end]) == falls {
+        end += 1;
+    }
+    if falls {
+        items[from..end].reverse();
+    }
+    let wanted = len.min(from + RUN);
+    for next in end..wanted {
+        let v = items[next];
+        let mut hole = next;
+        while hole > from && after(items[hole - 1], v) {
+            items[hole] = items[hole - 1];
+            hole -= 1;
+        }
+        items[hole] = v;
+    }
+    end.max(wanted)
+}
+
+/// Merges each two neighbouring stretches of `items`, which end at
+/// `ends`, and gives the ends of the merged ones.
+fn merge_pairs(
+    items: &mut [u64],
+    ends: &[usize],
+    spare: &mut Vec<u64>,
+    after: &impl Fn(u64, u64) -> bool,
+) -> Vec<usize> {
+    let mut merged = Vec::with_capacity(ends.len() / 2 + 1);
+    let mut from = 0;
+    for pair in ends.chunks(2) {
+        if let [mid, end] = *pair {
+            merge(&mut items[from..end], mid - from, spare, after);
+        }
+        from = pair[pair.len() - 1];
+        merged.push(from);
+    }
+    merged
+}
+
+/// Merges `items[..mid]` and `items[mid..]`, each in order, in place:
+/// the shorter-lived left part waits in `spare`. A right slot goes
+/// first only when the left one may not stay before it, so equal slots
+/// keep their order.
+fn merge(items: &mut [u64], mid: usize, spare: &mut Vec<u64>, after: &impl Fn(u64, u64) -> bool) {
+    if !after(items[mid - 1], items[mid]) {
+        return;
+    }
+    spare.clear();
+    spare.extend_from_slice(&items[..mid]);
+    let (mut left, mut right, mut out) = (0, mid, 0);
+    while left < spare.len() && right < items.len() {
+        let take_right = after(spare[left], items[right]);
+        items[out] = match take_right {
+            true => items[right],
+            false => spare[left],
+        };
+        right += usize::from(take_right);
+        left += usize::from(!take_right);
+        out += 1;
+    }
+    let rest = spare.len() - left;
+    items[out..out + rest].copy_from_slice(&spare[left..]);
 }
 
 /// Reverses list `s` in place: `map`'s results, made in order and taken
@@ -1863,6 +2482,17 @@ pub unsafe extern "C" fn pt_seq_cmp(a: *const PtSeq, b: *const PtSeq) -> i64 {
     }
 }
 
+/// Whether a slot of type `desc` equals `v`, as `==` has it. Two ints or
+/// bools are equal exactly when their slots are, so a search for one
+/// compares slots and walks no type.
+fn equal_to(desc: &'static [u8], v: u64) -> impl Fn(&u64) -> bool {
+    let plain = matches!(kind(desc), Kind::Int | Kind::Bool);
+    move |x| match plain {
+        true => *x == v,
+        false => eq(desc, *x, v),
+    }
+}
+
 /// `v in s` on a list.
 ///
 /// # Safety
@@ -1873,7 +2503,7 @@ pub unsafe extern "C" fn pt_list_contains(s: *const PtSeq, v: u64) -> u8 {
     // SAFETY: guaranteed by the caller.
     let s = unsafe { seq(s as u64) };
     let desc = slot(s.desc, 0);
-    u8::from(s.items.borrow().iter().any(|x| eq(desc, *x, v)))
+    u8::from(s.items.borrow().iter().any(equal_to(desc, v)))
 }
 
 /// `s.insert(i, v)` on a list: `i` counts from the end when negative,
@@ -1938,7 +2568,7 @@ pub unsafe extern "C" fn pt_list_index(
     // SAFETY: guaranteed by the caller.
     let s = unsafe { seq(s as u64) };
     let desc = slot(s.desc, 0);
-    let found = s.items.borrow().iter().position(|x| eq(desc, *x, v));
+    let found = s.items.borrow().iter().position(equal_to(desc, v));
     if let Some(at) = found {
         return i64::try_from(at).unwrap_or(i64::MAX);
     }
@@ -1964,7 +2594,9 @@ pub unsafe extern "C" fn pt_list_count(s: *const PtSeq, v: u64) -> i64 {
     // SAFETY: guaranteed by the caller.
     let s = unsafe { seq(s as u64) };
     let desc = slot(s.desc, 0);
-    let n = s.items.borrow().iter().filter(|x| eq(desc, **x, v)).count();
+    let n = (s.items.borrow().iter())
+        .filter(|x| equal_to(desc, v)(x))
+        .count();
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
@@ -2048,15 +2680,18 @@ pub unsafe extern "C" fn pt_list_slice(
         step,
     );
     let desc = slot(s.desc, 0);
-    let selected = indices
-        .into_iter()
-        .flatten()
-        .map(|k| {
-            let v = items[k];
-            inc(desc, v);
-            v
-        })
-        .collect();
+    let all = indices.into_iter().flatten();
+    // A step of one selects one run of slots, copied whole; any other
+    // gathers its slots one by one.
+    let run = match (step, all.clone().next()) {
+        (1, Some(first)) => items.get(first..first + all.clone().count()),
+        _ => None,
+    };
+    let selected: Vec<u64> = match run {
+        Some(run) => run.to_vec(),
+        None => all.map(|k| items[k]).collect(),
+    };
+    selected.iter().for_each(|v| inc(desc, *v));
     new_seq(s.desc, selected)
 }
 
@@ -2129,6 +2764,483 @@ mod tests {
         CELL.store(0, Relaxed);
         crate::live_inc();
         dec(DESC, seen[0]);
+    }
+
+    #[test]
+    fn plain_slots_are_pushed_and_read_without_their_descriptor() {
+        let desc: &'static [u8] = b"t\x03ifb";
+        // SAFETY: a static descriptor of plain fields; `t` is ours.
+        unsafe {
+            let t = pt_seq_new(desc.as_ptr(), desc.len(), 3);
+            pt_seq_push_plain(t, (-7_i64) as u64);
+            pt_seq_push_plain(t, 2.5_f64.to_bits());
+            pt_seq_push_plain(t, 1);
+            assert_eq!(shown(t), "(-7, 2.5, True)");
+            assert_eq!(pt_seq_get_plain(t, 0) as i64, -7);
+            assert_eq!(f64::from_bits(pt_seq_get_plain(t, 1)), 2.5);
+            assert_eq!(pt_seq_get_plain(t, 2), 1);
+            assert_eq!(seq(t as u64).rc.get(), 1);
+            dec(desc, t as u64);
+        }
+    }
+
+    #[test]
+    fn a_new_object_has_null_slots_even_in_a_reused_buffer() {
+        with_empty_pool(|| {
+            dec(b"li", make(b"li", &[7, 8, 9]) as u64);
+            let desc: &'static [u8] = b"t\x02if";
+            // SAFETY: a static descriptor of plain fields; `o` is ours.
+            unsafe {
+                let o = pt_obj_new(desc.as_ptr(), desc.len(), 2);
+                assert_eq!(*seq(o as u64).items.borrow(), [0, 0]);
+                pt_obj_set_plain(o, 1, 2.5_f64.to_bits());
+                pt_obj_set_plain(o, 0, 4);
+                assert_eq!(*seq(o as u64).items.borrow(), [4, 2.5_f64.to_bits()]);
+                assert_eq!(pt_seq_get_plain(o, 0), 4);
+                dec(desc, o as u64);
+            }
+        });
+    }
+
+    #[test]
+    fn only_sequences_of_plain_slots_skip_the_release_walk() {
+        let plain: [&[u8]; 9] = [
+            b"li",
+            b"lf",
+            b"lb",
+            b"ln",
+            b"t\x00",
+            b"t\x03ifb",
+            b"t\x01n",
+            // A record and an object: names follow the field types.
+            b"c\x02if\x01P\x01x\x01y",
+            b"p\x01i\x01P\x01x\x00\x00",
+        ];
+        let owning: [&[u8]; 14] = [
+            b"ls",
+            b"lli",
+            b"loi",
+            b"t\x02is",
+            b"t\x02ili",
+            b"t\x01t\x01i",
+            b"t\x02i",
+            b"c\x02is\x01P\x01x\x01y",
+            b"p\x01s\x01P\x01x\x00\x00",
+            b"dii",
+            b"ei",
+            b"i",
+            b"",
+            b"l",
+        ];
+        assert!(plain.iter().all(|desc| plain_only(desc)));
+        assert!(!owning.iter().any(|desc| plain_only(desc)));
+    }
+
+    #[test]
+    fn a_field_read_by_its_own_type_takes_a_reference() {
+        let desc: &'static [u8] = b"t\x03isli";
+        let word = pstr::into_ptr(PtStr::new("word".into()));
+        let list = make(b"li", &[5]);
+        let t = make(desc, &[7, word as u64, list as u64]);
+        // SAFETY: `t` and its fields are live; each read is released.
+        unsafe {
+            let got = pt_field_get(t, 1, b"s".as_ptr(), 1);
+            assert_eq!(got, word as u64);
+            assert_eq!(pstr::borrow(word).rc.get(), 3);
+            pstr::pt_str_dec(word);
+            // Pushed by its own type: counted once more, as `pt_seq_push` does.
+            let built = pt_seq_new(desc.as_ptr(), desc.len(), 3);
+            pt_seq_push_plain(built, 7);
+            pt_field_push(built, word as u64, b"s".as_ptr(), 1);
+            pt_field_push(built, list as u64, b"li".as_ptr(), 2);
+            assert_eq!(shown(built), shown(t));
+            assert_eq!(
+                (pstr::borrow(word).rc.get(), seq(list as u64).rc.get()),
+                (3, 3)
+            );
+            dec(desc, built as u64);
+            // Stored by its own type: the new value counted, the old dropped.
+            let other = pstr::into_ptr(PtStr::new("other".into()));
+            pt_field_set(t, 1, other as u64, b"s".as_ptr(), 1);
+            assert_eq!(
+                (pstr::borrow(other).rc.get(), pstr::borrow(word).rc.get()),
+                (2, 1)
+            );
+            pt_field_set(t, 1, word as u64, b"s".as_ptr(), 1);
+            assert_eq!(
+                (pstr::borrow(other).rc.get(), pstr::borrow(word).rc.get()),
+                (1, 2)
+            );
+            pstr::pt_str_dec(other);
+            pstr::pt_str_inc(word);
+            let got = pt_field_get(t, 2, b"li".as_ptr(), 2);
+            assert_eq!(got, list as u64);
+            assert_eq!(seq(list as u64).rc.get(), 3);
+            dec(b"li", list as u64);
+            pstr::pt_str_dec(word);
+            dec(b"li", list as u64);
+            dec(desc, t as u64);
+        }
+    }
+
+    /// `n` scrambled slots, the same on every run.
+    fn scrambled(n: usize) -> Vec<u64> {
+        let mut seed = 7_u64;
+        let step = |_| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            seed ^ (seed >> 29)
+        };
+        (0..n).map(step).collect()
+    }
+
+    #[test]
+    fn the_merge_sort_orders_as_the_standard_stable_sort_does() {
+        let few_keys: Vec<u64> = scrambled(700).iter().map(|v| v % 64).collect();
+        let mut hill: Vec<u64> = (0..300).collect();
+        hill.extend((0..300).rev());
+        let shapes = [
+            vec![],
+            vec![3],
+            scrambled(RUN - 1),
+            scrambled(RUN),
+            scrambled(RUN + 1),
+            scrambled(1000),
+            (0..500).collect(),
+            (0..500).rev().collect(),
+            hill,
+            few_keys,
+            vec![16; 90],
+        ];
+        // The low four bits are no part of the order, so slots of one
+        // key differ, and a sort that moved them past each other shows.
+        let order = |a: u64, b: u64| (a >> 4).cmp(&(b >> 4));
+        for items in shapes {
+            for reverse in [false, true] {
+                let mut ours = items.clone();
+                sort_through(&mut ours, reverse, &order);
+                let mut theirs = items.clone();
+                theirs.sort_by(|a, b| match reverse {
+                    true => order(*a, *b).reverse(),
+                    false => order(*a, *b),
+                });
+                assert_eq!(ours, theirs, "{} slots, reverse {reverse}", items.len());
+            }
+        }
+    }
+
+    #[test]
+    fn ints_sorted_by_bytes_come_out_as_compared() {
+        let mut wide = scrambled(BY_BYTES_MIN);
+        wide.extend([i64::MIN, i64::MAX, -1, 0, 1].map(|n| n as u64));
+        let near: Vec<u64> = (scrambled(900).iter())
+            .map(|v| ((v % 1000) as i64 - 500) as u64)
+            .collect();
+        let bools: Vec<u64> = scrambled(300).iter().map(|v| v & 1).collect();
+        let cases: [(&'static [u8], Vec<u64>); 4] = [
+            (b"i", wide),
+            (b"i", near),
+            (b"i", vec![7; 400]),
+            (b"b", bools),
+        ];
+        for (desc, items) in cases {
+            for reverse in [false, true] {
+                let mut theirs = items.clone();
+                theirs.sort_by(|a, b| match reverse {
+                    true => (*b as i64).cmp(&(*a as i64)),
+                    false => (*a as i64).cmp(&(*b as i64)),
+                });
+                let mut ours = items.clone();
+                sort_ints(&mut ours, reverse);
+                assert_eq!(ours, theirs, "{desc:?} reverse {reverse}");
+                // A list this long takes that way in.
+                let mut sorted = items.clone();
+                assert!(sort_total(desc, &mut sorted, reverse));
+                assert_eq!(sorted, theirs, "{desc:?} reverse {reverse}");
+            }
+        }
+    }
+
+    #[test]
+    fn total_orders_sort_in_place_as_the_merge_sort_does() {
+        let words = ["pear", "fig", "apple", "fig", "", "é", "z"];
+        let strs: Vec<u64> = (words.iter())
+            .map(|w| pstr::into_ptr(PtStr::new((*w).into())) as u64)
+            .collect();
+        let ints: Vec<u64> = [5_i64, -3, 0, i64::MAX, i64::MIN, -3, 7]
+            .iter()
+            .map(|n| *n as u64)
+            .collect();
+        let cases: [(&[u8], &[u64]); 3] = [(b"i", &ints), (b"b", &[1, 0, 1, 0, 0]), (b"s", &strs)];
+        for (desc, items) in cases {
+            for reverse in [false, true] {
+                let mut sorted = items.to_vec();
+                assert!(sort_total(desc, &mut sorted, reverse));
+                // The same slots in the same places: equal strings keep
+                // their order.
+                assert_eq!(
+                    sorted,
+                    merge_sort(desc, items.to_vec(), reverse),
+                    "{desc:?}"
+                );
+            }
+        }
+        // Tuples and lists of ordered parts sort the same way; equal
+        // ones keep their order.
+        let word = |w: &str| pstr::into_ptr(PtStr::new(w.into())) as u64;
+        let pairs: Vec<u64> = [(2, "b"), (1, "z"), (2, "a"), (1, "z"), (-5, "")]
+            .iter()
+            .map(|(n, w)| make(b"t\x02is", &[*n as u64, word(w)]) as u64)
+            .collect();
+        let rows: Vec<u64> = [&[3_u64, 1][..], &[], &[3], &[3, 1], &[2, 9, 9]]
+            .iter()
+            .map(|row| make(b"li", row) as u64)
+            .collect();
+        assert_eq!(flat_fields(b"t\x02is"), Some(&b"is"[..]));
+        assert_eq!(flat_fields(b"t\x03bnili"), Some(&b"bni"[..]));
+        for desc in [&b"t\x02if"[..], b"t\x01li", b"li", b"t\x02i"] {
+            assert_eq!(flat_fields(desc), None, "{desc:?}");
+        }
+        assert!(whole_fields(b"t\x02ii") && whole_fields(b"t\x04ibni"));
+        assert!(!whole_fields(b"t\x02is") && !whole_fields(b"t\x05iiiii"));
+        let places: Vec<u64> = [
+            (3, 0),
+            (-1, 1),
+            (3, -2),
+            (-1, 1),
+            (i64::MIN, 4),
+            (i64::MAX, 5),
+        ]
+        .iter()
+        .map(|(k, at)| make(b"t\x02ii", &[*k as u64, *at as u64]) as u64)
+        .collect();
+        for reverse in [false, true] {
+            let mut sorted = places.clone();
+            assert!(sort_total(b"t\x02ii", &mut sorted, reverse));
+            assert_eq!(sorted, merge_sort(b"t\x02ii", places.clone(), reverse));
+        }
+        places.iter().for_each(|pair| dec(b"t\x02ii", *pair));
+        let nested: [(&'static [u8], &[u64]); 2] = [(b"t\x02is", &pairs), (b"li", &rows)];
+        for (desc, items) in nested {
+            assert!(totally_ordered(desc));
+            for reverse in [false, true] {
+                let mut sorted = items.to_vec();
+                assert!(sort_total(desc, &mut sorted, reverse));
+                assert_eq!(
+                    sorted,
+                    merge_sort(desc, items.to_vec(), reverse),
+                    "{desc:?}"
+                );
+            }
+        }
+        for desc in [&b"f"[..], b"lf", b"t\x02if", b"lt\x01f", b"dii", b"n"] {
+            assert!(!totally_ordered(desc), "{desc:?}");
+        }
+        pairs.iter().for_each(|pair| dec(b"t\x02is", *pair));
+        rows.iter().for_each(|row| dec(b"li", *row));
+        // A float list is left to the merge sort, untouched.
+        let mut floats = vec![f64::NAN.to_bits(), 1.0_f64.to_bits()];
+        assert!(!sort_total(b"f", &mut floats, false));
+        assert_eq!(floats, [f64::NAN.to_bits(), 1.0_f64.to_bits()]);
+        // SAFETY: the strings are live and ours.
+        strs.iter()
+            .for_each(|s| unsafe { pstr::pt_str_dec(*s as *mut PtStr) });
+    }
+
+    #[test]
+    fn copies_and_extends_count_every_element_once() {
+        let word = pstr::into_ptr(PtStr::new("word".into()));
+        let a = make(b"ls", &[word as u64, word as u64]);
+        let b = make(b"ls", &[word as u64]);
+        // SAFETY: every list and the string are live; all are released.
+        unsafe {
+            let c = pt_list_copy(a);
+            assert_eq!(pstr::borrow(word).rc.get(), 6);
+            pt_list_extend(c, b);
+            assert_eq!((pt_seq_len(c), pstr::borrow(word).rc.get()), (3, 7));
+            // A list extended by itself adds each element once.
+            pt_list_extend(c, c);
+            assert_eq!((pt_seq_len(c), pstr::borrow(word).rc.get()), (6, 10));
+            assert_eq!((pt_seq_len(a), pt_seq_len(b)), (2, 1));
+            let empty = make(b"ls", &[]);
+            let none = pt_list_copy(empty);
+            pt_list_extend(none, empty);
+            assert_eq!(pt_seq_len(none), 0);
+            for list in [a, b, c, empty, none] {
+                dec(b"ls", list as u64);
+            }
+            assert_eq!(pstr::borrow(word).rc.get(), 1);
+            pstr::pt_str_dec(word);
+        }
+    }
+
+    #[test]
+    fn membership_and_slices_of_plain_and_counted_lists() {
+        let ints = make(b"li", &[3, u64::MAX, 0, 9]);
+        let word = pstr::into_ptr(PtStr::new("word".into()));
+        let same = pstr::into_ptr(PtStr::new("word".into()));
+        let strs = make(b"ls", &[word as u64, word as u64]);
+        // SAFETY: every sequence and string is live; results are released.
+        unsafe {
+            assert_eq!(pt_list_contains(ints, u64::MAX), 1);
+            assert_eq!(pt_list_contains(ints, 4), 0);
+            // A string is found by its text, not by its address.
+            assert_eq!(pt_list_contains(strs, same as u64), 1);
+            let nowhere = b"".as_ptr();
+            assert_eq!(pt_list_index(ints, 0, 0, nowhere, 0, nowhere, 0), 2);
+            assert_eq!(pt_list_index(ints, 4, 0, nowhere, 0, nowhere, 0), -1);
+            assert_eq!(
+                pt_list_index(strs, same as u64, 0, nowhere, 0, nowhere, 0),
+                0
+            );
+            assert_eq!((pt_list_count(ints, 9), pt_list_count(ints, 4)), (1, 0));
+            assert_eq!(pt_list_count(strs, same as u64), 2);
+            for (start, stop, step, present, want) in [
+                (1, 3, 1, 3, "[-1, 0]"),
+                (0, 0, 1, 0, "[3, -1, 0, 9]"),
+                (9, 0, 1, 1, "[]"),
+                (0, 0, -1, 0, "[9, 0, -1, 3]"),
+                (0, 0, 2, 0, "[3, 0]"),
+                (-3, 99, 1, 3, "[-1, 0, 9]"),
+            ] {
+                let part = pt_list_slice(ints, start, stop, step, present);
+                assert_eq!(shown(part), want);
+                dec(b"li", part as u64);
+            }
+            // A slice of strings counts each one it holds.
+            let part = pt_list_slice(strs, 1, 0, 1, 1);
+            assert_eq!(pstr::borrow(word).rc.get(), 4);
+            dec(b"ls", part as u64);
+            assert_eq!(pstr::borrow(word).rc.get(), 3);
+            dec(b"ls", strs as u64);
+            dec(b"li", ints as u64);
+            pstr::pt_str_dec(word);
+            pstr::pt_str_dec(same);
+        }
+    }
+
+    #[test]
+    fn a_descriptor_without_a_cycle_byte_is_never_cyclic() {
+        let descs: [&'static [u8]; 9] = [
+            b"li",
+            b"ls",
+            b"t\x02ili",
+            b"dsli",
+            b"c\x01i\x01P\x01x",
+            b"c\x01i\x01F\x01x",
+            b"lF",
+            b"t\x46i",
+            b"l&\x00\x00",
+        ];
+        for desc in descs {
+            assert_eq!(cyclic_cached(desc), cyclic(desc), "{desc:?}");
+            // Remembered or not, the answer is the same again.
+            assert_eq!(cyclic_cached(desc), cyclic(desc), "{desc:?}");
+        }
+    }
+
+    #[test]
+    fn freeing_nested_sequences_reuses_one_work_list() {
+        with_empty_pool(|| {
+            let word = pstr::into_ptr(PtStr::new("word".into()));
+            let shared = make(b"li", &[1, 2]);
+            for round in 0..200 {
+                // A tuple holding a list that lives on, and one holding
+                // a chain of lists that die with it.
+                let holder = make(b"t\x02ili", &[round, shared as u64]);
+                let inner = make(b"ls", &[word as u64]);
+                let middle = make(b"lls", &[inner as u64, inner as u64]);
+                let outer = make(b"llls", &[middle as u64]);
+                // SAFETY: all are live; each local reference is given up.
+                unsafe {
+                    dec(b"ls", inner as u64);
+                    dec(b"lls", middle as u64);
+                    assert_eq!(pstr::borrow(word).rc.get(), 2);
+                    pt_seq_dec(outer);
+                    pt_seq_dec(holder);
+                    assert_eq!(pstr::borrow(word).rc.get(), 1);
+                    assert_eq!(seq(shared as u64).rc.get(), 1);
+                }
+            }
+            // SAFETY: the last references.
+            unsafe {
+                dec(b"li", shared as u64);
+                pstr::pt_str_dec(word);
+            }
+        });
+    }
+
+    /// Runs `f` on a thread of its own, whose pool starts empty.
+    fn with_empty_pool(f: impl FnOnce() + Send) {
+        std::thread::scope(|s| {
+            s.spawn(f);
+        });
+    }
+
+    fn pooled() -> usize {
+        POOL.with(|pool| pool.borrow().len())
+    }
+
+    #[test]
+    fn a_freed_sequence_is_reused_empty_with_its_buffer() {
+        with_empty_pool(|| {
+            let first = make(b"li", &[1, 2, 3]);
+            dec(b"li", first as u64);
+            assert_eq!(pooled(), 1);
+            // SAFETY: a static descriptor; the result is ours.
+            let second = unsafe { pt_seq_new(b"t\x02if".as_ptr(), 4, 2) };
+            assert_eq!(second, first, "the same object");
+            assert_eq!(pooled(), 0);
+            // SAFETY: `second` is live and ours.
+            let s = unsafe { seq(second as u64) };
+            assert_eq!(
+                (s.desc, s.rc.get(), s.items.borrow().len()),
+                (&b"t\x02if"[..], 1, 0)
+            );
+            assert!(s.items.borrow().capacity() >= 3, "its buffer came along");
+            dec(b"t\x02if", second as u64);
+        });
+    }
+
+    #[test]
+    fn a_reused_sequence_takes_the_items_it_is_given() {
+        with_empty_pool(|| {
+            dec(b"li", make(b"li", &[9]) as u64);
+            let list = make(b"li", &[4, 5, 6, 7]);
+            assert_eq!(shown(list), "[4, 5, 6, 7]");
+            dec(b"li", list as u64);
+        });
+    }
+
+    #[test]
+    fn the_pool_is_bounded_and_keeps_only_small_plain_sequences() {
+        with_empty_pool(|| {
+            let big: Vec<u64> = (0..=POOL_SLOTS as u64).collect();
+            dec(b"li", make(b"li", &big) as u64);
+            assert_eq!(pooled(), 0, "a large buffer is freed");
+            dec(b"dii", new_seq(b"dii", Vec::new()) as u64);
+            assert_eq!(pooled(), 0, "a dict is freed");
+            let lists: Vec<_> = (0..POOL_MAX + 5).map(|_| make(b"li", &[1])).collect();
+            lists.into_iter().for_each(|l| dec(b"li", l as u64));
+            assert_eq!(pooled(), POOL_MAX);
+        });
+    }
+
+    #[test]
+    fn a_freed_sequence_releases_its_items_before_it_is_kept() {
+        with_empty_pool(|| {
+            let inner = make(b"li", &[1]);
+            // The push adds the list's own reference to `inner`.
+            let outer = make(b"lli", &[inner as u64]);
+            // SAFETY: our reference keeps `inner` alive.
+            let count = || unsafe { seq(inner as u64) }.rc.get();
+            assert_eq!(count(), 2);
+            dec(b"lli", outer as u64);
+            assert_eq!((count(), pooled()), (1, 1));
+            dec(b"li", inner as u64);
+            assert_eq!(pooled(), 2);
+        });
     }
 
     #[test]

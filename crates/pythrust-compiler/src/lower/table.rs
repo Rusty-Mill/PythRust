@@ -333,7 +333,24 @@ impl FnBuilder<'_, '_> {
             orelse: other,
         });
         self.switch_to(enter);
-        self.iteration(l, |b| b.entry(t, cur, part, span), latch, end)?;
+        match (part, l.unpacks(2)) {
+            // `for k, v in d.items()`: each target takes its part of the
+            // entry, and the pair is never built. Both parts are read
+            // before either target is bound, as unpacking the pair reads.
+            (Part::Item(_), Some(targets)) => {
+                let bind = |b: &mut Self| {
+                    b.pooled_stmt(|b| {
+                        let parts = [
+                            b.entry(t, cur, Part::Key, span)?,
+                            b.entry(t, cur, Part::Value, span)?,
+                        ];
+                        (targets.iter().zip(parts)).try_for_each(|(t, v)| b.bind(t, v))
+                    })
+                };
+                self.iteration_bound(l, bind, latch, end)?;
+            }
+            _ => self.iteration(l, |b| b.entry(t, cur, part, span), latch, end)?,
+        }
         self.switch_to(latch);
         self.assign(counter, Rvalue::Int(IntOp::Add, cur, Operand::Int(1)), span);
         self.terminate(Term::Goto(head));

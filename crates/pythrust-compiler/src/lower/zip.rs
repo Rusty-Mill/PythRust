@@ -277,7 +277,22 @@ impl FnBuilder<'_, '_> {
         let (other, end) = (self.new_block(), self.new_block());
         self.terminate(Term::Goto(enter));
         self.switch_to(enter);
-        self.iteration(l, |b| b.zip_step(z, cur, other), latch, end)?;
+        let fields = self.cx.seqs.fields(z.item).map_or(0, <[Ty]>::len);
+        match l.unpacks(fields) {
+            // `for i, x in enumerate(xs)`: each target takes its part of
+            // the item, which is then never built. Every part is read
+            // before any target is bound, as unpacking the item reads it.
+            Some(targets) => {
+                let bind = |b: &mut Self| {
+                    b.pooled_stmt(|b| {
+                        let parts = b.zip_parts(z, cur, other)?;
+                        (targets.iter().zip(parts)).try_for_each(|(t, v)| b.bind(t, v))
+                    })
+                };
+                self.iteration_bound(l, bind, latch, end)?;
+            }
+            None => self.iteration(l, |b| b.zip_step(z, cur, other), latch, end)?,
+        }
         self.switch_to(latch);
         let next = Rvalue::Int(IntOp::Add, cur, Operand::Int(1));
         self.assign(counter, next, z.span);
@@ -338,6 +353,13 @@ impl FnBuilder<'_, '_> {
     /// source with nothing left, the statement's temporaries are released
     /// and the loop leaves for `other`.
     fn zip_step(&mut self, z: &Zip, cur: Operand, other: BlockId) -> Result<Operand> {
+        let parts = self.zip_parts(z, cur, other)?;
+        Ok(self.temp(z.item, Rvalue::NewSeq(parts), z.span))
+    }
+
+    /// The fields of the next item of `z` at step `cur`, each fitted to
+    /// its field's type; the way out to `other` as [`FnBuilder::zip_step`].
+    fn zip_parts(&mut self, z: &Zip, cur: Operand, other: BlockId) -> Result<Vec<Operand>> {
         if z.sources.is_empty() {
             self.leave_step(other);
         }
@@ -360,7 +382,7 @@ impl FnBuilder<'_, '_> {
         for (x, field) in items.into_iter().zip(fields) {
             fitted.push(self.expect(x, field, z.span)?);
         }
-        Ok(self.temp(z.item, Rvalue::NewSeq(fitted), z.span))
+        Ok(fitted)
     }
 
     /// The item of `source` at step `cur`, or the way out to `other`.

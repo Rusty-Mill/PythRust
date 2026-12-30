@@ -1124,6 +1124,48 @@ fn a_loop_that_cannot_change_its_list_holds_it() {
     assert_eq!(holds(&p, "total"), (1, 2));
 }
 
+/// A held list keeps its length, so the loop takes it once: in the
+/// block that starts the hold, which no branch leads back to.
+#[test]
+fn a_held_loop_takes_its_length_once_before_the_loop() {
+    let p = lowered(&format!("{WALK}print(total(['a', 'bc']))\n"));
+    let f = func(&p, "total");
+    let held_len = |i: &Inst| matches!(i, Inst::Assign { value: Rvalue::Len(Operand::Local(l)), .. } if matches!(f.locals[l.0], Ty::Held(_)));
+    let homes: Vec<usize> = (f.blocks.iter().enumerate())
+        .filter(|(_, b)| b.insts.iter().any(held_len))
+        .map(|(at, _)| at)
+        .collect();
+    let [home] = homes.as_slice() else {
+        panic!("one block takes the held length, not {homes:?}");
+    };
+    let holds = |b: &crate::ir::Block| {
+        b.insts.iter().any(|i| {
+            matches!(
+                i,
+                Inst::Assign {
+                    value: Rvalue::Hold(_),
+                    ..
+                }
+            )
+        })
+    };
+    assert!(
+        holds(&f.blocks[*home]),
+        "the length is taken where the hold starts"
+    );
+    let after_hold = f.blocks[*home].insts.iter().position(held_len)
+        > f.blocks[*home].insts.iter().position(|i| {
+            matches!(
+                i,
+                Inst::Assign {
+                    value: Rvalue::Hold(_),
+                    ..
+                }
+            )
+        });
+    assert!(after_hold, "and after it");
+}
+
 #[test]
 fn a_loop_that_may_change_a_list_of_its_type_reads_each_item_borrowed() {
     let bodies = [

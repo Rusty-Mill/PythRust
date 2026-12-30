@@ -36,7 +36,8 @@ impl FnGen<'_, '_, '_> {
                 let one = self.b.ins().iconst(cranelift_codegen::ir::types::I64, 1);
                 let cell = self.call_rt_value(Rt::SeqNew, &[desc, len, one])?;
                 let slot = self.slot(v);
-                self.call_rt(Rt::SeqPush, &[cell, slot]);
+                // A number or bool: a slot that owns no reference.
+                self.call_rt(Rt::SeqPushPlain, &[cell, slot]);
                 Ok(cell)
             }
         }
@@ -65,7 +66,9 @@ impl FnGen<'_, '_, '_> {
     pub(super) fn unwrap(&mut self, v: Operand, dest: LocalId) -> Result<Value> {
         let present = self.present(self.func.ty(v))?;
         if !present.is_rc() {
-            return self.field(v, 0, dest);
+            let cell = self.operand(v);
+            let slot = self.unboxed(cell)?;
+            return Ok(self.unslot(slot, self.func.locals[dest.0]));
         }
         let s = self.operand(v);
         self.call_rt(rc_inc(self.types, present)?, &[s]);
@@ -77,9 +80,15 @@ impl FnGen<'_, '_, '_> {
         if present.is_rc() {
             return Ok(v);
         }
-        let zero = self.b.ins().iconst(cranelift_codegen::ir::types::I64, 0);
-        let (slot, _) = self.with_status(Rt::SeqGet, &[v, zero])?;
+        let slot = self.unboxed(v)?;
         Ok(self.unslot(slot, present))
+    }
+
+    /// The slot of `cell`, the box of a present number or bool: it owns
+    /// no reference, so it is read without its type.
+    fn unboxed(&mut self, cell: Value) -> Result<Value> {
+        let zero = self.b.ins().iconst(cranelift_codegen::ir::types::I64, 0);
+        self.call_rt_value(Rt::SeqGetPlain, &[cell, zero])
     }
 
     /// Runs `none` when optional `op` is null, else `present` on its
