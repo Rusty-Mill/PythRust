@@ -16,7 +16,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use crate::seq::{self, kind, new_seq, slot, Kind, PtSeq};
 
 /// The open-addressing index of a dict or set: entry numbers by hash,
-/// linear probing, at most half full. [`EMPTY`] marks a free slot.
+/// probed as [`Probe`] walks, at most half full. [`EMPTY`] marks a free
+/// slot.
 #[derive(Debug, Default)]
 pub struct Index {
     slots: Vec<usize>,
@@ -24,11 +25,52 @@ pub struct Index {
 
 const EMPTY: usize = usize::MAX;
 
+/// The slots to try for a hash, in order: CPython's walk. It starts at
+/// the hash's low bits, so keys that are consecutive ints sit side by
+/// side, and each next slot mixes in higher bits of the hash, so hashes
+/// alike in their low bits part ways. Once those bits are used up the
+/// step `5 * at + 1` visits every slot of a power-of-two table, so a
+/// walk always reaches the free slot a half-full index has.
+struct Probe {
+    at: usize,
+    perturb: usize,
+    mask: usize,
+}
+
+impl Probe {
+    /// The walk for `hash` over `slots` slots, a power of two.
+    fn new(hash: usize, slots: usize) -> Probe {
+        let mask = slots - 1;
+        Probe {
+            at: hash & mask,
+            perturb: hash,
+            mask,
+        }
+    }
+
+    fn step(&mut self) {
+        self.perturb >>= 5;
+        let next = self.at.wrapping_mul(5).wrapping_add(self.perturb);
+        self.at = next.wrapping_add(1) & self.mask;
+    }
+}
+
 /// Slots per entry: 2 for a dict, else 1.
 pub(crate) fn stride(desc: &[u8]) -> usize {
     match kind(desc) {
         Kind::Dict => 2,
         _ => 1,
+    }
+}
+
+/// How many entries `slots` slots of a sequence of type `desc` make:
+/// halved for a dict, by a shift, and never divided by a stride read at
+/// run time, which every `len` and loop step would pay for.
+pub(crate) fn entries(desc: &[u8], slots: usize) -> usize {
+    match desc.first() {
+        Some(b'd') => slots / 2,
+        Some(b'l' | b't' | b'e') => slots,
+        _ => slots / stride(desc),
     }
 }
 
@@ -42,8 +84,12 @@ fn hash_step(
     todo: &mut Vec<(&'static [u8], u64, usize)>,
 ) {
     match kind(desc) {
-        // SAFETY: a string key holds a live string.
-        Kind::Str => unsafe { seq::text(v) }.hash(h),
+        // As `str` hashes: its bytes, then a byte no UTF-8 holds.
+        Kind::Str => {
+            // SAFETY: a string key holds a live string.
+            h.write(unsafe { crate::str::borrow(v as *const crate::str::PtStr) }.bytes());
+            h.write_u8(0xff);
+        }
         Kind::Opt if v == 0 => 0u8.hash(h),
         Kind::Opt => todo.push((seq::opt(desc).0, seq::present(desc, v), depth)),
         Kind::Tuple => {
@@ -59,16 +105,165 @@ fn hash_step(
     }
 }
 
-/// The key type of table `t`.
+/// Whether `ty` starts a type that is one descriptor byte long: a
+/// number, a bool, `None` or a string.
+fn one_byte(ty: u8) -> bool {
+    matches!(ty, b'i' | b'f' | b'b' | b'n' | b's')
+}
+
+/// The key type of table `t`. A one-byte key type is read straight off
+/// the table's descriptor: no walk of it for each lookup.
 fn key_desc(t: &PtSeq) -> &'static [u8] {
-    slot(t.desc, 0)
+    match t.desc {
+        [b'd' | b'e', key, ..] if one_byte(*key) => t.desc.get(1..2).unwrap_or_default(),
+        _ => slot(t.desc, 0),
+    }
+}
+
+/// The value type of dict `d`. After a one-byte key type, a one-byte
+/// value type is read straight off the dict's descriptor.
+fn value_desc(d: &PtSeq) -> &'static [u8] {
+    match d.desc {
+        [b'd', key, value] if one_byte(*key) && one_byte(*value) => {
+            d.desc.get(2..).unwrap_or_default()
+        }
+        _ => slot(d.desc, 1),
+    }
+}
+
+/// The bytes of string key `v`.
+///
+/// # Safety
+///
+/// `v` is a live string, which outlives the returned borrow.
+unsafe fn key_bytes<'a>(v: u64) -> &'a [u8] {
+    // SAFETY: guaranteed by the caller.
+    unsafe { crate::str::borrow(v as *const crate::str::PtStr) }.bytes()
+}
+
+/// Both halves of the 128-bit product of `a` and `b`, folded together:
+/// every bit of either reaches the low bits [`Probe`] starts from.
+fn fold(a: u64, b: u64) -> u64 {
+    let wide = u128::from(a) * u128::from(b);
+    (wide as u64) ^ ((wide >> 64) as u64)
+}
+
+/// The hash of a string key's bytes, eight at a time. The keys of a
+/// table were never secret (the hasher before this one was unkeyed
+/// too), so this only has to spread them, and is a few multiplies for
+/// a short key.
+fn hash_bytes(bytes: &[u8]) -> usize {
+    const A: u64 = 0x9e37_79b9_7f4a_7c15;
+    const B: u64 = 0xc2b2_ae3d_27d4_eb4f;
+    let word = |part: &[u8]| {
+        let mut eight = [0; 8];
+        eight
+            .iter_mut()
+            .zip(part)
+            .for_each(|(to, from)| *to = *from);
+        u64::from_le_bytes(eight)
+    };
+    let mut h = bytes.len() as u64 ^ B;
+    for part in bytes.chunks(8) {
+        h = fold(h ^ word(part), A);
+    }
+    fold(h, B) as usize
+}
+
+/// Whether key type `desc` is a tuple of only ints, bools and `None`s,
+/// read straight off its bytes (each such field is one byte, after the
+/// count). Two such tuples are equal exactly when their slots are, so
+/// one is hashed and compared as a run of slots: no walk, no work list.
+fn slots_only(desc: &[u8]) -> bool {
+    let [b't', n, rest @ ..] = desc else {
+        return false;
+    };
+    (rest.get(..usize::from(*n)))
+        .is_some_and(|fields| fields.iter().all(|ty| matches!(ty, b'i' | b'b' | b'n')))
+}
+
+/// The hash of the slots of a [`slots_only`] tuple.
+fn hash_slots(slots: &[u64]) -> usize {
+    const A: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mixed = slots
+        .iter()
+        .fold(slots.len() as u64, |h, v| fold(h ^ *v, A));
+    fold(mixed, A) as usize
+}
+
+/// How the keys of a table are hashed and compared, decided once for a
+/// search from the key's type.
+#[derive(Clone, Copy)]
+enum Keyed {
+    /// An int or bool: its own hash, as in CPython ([`Probe`] spreads
+    /// what a table's low bits would crowd, and counting keys stay in
+    /// order), equal when the slots are.
+    Plain,
+    /// A string: by its bytes.
+    Str,
+    /// A [`slots_only`] tuple: by its slots.
+    Slots,
+    /// Anything else: the general walks.
+    Walked,
+}
+
+impl Keyed {
+    fn of(desc: &[u8]) -> Keyed {
+        match desc.first() {
+            Some(b'i' | b'b') => Keyed::Plain,
+            Some(b's') => Keyed::Str,
+            Some(b't') if slots_only(desc) => Keyed::Slots,
+            _ => Keyed::Walked,
+        }
+    }
+
+    fn hash(self, desc: &'static [u8], v: u64) -> usize {
+        match self {
+            Keyed::Plain => v as usize,
+            // SAFETY: a string key holds a live string.
+            Keyed::Str => hash_bytes(unsafe { key_bytes(v) }),
+            // SAFETY: a tuple key holds a live tuple.
+            Keyed::Slots => hash_slots(&unsafe { seq::seq(v) }.items.borrow()),
+            Keyed::Walked => hash_walked(desc, v),
+        }
+    }
+
+    /// Whether keys `a` and `b` of type `desc` are equal.
+    fn same(self, desc: &'static [u8], a: u64, b: u64) -> bool {
+        match self {
+            Keyed::Plain => a == b,
+            // SAFETY: string keys are live strings.
+            Keyed::Str => a == b || unsafe { key_bytes(a) == key_bytes(b) },
+            // SAFETY: tuple keys are live tuples.
+            Keyed::Slots => {
+                a == b || unsafe { *seq::seq(a).items.borrow() == *seq::seq(b).items.borrow() }
+            }
+            Keyed::Walked => seq::eq(desc, a, b),
+        }
+    }
 }
 
 fn hash_of(desc: &'static [u8], v: u64) -> usize {
+    Keyed::of(desc).hash(desc, v)
+}
+
+/// The hash of a key of any type, by a walk of it.
+fn hash_walked(desc: &'static [u8], v: u64) -> usize {
+    // A type named through a reference still hashes as [`Keyed`] has
+    // its kind, so equal keys of one type always share a hash.
+    match kind(desc) {
+        Kind::Int | Kind::Bool => return v as usize,
+        // SAFETY: a string key holds a live string.
+        Kind::Str => return hash_bytes(unsafe { key_bytes(v) }),
+        _ => {}
+    }
     // A loop with its own stack, as `seq::eq`, so key nesting never
     // depends on the thread's stack (D177).
     let mut h = DefaultHasher::new();
-    let mut todo = vec![(desc, v, 0)];
+    // Empty until a tuple or optional key queues what it holds: an int
+    // or string key is hashed without allocating.
+    let mut todo = Vec::new();
+    hash_step(desc, v, 0, &mut h, &mut todo);
     while let Some((desc, v, depth)) = todo.pop() {
         hash_step(desc, v, depth, &mut h, &mut todo);
     }
@@ -77,36 +272,43 @@ fn hash_of(desc: &'static [u8], v: u64) -> usize {
 
 /// The entry number holding key `k`, if any.
 fn find(t: &PtSeq, k: u64) -> Option<usize> {
-    let desc = key_desc(t);
+    lookup(t, k, |_, entry| Some(entry))
+}
+
+/// `found(items, entry)` for the entry holding key `k`, under the read
+/// borrows the search took, or `None` if no entry holds it.
+fn lookup<R>(t: &PtSeq, k: u64, found: impl FnOnce(&[u64], usize) -> Option<R>) -> Option<R> {
     let items = t.items.borrow();
     let index = t.index.borrow();
     let slots = &index.as_ref()?.slots;
     if slots.is_empty() {
         return None;
     }
-    let mask = slots.len() - 1;
     let step = stride(t.desc);
-    let mut at = hash_of(desc, k) & mask;
+    let desc = key_desc(t);
+    let keyed = Keyed::of(desc);
+    let hash = keyed.hash(desc, k);
+    let mut probe = Probe::new(hash, slots.len());
     loop {
-        let entry = *slots.get(at)?;
+        let entry = *slots.get(probe.at)?;
         if entry == EMPTY {
             return None;
         }
-        if seq::eq(desc, items.get(entry * step).copied()?, k) {
-            return Some(entry);
+        let stored = items.get(entry * step).copied()?;
+        if keyed.same(desc, stored, k) {
+            return found(&items, entry);
         }
-        at = (at + 1) & mask;
+        probe.step();
     }
 }
 
 /// Records entry `entry`, keyed by `k`, in `slots`.
 fn place(slots: &mut [usize], hash: usize, entry: usize) {
-    let mask = slots.len() - 1;
-    let mut at = hash & mask;
-    while slots.get(at).is_some_and(|s| *s != EMPTY) {
-        at = (at + 1) & mask;
+    let mut probe = Probe::new(hash, slots.len());
+    while slots.get(probe.at).is_some_and(|s| *s != EMPTY) {
+        probe.step();
     }
-    if let Some(s) = slots.get_mut(at) {
+    if let Some(s) = slots.get_mut(probe.at) {
         *s = entry;
     }
 }
@@ -114,19 +316,21 @@ fn place(slots: &mut [usize], hash: usize, entry: usize) {
 /// Appends key `k` (and value `v` for a dict), adding references, and
 /// indexes it. The key must be absent.
 fn append(t: &PtSeq, k: u64, v: Option<u64>) {
-    seq::mark_stored(t, key_desc(t), k);
-    if let Some(v) = v {
-        seq::mark_stored(t, slot(t.desc, 1), v);
+    let key = key_desc(t);
+    let value = v.map(|v| (value_desc(t), v));
+    seq::mark_stored(t, key, k);
+    if let Some((desc, v)) = value {
+        seq::mark_stored(t, desc, v);
     }
     let entries = {
         let mut items = t.items.borrow_mut();
-        seq::inc(key_desc(t), k);
+        seq::inc(key, k);
         items.push(k);
-        if let Some(v) = v {
-            seq::inc(slot(t.desc, 1), v);
+        if let Some((desc, v)) = value {
+            seq::inc(desc, v);
             items.push(v);
         }
-        items.len() / stride(t.desc)
+        entries(t.desc, items.len())
     };
     let mut index = t.index.borrow_mut();
     let slots = &mut index.get_or_insert_with(Box::default).slots;
@@ -134,16 +338,16 @@ fn append(t: &PtSeq, k: u64, v: Option<u64>) {
         grow(t, slots, entries);
         return;
     }
-    place(slots, hash_of(key_desc(t), k), entries - 1);
+    place(slots, hash_of(key, k), entries - 1);
 }
 
 /// Rebuilds `slots` with room for twice `entries`.
 fn grow(t: &PtSeq, slots: &mut Vec<usize>, entries: usize) {
-    *slots = vec![EMPTY; (entries * 4).next_power_of_two()];
+    *slots = vec![EMPTY; (entries * 2).next_power_of_two()];
     let items = t.items.borrow();
-    let step = stride(t.desc);
+    let (step, key) = (stride(t.desc), key_desc(t));
     for (entry, k) in items.iter().step_by(step).enumerate() {
-        place(slots, hash_of(key_desc(t), *k), entry);
+        place(slots, hash_of(key, *k), entry);
     }
 }
 
@@ -197,7 +401,7 @@ pub unsafe extern "C" fn pt_dict_set(d: *const PtSeq, k: u64, v: u64) {
     let Some(entry) = find(d, k) else {
         return append(d, k, Some(v));
     };
-    let desc = slot(d.desc, 1);
+    let desc = value_desc(d);
     seq::mark_stored(d, desc, v);
     seq::inc(desc, v);
     let old = d
@@ -279,10 +483,9 @@ pub unsafe extern "C" fn pt_dict_get(d: *const PtSeq, k: u64, status: *mut u8) -
     // SAFETY: guaranteed by the caller.
     let d = unsafe { table(d) };
     // Retained under the read borrow, so no writer can free it first.
-    let v = find(d, k).and_then(|entry| {
-        let items = d.items.borrow();
+    let v = lookup(d, k, |items, entry| {
         let v = items.get(entry * 2 + 1).copied()?;
-        seq::inc(slot(d.desc, 1), v);
+        seq::inc(value_desc(d), v);
         Some(v)
     });
     // SAFETY: guaranteed by the caller.
@@ -301,15 +504,26 @@ pub unsafe extern "C" fn pt_table_entry(t: *const PtSeq, entry: i64, part: i64) 
     // SAFETY: guaranteed by the caller.
     let t = unsafe { table(t) };
     let at = usize::try_from(entry).unwrap_or(usize::MAX);
+    let step = stride(t.desc);
     let k = at
-        .saturating_mul(stride(t.desc))
+        .saturating_mul(step)
         .saturating_add(usize::try_from(part).unwrap_or(0));
     let items = t.items.borrow();
     let Some(v) = items.get(k).copied() else {
         crate::internal("a table entry out of range");
     };
+    let desc = match part {
+        0 => key_desc(t),
+        1 if step == 2 => value_desc(t),
+        _ => slot(t.desc, k),
+    };
+    // A number, bool or `None` owns no reference to take, as a loop
+    // over a table asks for each entry.
+    if matches!(desc.first(), Some(b'i' | b'f' | b'b' | b'n')) {
+        return v;
+    }
     // Retained under the read borrow, so no writer can free it first.
-    seq::inc(slot(t.desc, k), v);
+    seq::inc(desc, v);
     v
 }
 
@@ -372,6 +586,92 @@ pub unsafe extern "C" fn pt_list_of(x: *const PtSeq, desc: *const u8, len: usize
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tuple of ints, bools and `None`s is keyed by its slots; any
+    /// other tuple is walked. Either way equal keys share a hash.
+    #[test]
+    fn tuples_of_plain_fields_are_keyed_by_their_slots() {
+        assert!(slots_only(b"t\x02ii"));
+        assert!(slots_only(b"t\x03ibn"));
+        // The key type runs on into the value type in a dict's descriptor.
+        assert!(slots_only(b"t\x02iis"));
+        for desc in [
+            &b"t\x02if"[..],
+            b"t\x02is",
+            b"t\x01li",
+            b"t\x02i",
+            b"li",
+            b"i",
+        ] {
+            assert!(!slots_only(desc), "{desc:?}");
+        }
+        let pair = |a: i64, b: i64| {
+            let t = empty(b"t\x02ii");
+            // SAFETY: `t` is live, and takes two ints.
+            unsafe { [a, b].iter().for_each(|v| seq::pt_seq_push(t, *v as u64)) };
+            t as u64
+        };
+        let (one, same, other) = (pair(3, -4), pair(3, -4), pair(-4, 3));
+        let keyed = Keyed::of(b"t\x02ii");
+        assert!(matches!(keyed, Keyed::Slots));
+        assert_eq!(hash_of(b"t\x02ii", one), hash_of(b"t\x02ii", same));
+        assert_ne!(hash_of(b"t\x02ii", one), hash_of(b"t\x02ii", other));
+        assert!(keyed.same(b"t\x02ii", one, same));
+        assert!(!keyed.same(b"t\x02ii", one, other));
+        assert!(matches!(Keyed::of(b"t\x02if"), Keyed::Walked));
+        [one, same, other]
+            .into_iter()
+            .for_each(|t| seq::dec(b"t\x02ii", t));
+    }
+
+    #[test]
+    fn entries_are_the_slots_over_the_stride() {
+        for desc in [
+            &b"dii"[..],
+            b"dsli",
+            b"li",
+            b"lf",
+            b"t\x02is",
+            b"ei",
+            b"es",
+            b"i",
+            b"",
+        ] {
+            for slots in [0, 1, 2, 7, 8, 1000] {
+                assert_eq!(entries(desc, slots), slots / stride(desc), "{desc:?}");
+            }
+        }
+    }
+
+    /// String keys hash by their bytes alone, and distinct short keys
+    /// land in distinct low bits often enough for a small table.
+    #[test]
+    fn string_hashes_follow_the_bytes() {
+        let words: Vec<String> = (0..2000).map(|k| format!("key{k}")).collect();
+        let hashes: Vec<usize> = words.iter().map(|w| hash_bytes(w.as_bytes())).collect();
+        let again: Vec<usize> = words.iter().map(|w| hash_bytes(w.as_bytes())).collect();
+        assert_eq!(hashes, again);
+        let mut low: Vec<usize> = hashes.iter().map(|h| h & 4095).collect();
+        low.sort_unstable();
+        low.dedup();
+        // 2000 keys over 4096 slots: a uniform hash leaves about 1580 distinct.
+        assert!(low.len() > 1450, "{}", low.len());
+        // Length and trailing zero bytes both count.
+        let edge = [
+            &b""[..],
+            b"\0",
+            b"\0\0",
+            b"a",
+            b"a\0",
+            b"12345678",
+            b"12345678\0",
+            b"123456789",
+        ];
+        let mut seen: Vec<usize> = edge.iter().map(|e| hash_bytes(e)).collect();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), edge.len());
+    }
     use crate::seq::{pt_seq_dec, pt_seq_len, pt_seq_new};
 
     fn empty(desc: &'static [u8]) -> *mut PtSeq {
@@ -382,6 +682,122 @@ mod tests {
     fn shown(s: *const PtSeq) -> String {
         // SAFETY: `s` is live in every test.
         unsafe { seq::shown(s) }.expect("shallow")
+    }
+
+    #[test]
+    fn key_and_value_types_read_off_the_bytes_match_the_walk() {
+        let descs: [&'static [u8]; 12] = [
+            b"dii",
+            b"dsi",
+            b"dis",
+            b"dbf",
+            b"dfn",
+            b"dili",
+            b"dt\x02isi",
+            b"dt\x02ist\x01s",
+            b"doii",
+            b"dsoi",
+            b"ei",
+            b"et\x01s",
+        ];
+        // The walk's slice runs on to the descriptor's end; a type read
+        // off the bytes is the one byte that slice starts with.
+        let same = |read: &[u8], walked: &[u8]| match read {
+            [ty] => one_byte(*ty) && walked.first() == Some(ty),
+            _ => read == walked,
+        };
+        for desc in descs {
+            let t = empty(desc);
+            // SAFETY: `t` is live and ours.
+            unsafe {
+                assert!(same(key_desc(table(t)), slot(desc, 0)), "{desc:?}");
+                let dict = desc.first() == Some(&b'd');
+                assert!(
+                    !dict || same(value_desc(table(t)), slot(desc, 1)),
+                    "{desc:?}"
+                );
+                pt_seq_dec(t);
+            }
+        }
+    }
+
+    #[test]
+    fn counted_values_under_plain_keys_keep_their_references() {
+        let d = empty(b"dis");
+        let word = crate::str::into_ptr(crate::str::PtStr::new("word".into()));
+        let other = crate::str::into_ptr(crate::str::PtStr::new("other".into()));
+        let count = |s: *mut crate::str::PtStr| unsafe { crate::str::borrow(s) }.rc.get();
+        let mut status = 0u8;
+        // SAFETY: `d` and both strings are live; each read is released.
+        unsafe {
+            pt_dict_set(d, 7, word as u64);
+            assert_eq!(count(word), 2);
+            assert_eq!(pt_dict_get(d, 7, &mut status), word as u64);
+            assert_eq!((status, count(word)), (0, 3));
+            crate::str::pt_str_dec(word);
+            // Replacing drops the old value and counts the new one.
+            pt_dict_set(d, 7, other as u64);
+            assert_eq!((count(word), count(other)), (1, 2));
+            assert_eq!(pt_dict_get(d, 8, &mut status), 0);
+            assert_eq!(status, 1);
+            // An entry's parts are read by position, each counted.
+            assert_eq!(pt_table_entry(d, 0, 0), 7);
+            assert_eq!(pt_table_entry(d, 0, 1), other as u64);
+            assert_eq!(count(other), 3);
+            crate::str::pt_str_dec(other);
+            pt_seq_dec(d);
+            assert_eq!(count(other), 1);
+            crate::str::pt_str_dec(word);
+            crate::str::pt_str_dec(other);
+        }
+    }
+
+    #[test]
+    fn a_probe_visits_every_slot_whatever_the_hash() {
+        for slots in [1_usize, 2, 4, 64, 1024] {
+            for hash in [0, 1, 7, slots, usize::MAX, 0x9e37_79b9_7f4a_7c15] {
+                let mut probe = Probe::new(hash, slots);
+                let mut seen = vec![false; slots];
+                // The hash's bits are used up after 13 steps; a full
+                // round of the remaining walk follows.
+                for _ in 0..slots + 13 {
+                    seen[probe.at] = true;
+                    probe.step();
+                }
+                assert!(seen.iter().all(|s| *s), "{slots} slots, hash {hash:#x}");
+            }
+        }
+    }
+
+    /// Int keys that share their low bits, or all of them but the sign,
+    /// are still found, replaced and removed one by one.
+    #[test]
+    fn int_keys_alike_in_their_low_bits_stay_apart() {
+        let d = empty(b"dii");
+        let keys: Vec<u64> = (0..300_u64)
+            .map(|i| i << 20)
+            .chain((1..300_u64).map(|i| (-(i as i64) << 32) as u64))
+            .chain([0, 1, 2, u64::MAX, i64::MIN as u64, i64::MAX as u64])
+            .collect();
+        let mut status = 0_u8;
+        // SAFETY: `d` is a live dict of ints throughout.
+        unsafe {
+            for (n, k) in keys.iter().enumerate() {
+                pt_dict_set(d, *k, n as u64);
+            }
+            // `0` is stored twice: its second value replaced the first.
+            assert_eq!(pt_seq_len(d), keys.len() as i64 - 1);
+            for (n, k) in keys.iter().enumerate().skip(1) {
+                assert_eq!(pt_table_contains(d, *k), 1);
+                assert_eq!((pt_dict_get(d, *k, &mut status), status), (n as u64, 0));
+            }
+            assert_eq!(pt_table_contains(d, 3 << 19), 0);
+            assert_eq!((pt_dict_get(d, 5, &mut status), status), (0, 1));
+            pt_table_remove(d, 7 << 20);
+            assert_eq!(pt_table_contains(d, 7 << 20), 0);
+            assert_eq!(pt_table_contains(d, 8 << 20), 1);
+            pt_seq_dec(d);
+        }
     }
 
     /// Keys and values stored into a marked dict or set are marked.

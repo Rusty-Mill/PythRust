@@ -73,6 +73,18 @@ pub fn count(s: &str, sub: &str) -> usize {
     if sub.is_empty() {
         return s.chars().count() + 1;
     }
+    // One ASCII character is one byte, which is no part of any longer
+    // character: its matches are counted a byte at a time.
+    if let &[byte] = sub.as_bytes() {
+        // Summed in short runs whose totals fit a byte, which the
+        // compiler turns into wide compares.
+        let run = |part: &[u8]| part.iter().map(|b| u8::from(*b == byte)).sum::<u8>();
+        return s
+            .as_bytes()
+            .chunks(255)
+            .map(|part| usize::from(run(part)))
+            .sum();
+    }
     s.matches(sub).count()
 }
 
@@ -193,13 +205,12 @@ pub fn pad(s: &str, width: i64, fill: char, align: Align) -> Option<String> {
         Align::Right => gap,
         Align::Center => gap / 2 + (gap & (width as usize) & 1),
     };
-    let fill = |n: usize| std::iter::repeat_n(fill, n);
-    Some(
-        fill(left)
-            .chain(s.chars())
-            .chain(fill(gap - left))
-            .collect(),
-    )
+    // Written once, into a buffer of the result's size.
+    let mut out = String::with_capacity(s.len() + gap * fill.len_utf8());
+    out.extend(std::iter::repeat_n(fill, left));
+    out.push_str(s);
+    out.extend(std::iter::repeat_n(fill, gap - left));
+    Some(out)
 }
 
 /// `s.zfill(width)`: zeros on the left up to `width` code points, after
@@ -215,14 +226,39 @@ pub fn zfill(s: &str, width: i64) -> Option<String> {
     let sign = s
         .strip_prefix(['+', '-'])
         .map_or("", |rest| &s[..s.len() - rest.len()]);
-    let zeros = "0".repeat(gap);
-    Some(format!("{sign}{zeros}{}", &s[sign.len()..]))
+    // Written once, into a buffer of the result's size.
+    let mut out = String::with_capacity(s.len() + gap);
+    out.push_str(sign);
+    out.extend(std::iter::repeat_n('0', gap));
+    out.push_str(&s[sign.len()..]);
+    Some(out)
 }
 
 /// `round(x, n)` of a float: `x` to `n` decimal digits (tens, hundreds
 /// for a negative `n`), correctly rounded on its exact value with ties
 /// to even, as CPython does. `None` when the result is too large for a
 /// float.
+/// The powers of ten a float holds exactly.
+const TENS: [f64; 23] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
+    1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+];
+
+/// `round(x, n)` for a few places, without writing digits: `x` to `n`
+/// places is a whole number of units ([`crate::fmt::fixed_units`], which
+/// rounds the exact value), and when both that number and `10^n` are
+/// exact floats their quotient, rounded once by the division, is the
+/// float nearest the decimal: what parsing its digits gives. `None`
+/// when either is not exact, for the digits to settle.
+fn round_places(x: f64, n: i64) -> Option<f64> {
+    let places = usize::try_from(n)
+        .ok()
+        .filter(|p| (1..TENS.len()).contains(p))?;
+    let units = crate::fmt::fixed_units(x.abs(), places)?;
+    let units = u64::try_from(units).ok().filter(|u| *u <= 1 << 53)?;
+    Some((units as f64 / TENS[places]).copysign(x))
+}
+
 pub fn round_float(x: f64, n: i64) -> Option<f64> {
     // CPython's NDIGITS_MAX and NDIGITS_MIN: beyond them `x` is already
     // exact, or rounds to a signed zero.
@@ -231,6 +267,14 @@ pub fn round_float(x: f64, n: i64) -> Option<f64> {
     }
     if n < -308 {
         return Some(0.0_f64.copysign(x));
+    }
+    // No places is the nearest whole number, ties to even, on the exact
+    // binary value: what the digits below come to, without writing them.
+    if n == 0 {
+        return Some(x.round_ties_even());
+    }
+    if let Some(r) = round_places(x, n) {
+        return Some(r);
     }
     let r = match usize::try_from(n) {
         Ok(places) => format!("{x:.places$}").parse().ok()?,
@@ -393,6 +437,84 @@ pub const CHR_SURROGATE: &str = "chr() arg is a surrogate, which a str cannot ho
 mod tests {
     use super::*;
 
+    /// With places, the quotient of exact integers is what the written
+    /// digits parse to, bit for bit, wherever it answers.
+    #[test]
+    fn rounding_to_places_matches_the_written_digits() {
+        let mut cases = vec![
+            2.675, 0.125, 1.005, 0.045, 2.5, 0.5, 1e-7, 5e-324, 1e15, 1e16, 0.285,
+        ];
+        cases.extend([
+            123456.789,
+            0.1 + 0.2,
+            99.995,
+            9.995,
+            4503599627370496.5,
+            1e22,
+            0.3,
+        ]);
+        let mut seed = 0x1234_5678_9abc_def1_u64;
+        for _ in 0..20_000 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            cases.extend([f64::from_bits(seed >> 2), (seed >> 20) as f64 / 1e6]);
+            cases.extend([(seed >> 40) as f64 / 1e3, -((seed >> 30) as f64) / 4096.0]);
+        }
+        let mut answered = 0;
+        for x in cases.into_iter().filter(|x| x.is_finite()) {
+            for places in [1_usize, 2, 3, 6, 10, 15, 22] {
+                let Some(direct) = round_places(x, places as i64) else {
+                    continue;
+                };
+                answered += 1;
+                let written: f64 = format!("{x:.places$}").parse().expect("digits");
+                assert_eq!(direct.to_bits(), written.to_bits(), "{x:?} to {places}");
+            }
+        }
+        assert!(answered > 100_000, "{answered}");
+        assert_eq!(round_places(2.675, 0), None);
+        assert_eq!(round_places(2.675, -1), None);
+        assert_eq!(round_places(2.675, 23), None);
+    }
+
+    /// With no places, rounding directly gives what the written digits
+    /// parse to, bit for bit, signed zeros included.
+    #[test]
+    fn rounding_to_no_places_matches_the_written_digits() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut cases = vec![
+            0.5,
+            1.5,
+            2.5,
+            -0.5,
+            -1.5,
+            -0.4,
+            0.49999999999999994,
+            1e300,
+            -1e300,
+        ];
+        cases.extend([
+            4503599627370496.5,
+            4503599627370497.5,
+            9007199254740993.0,
+            5e-324,
+            -2.5,
+        ]);
+        for _ in 0..20_000 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let x = f64::from_bits(seed);
+            cases.extend([x, (seed >> 40) as f64 / 2.0, -((seed >> 44) as f64) / 4.0]);
+        }
+        for x in cases.into_iter().filter(|x| x.is_finite()) {
+            let written: f64 = format!("{x:.0}").parse().expect("digits");
+            let direct = round_float(x, 0).expect("finite");
+            assert_eq!(direct.to_bits(), written.to_bits(), "{x:?}");
+        }
+    }
+
     #[test]
     fn is_space_is_cpythons_set() {
         // CPython 3.13: [c for c in range(0x110000) if chr(c).isspace()]
@@ -473,6 +595,18 @@ mod tests {
         assert_eq!(count("αβ", ""), 3);
         assert_eq!(count("", ""), 1);
         assert_eq!(count("中文中", "中"), 2);
+        assert_eq!(
+            (
+                count("a,b,,c", ","),
+                count("中a文a", "a"),
+                count("abc", "z")
+            ),
+            (3, 2, 0)
+        );
+        assert_eq!((count("", "a"), count("aaa", "a")), (0, 3));
+        // Past one run of 255 bytes, and all of them matches.
+        assert_eq!(count(&"a".repeat(1000), "a"), 1000);
+        assert_eq!(count(&"ab中".repeat(300), "b"), 300);
     }
 
     #[test]

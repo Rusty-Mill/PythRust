@@ -9,7 +9,7 @@ use cranelift_codegen::ir::{types, InstBuilder, StackSlotData, StackSlotKind, Tr
 use super::{backend, runtime, FnGen, Rt, OVERFLOW};
 use crate::diag::Result;
 use crate::exc::ExcKind;
-use crate::ir::{CmpOp, FloatOp, Operand, Ty};
+use crate::ir::{CmpOp, FloatOp, IntOp, Operand, Ty};
 use crate::span::Span;
 
 /// Marks where a message's run-time part goes.
@@ -172,6 +172,90 @@ impl FnGen<'_, '_, '_> {
     }
 }
 
+/// The other operand and the literal of a checked `+`, `-` or `*` with
+/// one int literal: `x + c`, `c + x`, `x - c`, `x * c` or `c * x`.
+pub(super) fn literal(op: IntOp, a: Operand, b: Operand) -> Option<(Operand, i64)> {
+    match (op, a, b) {
+        (_, Operand::Int(_), Operand::Int(_)) => None,
+        (IntOp::Add | IntOp::Sub | IntOp::Mul, x, Operand::Int(c))
+        | (IntOp::Add | IntOp::Mul, Operand::Int(c), x) => Some((x, c)),
+        _ => None,
+    }
+}
+
+/// The values of `x`, lowest and highest, for which `x op c` does not
+/// overflow an `i64`; `op` is `+`, `-` or `*`.
+fn in_range(op: IntOp, c: i64) -> (i64, i64) {
+    let (min, max) = (i64::MIN, i64::MAX);
+    match (op, c) {
+        (IntOp::Add, 0..) => (min, max - c),
+        (IntOp::Add, _) => (min - c, max),
+        // `max + c` is -1 for `c == min`: only a negative `x` fits.
+        (IntOp::Sub, 0..) => (min + c, max),
+        (IntOp::Sub, _) => (min, max + c),
+        (_, 0) => (min, max),
+        // `min / -1` overflows; only `min` itself does not negate.
+        (_, -1) => (min + 1, max),
+        // Truncating division rounds each bound toward the range.
+        (_, 1..) => (min / c, max / c),
+        _ => (max / c, min / c),
+    }
+}
+
+impl FnGen<'_, '_, '_> {
+    /// `x op c` for `+`, `-` or `*` and an int literal `c`, checked as
+    /// [`FnGen::int_op`] checks it: overflow is fatal. Which `x`
+    /// overflow is known now, so the test is a comparison of `x` with
+    /// constants and the operation itself is the plain wrapping one,
+    /// instead of a flag read back from the operation.
+    pub(super) fn int_literal_op(
+        &mut self,
+        op: IntOp,
+        x: Operand,
+        c: i64,
+        span: Span,
+    ) -> Result<Value> {
+        let x = self.operand(x);
+        let (lo, hi) = in_range(op, c);
+        let overflow = match (lo, hi) {
+            (i64::MIN, i64::MAX) => None,
+            (i64::MIN, _) => Some(self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, x, hi)),
+            (_, i64::MAX) => Some(self.b.ins().icmp_imm_s(IntCC::SignedLessThan, x, lo)),
+            _ => {
+                // `lo <= x <= hi` as one unsigned test of `x - lo`.
+                let width = self.b.ins().iconst(types::I64, hi.wrapping_sub(lo));
+                let from_lo = self.b.ins().iadd_imm_s(x, lo.wrapping_neg());
+                let out = self
+                    .b
+                    .ins()
+                    .icmp(IntCC::UnsignedGreaterThan, from_lo, width);
+                Some(out)
+            }
+        };
+        if let Some(overflow) = overflow {
+            self.fail_if(overflow, span, OVERFLOW)?;
+        }
+        // `x * 3`, `* 5` and `* 9` as `x + (x << k)`: one address
+        // computation where a multiply takes three cycles.
+        if let (IntOp::Mul, 3 | 5 | 9) = (op, c) {
+            let scaled = self
+                .b
+                .ins()
+                .ishl_imm_s(x, i64::from((c - 1).trailing_zeros()));
+            return Ok(self.b.ins().iadd(x, scaled));
+        }
+        let c = match op {
+            IntOp::Sub => c.wrapping_neg(),
+            _ => c,
+        };
+        let c = self.b.ins().iconst(types::I64, c);
+        Ok(match op {
+            IntOp::Mul => self.b.ins().imul(x, c),
+            _ => self.b.ins().iadd(x, c),
+        })
+    }
+}
+
 /// Python's float comparisons: false with a NaN, but for `!=`.
 pub(super) fn float_cc(op: CmpOp) -> FloatCC {
     match op {
@@ -181,5 +265,58 @@ pub(super) fn float_cc(op: CmpOp) -> FloatCC {
         CmpOp::Le => FloatCC::LessThanOrEqual,
         CmpOp::Gt => FloatCC::GreaterThan,
         CmpOp::Ge => FloatCC::GreaterThanOrEqual,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The range test agrees with checked arithmetic at every boundary.
+    #[test]
+    fn the_literal_range_is_exactly_where_checked_arithmetic_succeeds() {
+        let edges = [
+            i64::MIN,
+            i64::MIN + 1,
+            -3,
+            -2,
+            -1,
+            0,
+            1,
+            2,
+            3,
+            i64::MAX - 1,
+            i64::MAX,
+        ];
+        let near = |v: i64| [v.wrapping_sub(1), v, v.wrapping_add(1)];
+        let ops = [IntOp::Add, IntOp::Sub, IntOp::Mul];
+        for (op, c) in ops.into_iter().flat_map(|op| edges.map(|c| (op, c))) {
+            let (lo, hi) = in_range(op, c);
+            let quotients = [i64::MAX.checked_div(c), i64::MIN.checked_div(c)];
+            let xs = edges
+                .into_iter()
+                .chain(near(lo))
+                .chain(near(hi))
+                .chain(quotients.into_iter().flatten().flat_map(near));
+            for x in xs {
+                let checked = match op {
+                    IntOp::Add => x.checked_add(c),
+                    IntOp::Sub => x.checked_sub(c),
+                    _ => x.checked_mul(c),
+                };
+                assert_eq!((lo..=hi).contains(&x), checked.is_some(), "{x} {op:?} {c}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_literal_is_taken_from_either_side_but_not_subtracted_from() {
+        let (x, c) = (Operand::Local(crate::ir::LocalId(0)), Operand::Int(7));
+        assert_eq!(literal(IntOp::Add, c, x), Some((x, 7)));
+        assert_eq!(literal(IntOp::Mul, x, c), Some((x, 7)));
+        assert_eq!(literal(IntOp::Sub, x, c), Some((x, 7)));
+        assert_eq!(literal(IntOp::Sub, c, x), None);
+        assert_eq!(literal(IntOp::FloorDiv, x, c), None);
+        assert_eq!(literal(IntOp::Add, c, c), None);
     }
 }

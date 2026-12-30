@@ -30,15 +30,48 @@ impl FnGen<'_, '_, '_> {
             }
             return Ok(s);
         }
-        let push = match ty {
-            Ty::Set(_) => Rt::SetAdd,
-            _ => Rt::SeqPush,
+        let fields = match ty {
+            Ty::Tuple(_) => ir::parts(self.types, ty),
+            _ => Vec::new(),
         };
-        for item in items {
+        for (k, item) in items.iter().enumerate() {
+            let push = match ty {
+                Ty::Set(_) => Rt::SetAdd,
+                _ => self.push_of(ty, k),
+            };
             let v = self.slot(*item);
-            self.call_rt(push, &[s, v]);
+            // A tuple's counted field is pushed by its own type.
+            match fields.get(k) {
+                Some(field) if matches!(push, Rt::SeqPush) => {
+                    let (desc, len) = self.descriptor(*field)?;
+                    self.call_rt(Rt::FieldPush, &[s, v, desc, len]);
+                }
+                _ => _ = self.call_rt(push, &[s, v]),
+            }
         }
         Ok(s)
+    }
+
+    /// The runtime's push for slot `k` of a sequence of type `ty`: the
+    /// plain one where the slot holds a number, a bool or `None`, which
+    /// the runtime neither counts nor marks.
+    pub(super) fn push_of(&self, ty: Ty, k: usize) -> Rt {
+        match self.plain_slot(ty, k) {
+            true => Rt::SeqPushPlain,
+            false => Rt::SeqPush,
+        }
+    }
+
+    /// Whether slot `k` of a list, tuple, record or object of type `ty`
+    /// holds a number, a bool or `None`.
+    pub(super) fn plain_slot(&self, ty: Ty, k: usize) -> bool {
+        let parts = ir::parts(self.types, ty);
+        let slot = match ty {
+            Ty::List(_) => parts.first(),
+            Ty::Tuple(_) | Ty::Record(_) | Ty::Obj(_) => parts.get(k),
+            _ => None,
+        };
+        matches!(slot, Some(Ty::Int | Ty::Float | Ty::Bool | Ty::None))
     }
 
     /// A new object of type `ty`: its slots null until `__init__` stores
@@ -116,10 +149,9 @@ impl FnGen<'_, '_, '_> {
     ) -> Result<Value> {
         // Only ordinary accesses to the monomorphic list[int] type select
         // the typed entry. Holds and every other descriptor keep their path.
-        let get = if matches!(get, Rt::SeqGet) && self.int_list(s) {
-            Rt::IntListGet
-        } else {
-            get
+        let get = match self.typed_list(s) {
+            Some((typed, _)) if matches!(get, Rt::SeqGet) => typed,
+            _ => get,
         };
         let (s, i) = (self.operand(s), self.operand(i));
         let (v, status) = self.with_status(get, &[s, i])?;
@@ -129,9 +161,26 @@ impl FnGen<'_, '_, '_> {
 
     /// Field `k` of tuple `t`, into `dest`. Lowering checked the range.
     pub(super) fn field(&mut self, t: Operand, k: usize, dest: LocalId) -> Result<Value> {
+        let owner = self.func.ty(t);
+        let plain = self.plain_slot(owner, k);
+        // A tuple's, record's or object's field has a type of its own to
+        // name; a range's or a box's slot is read by its owner's.
+        let own = match owner {
+            Ty::Tuple(_) | Ty::Record(_) | Ty::Obj(_) => {
+                ir::parts(self.types, owner).get(k).copied()
+            }
+            _ => None,
+        };
         let t = self.operand(t);
-        let k = self.b.ins().iconst(types::I64, k as i64);
-        let (v, _) = self.with_status(Rt::SeqGet, &[t, k])?;
+        let at = self.b.ins().iconst(types::I64, k as i64);
+        let v = match (plain, own) {
+            (true, _) => self.call_rt_value(Rt::SeqGetPlain, &[t, at])?,
+            (false, Some(field)) => {
+                let (desc, len) = self.descriptor(field)?;
+                self.call_rt_value(Rt::FieldGet, &[t, at, desc, len])?
+            }
+            (false, None) => self.with_status(Rt::SeqGet, &[t, at])?.0,
+        };
         Ok(self.unslot(v, self.func.locals[dest.0]))
     }
 
@@ -171,22 +220,27 @@ impl FnGen<'_, '_, '_> {
         span: Span,
     ) -> Result<()> {
         let (s, i, v) = (self.operand(list), self.operand(index), self.slot(value));
-        let set = if self.int_list(list) {
-            Rt::IntListSet
-        } else {
-            Rt::ListSet
-        };
+        let set = self.typed_list(list).map_or(Rt::ListSet, |(_, set)| set);
         let status = self.call_rt_value(set, &[s, i, v])?;
         self.raise_on(status, ExcKind::Index, LIST_STORE, span)
     }
 
-    /// The lowered type, never an annotation or result-type guess, proves
-    /// that every slot is an integer with no owned/reachable heap value.
-    fn int_list(&self, op: Operand) -> bool {
+    /// The typed read and write of list `op`, when the lowered type,
+    /// never an annotation or result-type guess, proves that every slot
+    /// is a number or a bool with no owned/reachable heap value: the
+    /// integer entries for `list[int]`, the plain ones for `list[float]`
+    /// and `list[bool]`.
+    fn typed_list(&self, op: Operand) -> Option<(Rt, Rt)> {
         let Ty::List(id) = self.func.ty(op) else {
-            return false;
+            return None;
         };
-        matches!(self.types.get(id.0), Some(Compound::List(Ty::Int)))
+        match self.types.get(id.0) {
+            Some(Compound::List(Ty::Int)) => Some((Rt::IntListGet, Rt::IntListSet)),
+            Some(Compound::List(Ty::Float | Ty::Bool)) => {
+                Some((Rt::PlainListGet, Rt::PlainListSet))
+            }
+            _ => None,
+        }
     }
 
     /// Raises `kind` holding `message` when a runtime call's status is 1.

@@ -11,7 +11,10 @@
 
 #![allow(unsafe_code)] // The C ABI below; the logic above it is safe.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering::{AcqRel, Acquire};
 
 use crate::text;
 
@@ -21,7 +24,102 @@ use crate::text;
 pub struct PtStr {
     pub(crate) rc: crate::sync::Count,
     chars: usize,
-    text: Box<str>,
+    text: Text,
+}
+
+/// The most bytes of text a string keeps inside its own object.
+const INLINE: usize = 22;
+
+/// A string's UTF-8 text. Short text sits in the object itself, so a
+/// short string is one allocation, not an object and a buffer.
+#[derive(Debug)]
+enum Text {
+    /// The first `len` of `bytes`, always whole UTF-8 text.
+    Inline {
+        len: u8,
+        bytes: [u8; INLINE],
+    },
+    Heap(Box<str>),
+    /// A literal's text, in the program's read-only data. Its object is
+    /// the one every use of the literal shares ([`pt_static_str`]): never
+    /// freed, and its references are not counted.
+    Literal(&'static str),
+}
+
+impl Text {
+    /// `parts` joined in order; `len` is the sum of their byte lengths.
+    fn join(parts: &[&str], len: usize) -> Text {
+        if len > INLINE {
+            let mut text = String::with_capacity(len);
+            parts.iter().for_each(|part| text.push_str(part));
+            return Text::Heap(text.into_boxed_str());
+        }
+        Text::inline(parts.iter().map(|part| part.as_bytes()))
+    }
+
+    /// The texts `parts` joined in order; `len` is the sum of their byte
+    /// lengths. Short texts are joined as bytes, which stay whole UTF-8,
+    /// so neither a part nor the result is checked again.
+    fn joined(parts: &[&Text], len: usize) -> Text {
+        if len > INLINE {
+            let mut text = String::with_capacity(len);
+            parts.iter().for_each(|part| text.push_str(part.as_str()));
+            return Text::Heap(text.into_boxed_str());
+        }
+        Text::inline(parts.iter().map(|part| part.as_bytes()))
+    }
+
+    /// Whole UTF-8 texts of at most `INLINE` bytes together, in order.
+    fn inline<'a>(parts: impl Iterator<Item = &'a [u8]>) -> Text {
+        let mut bytes = [0; INLINE];
+        let mut at = 0;
+        for part in parts {
+            bytes[at..at + part.len()].copy_from_slice(part);
+            at += part.len();
+        }
+        // `at` is `len`, at most `INLINE`, so it fits a byte.
+        Text::Inline {
+            len: at as u8,
+            bytes,
+        }
+    }
+
+    /// `text`, kept in its buffer unless it is short enough to sit inline.
+    fn owned(text: String) -> Text {
+        if text.len() > INLINE {
+            return Text::Heap(text.into_boxed_str());
+        }
+        Text::join(&[&text], text.len())
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Text::Inline { len, .. } => usize::from(*len),
+            Text::Heap(text) => text.len(),
+            Text::Literal(text) => text.len(),
+        }
+    }
+
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Text::Inline { len, bytes } => &bytes[..usize::from(*len)],
+            Text::Heap(text) => text.as_bytes(),
+            Text::Literal(text) => text.as_bytes(),
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        match self {
+            Text::Heap(text) => text,
+            Text::Literal(text) => text,
+            // Inline bytes are only ever copied from whole `str`s. Keep the
+            // proof local, without unchecked UTF-8.
+            Text::Inline { len, bytes } => match std::str::from_utf8(&bytes[..usize::from(*len)]) {
+                Ok(text) => text,
+                Err(_) => unreachable!("inline text is copied from `str`s"),
+            },
+        }
+    }
 }
 
 impl PtStr {
@@ -30,12 +128,58 @@ impl PtStr {
         PtStr {
             rc: crate::sync::Count::new(),
             chars,
-            text,
+            text: Text::owned(text.into_string()),
+        }
+    }
+
+    /// A string holding a copy of `text`: one allocation when it is short.
+    pub(crate) fn copied(text: &str) -> PtStr {
+        PtStr {
+            rc: crate::sync::Count::new(),
+            chars: text.chars().count(),
+            text: Text::join(&[text], text.len()),
         }
     }
 
     pub(crate) fn text(&self) -> &str {
-        &self.text
+        self.text.as_str()
+    }
+
+    /// `self` in upper or lower case when it is short ASCII text, whose
+    /// case changes byte by byte and stays inline; `None` for any other.
+    fn ascii_case(&self, upper: bool) -> Option<PtStr> {
+        let source = self.bytes();
+        if !self.is_ascii() || source.len() > INLINE {
+            return None;
+        }
+        let mut bytes = [0; INLINE];
+        let cased = &mut bytes[..source.len()];
+        cased.copy_from_slice(source);
+        match upper {
+            true => cased.make_ascii_uppercase(),
+            false => cased.make_ascii_lowercase(),
+        }
+        Some(PtStr {
+            rc: crate::sync::Count::new(),
+            chars: self.chars,
+            // At most `INLINE` bytes, so the length fits a byte.
+            text: Text::Inline {
+                len: source.len() as u8,
+                bytes,
+            },
+        })
+    }
+
+    /// The text's UTF-8 bytes: what equality and hashing read, without
+    /// the check [`Self::text`] makes of a short string each time.
+    pub(crate) fn bytes(&self) -> &[u8] {
+        self.text.as_bytes()
+    }
+
+    /// Whether this is a literal's shared object, whose references are
+    /// not counted.
+    fn is_literal(&self) -> bool {
+        matches!(self.text, Text::Literal(_))
     }
 
     fn is_ascii(&self) -> bool {
@@ -44,11 +188,10 @@ impl PtStr {
 }
 
 fn concat(a: &PtStr, b: &PtStr) -> PtStr {
-    let text: String = [a.text(), b.text()].concat();
     PtStr {
         rc: crate::sync::Count::new(),
         chars: a.chars + b.chars,
-        text: text.into_boxed_str(),
+        text: Text::joined(&[&a.text, &b.text], a.text.len() + b.text.len()),
     }
 }
 
@@ -64,17 +207,14 @@ fn concat3_capacity(a: usize, b: usize, c: usize) -> usize {
 }
 
 fn concat3(a: &PtStr, b: &PtStr, c: &PtStr) -> PtStr {
-    let capacity = concat3_capacity(a.text.len(), b.text.len(), c.text.len());
-    let mut text = String::with_capacity(capacity);
-    text.push_str(a.text());
-    text.push_str(b.text());
-    text.push_str(c.text());
+    let parts = [&a.text, &b.text, &c.text];
+    let capacity = concat3_capacity(parts[0].len(), parts[1].len(), parts[2].len());
     PtStr {
         rc: crate::sync::Count::new(),
         // Each char occupies at least one byte; checked total bytes bounds
         // this sum too. Live PtStr values hold valid UTF-8 and char counts.
         chars: a.chars + b.chars + c.chars,
-        text: text.into_boxed_str(),
+        text: Text::joined(&parts, capacity),
     }
 }
 
@@ -82,36 +222,44 @@ fn concat3(a: &PtStr, b: &PtStr, c: &PtStr) -> PtStr {
 /// not be allocated (Python's `MemoryError`).
 fn repeat(s: &PtStr, n: i64) -> Option<PtStr> {
     let n = usize::try_from(n).unwrap_or(0);
-    let n = if s.text.is_empty() { 0 } else { n };
-    let bytes = s.text.len().checked_mul(n)?;
+    let n = if s.text().is_empty() { 0 } else { n };
+    let bytes = s.text().len().checked_mul(n)?;
+    // A short result is built in the string itself: no buffer for it.
+    if bytes <= INLINE {
+        return Some(PtStr {
+            rc: crate::sync::Count::new(),
+            chars: s.chars * n,
+            text: Text::inline(std::iter::repeat_n(s.bytes(), n)),
+        });
+    }
     let mut out = String::new();
     out.try_reserve_exact(bytes).ok()?;
     (0..n).for_each(|_| out.push_str(s.text()));
     Some(PtStr {
         rc: crate::sync::Count::new(),
         chars: s.chars * n,
-        text: out.into_boxed_str(),
+        text: Text::owned(out),
     })
 }
 
-/// `s[i]` with Python's negative indices; `None` when out of range.
-fn index(s: &PtStr, i: i64) -> Option<PtStr> {
+/// The character `s[i]` with Python's negative indices; `None` when out
+/// of range.
+fn index(s: &PtStr, i: i64) -> Option<&str> {
     let len = i64::try_from(s.chars).ok()?;
     let i = if i < 0 { i.checked_add(len)? } else { i };
     let i = usize::try_from(i).ok().filter(|&i| i < s.chars)?;
-    let ch = match s.is_ascii() {
-        true => s.text.get(i..=i)?,
+    match s.is_ascii() {
+        true => s.text().get(i..=i),
         false => {
-            let (start, c) = s.text.char_indices().nth(i)?;
-            &s.text[start..start + c.len_utf8()]
+            let (start, c) = s.text().char_indices().nth(i)?;
+            s.text().get(start..start + c.len_utf8())
         }
-    };
-    Some(PtStr::new(ch.into()))
+    }
 }
 
 fn compare(a: &PtStr, b: &PtStr) -> i64 {
     // UTF-8 byte order is code point order, which is Python's order.
-    match a.text.as_bytes().cmp(b.text.as_bytes()) {
+    match a.bytes().cmp(b.bytes()) {
         Ordering::Less => -1,
         Ordering::Equal => 0,
         Ordering::Greater => 1,
@@ -123,9 +271,43 @@ pub(crate) fn repr(s: &str) -> String {
     text::repr(s)
 }
 
+/// The most freed string objects a thread keeps to reuse.
+const POOL_MAX: usize = 1024;
+
+thread_local! {
+    /// This thread's freed string objects, each holding no heap text, which
+    /// the next strings it makes reuse: a short string then costs no
+    /// allocation. Freed with the thread.
+    // The boxes are the point: each is an allocation kept for reuse.
+    #[allow(clippy::vec_box)]
+    static POOL: RefCell<Vec<Box<PtStr>>> = const { RefCell::new(Vec::new()) };
+}
+
 pub(crate) fn into_ptr(s: PtStr) -> *mut PtStr {
     crate::live_inc();
-    Box::into_raw(Box::new(s))
+    // No pool once the thread's locals are gone: allocate as before.
+    let boxed = match POOL.try_with(|pool| pool.borrow_mut().pop()) {
+        Ok(Some(mut reused)) => {
+            *reused = s;
+            reused
+        }
+        _ => Box::new(s),
+    };
+    Box::into_raw(boxed)
+}
+
+/// Frees a string object whose last reference is gone, keeping it for
+/// reuse when this thread's pool has room.
+fn recycle(mut dead: Box<PtStr>) {
+    // Drops a heap buffer now, so a pooled object holds only itself.
+    dead.text = Text::join(&[], 0);
+    // Without a pool (the thread is ending) or room, `dead` drops here.
+    let _ = POOL.try_with(|pool| {
+        let mut pool = pool.borrow_mut();
+        if pool.len() < POOL_MAX {
+            pool.push(dead);
+        }
+    });
 }
 
 /// Borrows a live string.
@@ -149,7 +331,56 @@ pub(crate) unsafe fn borrow<'a>(p: *const PtStr) -> &'a PtStr {
 pub unsafe extern "C" fn pt_str_new(bytes: *const u8, len: usize) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
     let bytes = unsafe { std::slice::from_raw_parts(bytes, len) };
-    into_ptr(PtStr::new(String::from_utf8_lossy(bytes).into()))
+    into_ptr(PtStr::copied(&String::from_utf8_lossy(bytes)))
+}
+
+/// The one shared string of a literal: `cell` is that literal's zeroed
+/// static word, which holds the object once made. The object is made on
+/// first use by whichever thread gets there first (a compare-and-swap
+/// decides, the loser frees its copy) and is never freed. Its references
+/// are not counted ([`pt_str_inc`] and [`pt_str_dec`] leave it alone), so
+/// once published nothing writes to it and any number of tasks may use a
+/// literal at once. It is outside the debug leak count. Its text is the
+/// program's own bytes; invalid UTF-8 is replaced, never trusted.
+///
+/// # Safety
+///
+/// `cell` points to a static, 8-aligned, zero-initialised word used only
+/// through this function; `bytes` points to `len` readable bytes that
+/// live, unchanged, as long as the program runs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_static_str(
+    cell: *const AtomicU64,
+    bytes: *const u8,
+    len: usize,
+) -> *mut PtStr {
+    // SAFETY: guaranteed by the caller.
+    let cell = unsafe { &*cell };
+    let at = cell.load(Acquire);
+    if at != 0 {
+        return at as *mut PtStr;
+    }
+    // SAFETY: guaranteed by the caller.
+    let bytes: &'static [u8] = unsafe { std::slice::from_raw_parts(bytes, len) };
+    let text: &'static str = match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        // Kept for good, as the object holding it is.
+        Err(_) => Box::leak(String::from_utf8_lossy(bytes).into_owned().into_boxed_str()),
+    };
+    let made = Box::into_raw(Box::new(PtStr {
+        rc: crate::sync::Count::new(),
+        chars: text.chars().count(),
+        text: Text::Literal(text),
+    }));
+    match cell.compare_exchange(0, made as u64, AcqRel, Acquire) {
+        Ok(_) => made,
+        Err(winner) => {
+            // SAFETY: lost the race, so `made` was never published: it
+            // is still this call's alone, from `Box::into_raw` above.
+            drop(unsafe { Box::from_raw(made) });
+            winner as *mut PtStr
+        }
+    }
 }
 
 /// Adds a reference. Null is ignored.
@@ -164,7 +395,9 @@ pub unsafe extern "C" fn pt_str_inc(s: *const PtStr) {
     }
     // SAFETY: non-null, so live by the caller's guarantee.
     let s = unsafe { borrow(s) };
-    s.rc.inc();
+    if !s.is_literal() {
+        s.rc.inc();
+    }
 }
 
 /// Drops a reference, freeing the string at zero. Null is ignored.
@@ -178,12 +411,13 @@ pub unsafe extern "C" fn pt_str_dec(s: *mut PtStr) {
         return;
     }
     // SAFETY: non-null, so live by the caller's guarantee.
-    if !unsafe { borrow(s) }.rc.dec() {
+    let live = unsafe { borrow(s) };
+    if live.is_literal() || !live.rc.dec() {
         return;
     }
     // SAFETY: the last reference: `s` came from `Box::into_raw` and no
     // other reference remains.
-    drop(unsafe { Box::from_raw(s) });
+    recycle(unsafe { Box::from_raw(s) });
     crate::live_dec();
 }
 
@@ -238,7 +472,40 @@ pub unsafe extern "C" fn pt_str_repeat(s: *const PtStr, n: i64) -> *mut PtStr {
 pub unsafe extern "C" fn pt_str_index(s: *const PtStr, i: i64) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
     let s = unsafe { borrow(s) };
-    index(s, i).map_or(std::ptr::null_mut(), into_ptr)
+    let Some(ch) = index(s, i) else {
+        return std::ptr::null_mut();
+    };
+    let shared = match ch.as_bytes() {
+        [byte] => one_char(*byte),
+        _ => None,
+    };
+    shared.unwrap_or_else(|| into_ptr(PtStr::copied(ch)))
+}
+
+/// Every ASCII character, at its own code: the text of [`one_char`]'s
+/// strings.
+static ASCII: [u8; 128] = {
+    let mut all = [0; 128];
+    let mut code = 0;
+    while code < all.len() {
+        all[code] = code as u8;
+        code += 1;
+    }
+    all
+};
+
+/// Where [`pt_static_str`] keeps each ASCII character's one string.
+static ONE_CHAR: [AtomicU64; 128] = [const { AtomicU64::new(0) }; 128];
+
+/// The one shared string of ASCII character `byte`, made on first use
+/// and never freed or counted, as a literal's is: reading a string's
+/// characters allocates nothing for them. `None` for any other byte.
+fn one_char(byte: u8) -> Option<*mut PtStr> {
+    let at = usize::from(byte);
+    let (cell, text) = (ONE_CHAR.get(at)?, ASCII.get(at..=at)?);
+    // SAFETY: `cell` is a static, zeroed word used only here, and `text`
+    // is one static byte that never changes.
+    Some(unsafe { pt_static_str(cell, text.as_ptr(), text.len()) })
 }
 
 /// `len(s)`, in chars.
@@ -274,7 +541,7 @@ pub unsafe extern "C" fn pt_str_cmp(a: *const PtStr, b: *const PtStr) -> i64 {
 pub unsafe extern "C" fn pt_str_contains(hay: *const PtStr, needle: *const PtStr) -> u8 {
     // SAFETY: guaranteed by the caller.
     let (hay, needle) = unsafe { (borrow(hay), borrow(needle)) };
-    u8::from(hay.text.contains(needle.text()))
+    u8::from(hay.text().contains(needle.text()))
 }
 
 /// The text of `p`, or `None` for null.
@@ -330,11 +597,8 @@ pub unsafe extern "C" fn pt_str_split(
             }
         },
     };
-    let items = parts
-        .into_iter()
-        .map(|p| into_ptr(PtStr::new(p.into())) as u64)
-        .collect();
-    crate::seq::new_seq(desc, items)
+    let items = parts.into_iter().map(|p| into_ptr(PtStr::copied(p)) as u64);
+    crate::seq::collected(desc, items)
 }
 
 /// `s.strip(chars)`, `lstrip` or `rstrip` (`side` 0, 1 or 2): a new
@@ -356,7 +620,7 @@ pub unsafe extern "C" fn pt_str_strip(
         2 => text::Side::Right,
         _ => text::Side::Both,
     };
-    into_ptr(PtStr::new(text::strip(s, chars, side).into()))
+    into_ptr(PtStr::copied(text::strip(s, chars, side)))
 }
 
 /// `s.replace(old, new)`: a new string.
@@ -371,8 +635,55 @@ pub unsafe extern "C" fn pt_str_replace(
     new: *const PtStr,
 ) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
-    let (s, old, new) = unsafe { (borrow(s).text(), borrow(old).text(), borrow(new).text()) };
-    into_ptr(PtStr::new(text::replace(s, old, new).into()))
+    let (from, old, new) = unsafe { (borrow(s), borrow(old), borrow(new)) };
+    match replaced(from, old, new) {
+        Replaced::Unchanged => {
+            // SAFETY: `s` is live; the result is one more reference to it.
+            unsafe { pt_str_inc(s) };
+            s.cast_mut()
+        }
+        Replaced::Made(made) => into_ptr(made),
+        Replaced::Other => into_ptr(PtStr::new(
+            text::replace(from.text(), old.text(), new.text()).into(),
+        )),
+    }
+}
+
+/// What [`replaced`] made of a `replace`.
+enum Replaced {
+    /// Nothing to replace: the result is the string itself, which never
+    /// changes, as CPython gives it.
+    Unchanged,
+    Made(PtStr),
+    /// An empty `old`, which [`text::replace`] puts around every code
+    /// point.
+    Other,
+}
+
+/// `s.replace(old, new)` for a non-empty `old`, built in one buffer of
+/// the result's size, its length in characters known from the parts'.
+fn replaced(s: &PtStr, old: &PtStr, new: &PtStr) -> Replaced {
+    let (text, from, to) = (s.text(), old.text(), new.text());
+    if from.is_empty() {
+        return Replaced::Other;
+    }
+    let found = text.matches(from).count();
+    if found == 0 {
+        return Replaced::Unchanged;
+    }
+    let len = text.len() - found * from.len() + found * to.len();
+    let mut out = String::with_capacity(len);
+    for (k, kept) in text.split(from).enumerate() {
+        if k > 0 {
+            out.push_str(to);
+        }
+        out.push_str(kept);
+    }
+    Replaced::Made(PtStr {
+        rc: crate::sync::Count::new(),
+        chars: s.chars - found * old.chars + found * new.chars,
+        text: Text::owned(out),
+    })
 }
 
 /// `s.startswith(affix)` (`end` 0) or `s.endswith(affix)`: 1 or 0.
@@ -383,7 +694,9 @@ pub unsafe extern "C" fn pt_str_replace(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pt_str_affix(s: *const PtStr, affix: *const PtStr, end: u8) -> u8 {
     // SAFETY: guaranteed by the caller.
-    let (s, affix) = unsafe { (borrow(s).text(), borrow(affix).text()) };
+    let (s, affix) = unsafe { (borrow(s).bytes(), borrow(affix).bytes()) };
+    // Whole UTF-8 texts: one begins or ends with the other's code points
+    // exactly when it does with its bytes.
     let found = if end == 0 {
         s.starts_with(affix)
     } else {
@@ -451,8 +764,11 @@ fn as_int(n: usize) -> i64 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pt_str_case(s: *const PtStr, upper: u8) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
-    let s = unsafe { borrow(s).text() };
-    into_ptr(PtStr::new(text::case(s, upper != 0).into()))
+    let s = unsafe { borrow(s) };
+    if let Some(cased) = s.ascii_case(upper != 0) {
+        return into_ptr(cased);
+    }
+    into_ptr(PtStr::new(text::case(s.text(), upper != 0).into()))
 }
 
 /// `ord(s)`: the code point of a one-character `s`, or, for any other
@@ -527,7 +843,7 @@ pub unsafe extern "C" fn pt_str_part(
         return std::ptr::null_mut();
     };
     let part = parts.get(usize::from(piece)).copied().unwrap_or_default();
-    into_ptr(PtStr::new(part.into()))
+    into_ptr(PtStr::copied(part))
 }
 
 /// `s.isalpha()` (`kind` 0) or `s.isdigit()` (`kind` 1): 1 or 0.
@@ -634,26 +950,63 @@ pub unsafe extern "C" fn pt_str_join(
     xs: *const crate::seq::PtSeq,
 ) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
-    let (sep, xs) = unsafe { (borrow(sep).text(), &*xs) };
+    let (sep, xs) = unsafe { (borrow(sep), &*xs) };
     let items = xs.items.borrow();
     // SAFETY: each item of a `list[str]` is a live string.
-    let parts: Vec<&str> = items
-        .iter()
-        .map(|&p| unsafe { borrow(p as *const PtStr) }.text())
-        .collect();
-    into_ptr(PtStr::new(parts.join(sep).into()))
+    let parts = || items.iter().map(|&p| unsafe { borrow(p as *const PtStr) });
+    into_ptr(join(sep, parts(), parts()))
 }
+
+/// `parts` with `sep` between them: `all` and `again` both give the
+/// parts, once to measure and once to copy. The result is built once, at
+/// its own size, inline when short; its length in characters is the
+/// sum of the parts' and the separators'.
+fn join<'a, I>(sep: &PtStr, all: I, again: I) -> PtStr
+where
+    I: Iterator<Item = &'a PtStr>,
+{
+    let (mut count, mut len, mut chars) = (0_usize, 0_usize, 0_usize);
+    for part in all {
+        count += 1;
+        len += part.text.len();
+        chars += part.chars;
+    }
+    let seps = count.saturating_sub(1);
+    let (len, chars) = (len + seps * sep.text.len(), chars + seps * sep.chars);
+    // Each part after the first follows a separator.
+    let pieces = again.enumerate().flat_map(|(k, part)| {
+        let before: &Text = if k > 0 { &sep.text } else { &EMPTY };
+        [before, &part.text]
+    });
+    let text = match len > INLINE {
+        true => {
+            let mut text = String::with_capacity(len);
+            pieces.for_each(|piece| text.push_str(piece.as_str()));
+            Text::Heap(text.into_boxed_str())
+        }
+        false => Text::inline(pieces.map(Text::as_bytes)),
+    };
+    PtStr {
+        rc: crate::sync::Count::new(),
+        chars,
+        text,
+    }
+}
+
+/// No text: what comes before the first part of a [`join`].
+const EMPTY: Text = Text::Literal("");
 
 /// `str(n)` for an int.
 #[unsafe(no_mangle)]
 pub extern "C" fn pt_str_from_int(n: i64) -> *mut PtStr {
-    let text = decimal(n);
-    // Only decimal() supplies this length: its bytes are digits and a sign.
-    let chars = text.len();
+    let mut buffer = [b'0'; 20];
+    let text = decimal_into(n, &mut buffer);
+    // Only decimal_into() supplies this text: digits and a sign, so its
+    // chars are its bytes, and its twenty bytes at most sit inline.
     into_ptr(PtStr {
         rc: crate::sync::Count::new(),
-        chars,
-        text: text.into_boxed_str(),
+        chars: text.len(),
+        text: Text::join(&[text], text.len()),
     })
 }
 
@@ -661,9 +1014,15 @@ pub extern "C" fn pt_str_from_int(n: i64) -> *mut PtStr {
 /// not reallocate. `to_string` then `into` would shrink by `realloc`, which in glibc takes its arena's
 /// lock where `malloc` and `free` mostly do not; tasks building strings
 /// at once wait on it (M6c step 4c, `docs/benchmarks.md`).
+#[cfg(test)]
 fn decimal(n: i64) -> String {
-    // Twenty bytes cover the sign and all nineteen digits of i64::MIN.
     let mut buffer = [b'0'; 20];
+    decimal_into(n, &mut buffer).to_owned()
+}
+
+/// `n` in decimal, written at the end of `buffer`: twenty bytes cover the
+/// sign and all nineteen digits of `i64::MIN`.
+fn decimal_into(n: i64, buffer: &mut [u8; 20]) -> &str {
     let mut start = buffer.len();
     let mut magnitude = n.unsigned_abs();
     loop {
@@ -679,24 +1038,23 @@ fn decimal(n: i64) -> String {
         buffer[start] = b'-';
     }
     // All written bytes are ASCII. Keep the proof local, without unchecked UTF-8.
-    let text = match std::str::from_utf8(&buffer[start..]) {
+    match std::str::from_utf8(&buffer[start..]) {
         Ok(text) => text,
         Err(_) => unreachable!("decimal digits and sign are ASCII"),
-    };
-    text.to_owned()
+    }
 }
 
 /// `str(b)` for a bool: any nonzero byte is true.
 #[unsafe(no_mangle)]
 pub extern "C" fn pt_str_from_bool(b: u8) -> *mut PtStr {
     let text = if b != 0 { "True" } else { "False" };
-    into_ptr(PtStr::new(text.into()))
+    into_ptr(PtStr::copied(text))
 }
 
 /// `str(None)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn pt_str_none() -> *mut PtStr {
-    into_ptr(PtStr::new("None".into()))
+    into_ptr(PtStr::copied("None"))
 }
 
 /// `repr(s)`, a new string.
@@ -715,7 +1073,9 @@ pub unsafe extern "C" fn pt_str_repr(s: *const PtStr) -> *mut PtStr {
 /// time for the value's type, so a refusal is a bug in generated code.
 fn formatted(result: Result<String, String>) -> *mut PtStr {
     match result {
-        Ok(text) => into_ptr(PtStr::new(text.into())),
+        // Copied: short text sits in the string itself, and a long one
+        // is not shrunk in place.
+        Ok(text) => into_ptr(PtStr::copied(&text)),
         Err(why) => crate::internal(&format!("a format spec checked at compile time: {why}")),
     }
 }
@@ -782,6 +1142,13 @@ pub unsafe extern "C" fn pt_str_slice(
 ) -> *mut PtStr {
     // SAFETY: guaranteed by the caller, following pt_str_index.
     let s = unsafe { borrow(s) };
+    let bounds = (
+        (present & 1 != 0).then_some(start),
+        (present & 2 != 0).then_some(stop),
+    );
+    if let Some(made) = ascii_slice(s, bounds, step) {
+        return into_ptr(made);
+    }
     let chars: Vec<_> = s.text().chars().collect();
     let text: String = crate::slice::indices(
         chars.len(),
@@ -796,6 +1163,30 @@ pub unsafe extern "C" fn pt_str_slice(
     into_ptr(PtStr::new(text.into_boxed_str()))
 }
 
+/// A slice of `s` when it is ASCII, whose characters are its bytes: a
+/// step of one copies one run of them, any other gathers them, and no
+/// list of characters is built first. `None` for any other text.
+fn ascii_slice(s: &PtStr, (start, stop): (Option<i64>, Option<i64>), step: i64) -> Option<PtStr> {
+    if !s.is_ascii() {
+        return None;
+    }
+    let (text, bytes) = (s.text(), s.bytes());
+    let all = crate::slice::indices(bytes.len(), start, stop, step)
+        .into_iter()
+        .flatten();
+    let run = match (step, all.clone().next()) {
+        (1, Some(first)) => text.get(first..first + all.clone().count()),
+        _ => None,
+    };
+    Some(match run {
+        Some(run) => PtStr::copied(run),
+        None => {
+            let picked: String = all.map(|k| char::from(bytes[k])).collect();
+            PtStr::new(picked.into_boxed_str())
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -806,6 +1197,270 @@ mod tests {
 
     fn text(p: Option<PtStr>) -> Option<String> {
         p.map(|p| p.text().to_string())
+    }
+
+    #[test]
+    fn text_sits_inline_up_to_the_bound_and_on_the_heap_past_it() {
+        for len in [0, 1, INLINE - 1, INLINE, INLINE + 1, 3 * INLINE] {
+            let want = "x".repeat(len);
+            let made = s(&want);
+            assert_eq!(made.text(), want);
+            assert_eq!(made.chars, len);
+            assert_eq!(
+                matches!(made.text, Text::Inline { .. }),
+                len <= INLINE,
+                "{len}"
+            );
+            assert_eq!(PtStr::copied(&want).text(), want);
+        }
+    }
+
+    #[test]
+    fn concat_crosses_the_inline_bound_with_whole_code_points() {
+        // Ten two-byte chars, then two more: 20 bytes inline, 24 on the heap.
+        let (ten, two) = (s(&"é".repeat(10)), s("éé"));
+        let short = concat(&ten, &s("é"));
+        assert!(matches!(short.text, Text::Inline { len: 22, .. }));
+        assert_eq!((short.text(), short.chars), ("é".repeat(11).as_str(), 11));
+        let long = concat(&ten, &two);
+        assert!(matches!(long.text, Text::Heap(_)));
+        assert_eq!((long.text(), long.chars), ("é".repeat(12).as_str(), 12));
+        let three = concat3(&two, &ten, &two);
+        assert_eq!((three.text(), three.chars), ("é".repeat(14).as_str(), 14));
+        assert_eq!(repeat(&two, 5).unwrap().text(), "é".repeat(10));
+        assert_eq!(repeat(&two, 6).unwrap().text(), "é".repeat(12));
+    }
+
+    #[test]
+    fn a_freed_string_is_reused_without_its_old_text() {
+        let long = "y".repeat(4 * INLINE);
+        let first = into_ptr(s(&long));
+        // SAFETY: `first` is ours; after the dec only the pool holds it.
+        unsafe { pt_str_dec(first) };
+        let second = into_ptr(s("z"));
+        assert_eq!(second, first, "the pooled object is reused");
+        // SAFETY: `second` is a live string of ours.
+        unsafe {
+            assert_eq!((borrow(second).text(), borrow(second).chars), ("z", 1));
+            assert_eq!(borrow(second).rc.get(), 1);
+            pt_str_dec(second);
+        }
+    }
+
+    #[test]
+    fn the_pool_keeps_a_bounded_number_of_objects() {
+        let made: Vec<*mut PtStr> = (0..2 * POOL_MAX).map(|_| into_ptr(s("p"))).collect();
+        for p in made {
+            // SAFETY: each is a live string of ours, freed once.
+            unsafe { pt_str_dec(p) };
+        }
+        assert_eq!(POOL.with(|pool| pool.borrow().len()), POOL_MAX);
+    }
+
+    #[test]
+    fn a_literal_is_one_shared_object_that_outlives_its_references() {
+        static CELL: AtomicU64 = AtomicU64::new(0);
+        const TEXT: &str = "literal é";
+        // SAFETY: `CELL` is a zeroed static word used only here; `TEXT` is
+        // static UTF-8.
+        let (a, b) = unsafe {
+            (
+                pt_static_str(&CELL, TEXT.as_ptr(), TEXT.len()),
+                pt_static_str(&CELL, TEXT.as_ptr(), TEXT.len()),
+            )
+        };
+        assert_eq!(a, b);
+        // SAFETY: the object is never freed, however its references go.
+        unsafe {
+            pt_str_inc(a);
+            assert_eq!(borrow(a).rc.get(), 1, "references are not counted");
+            for _ in 0..4 {
+                pt_str_dec(a);
+            }
+            assert_eq!(borrow(a).rc.get(), 1);
+            assert_eq!(borrow(a).text(), TEXT);
+            assert_eq!(borrow(a).chars, 9);
+            assert_eq!(borrow(a).text().as_ptr(), TEXT.as_ptr(), "not copied");
+        }
+    }
+
+    #[test]
+    fn case_changes_short_ascii_inline_and_other_text_as_unicode_does() {
+        let cased = |text: &str, upper: u8| {
+            let source = into_ptr(s(text));
+            // SAFETY: `source` and the result are live and ours.
+            unsafe {
+                let made = pt_str_case(source, upper);
+                let out = (borrow(made).text().to_string(), borrow(made).chars);
+                pt_str_dec(made);
+                pt_str_dec(source);
+                out
+            }
+        };
+        assert_eq!(cased("aZ09 _é", 1), ("AZ09 _É".to_string(), 7));
+        assert_eq!(cased("aZ09 _", 1), ("AZ09 _".to_string(), 6));
+        assert_eq!(cased("aZ09 _", 0), ("az09 _".to_string(), 6));
+        assert_eq!(cased("", 1), (String::new(), 0));
+        assert_eq!(cased("ß", 1), ("SS".to_string(), 2));
+        let edge = "a".repeat(INLINE);
+        assert_eq!(cased(&edge, 1), ("A".repeat(INLINE), INLINE));
+        let long = "b".repeat(INLINE + 1);
+        assert_eq!(cased(&long, 1), ("B".repeat(INLINE + 1), INLINE + 1));
+    }
+
+    #[test]
+    fn an_ascii_character_read_from_a_string_is_shared_and_uncounted() {
+        let word = into_ptr(s("aéa\u{7f}"));
+        // SAFETY: `word` is live; a wide character's string is released.
+        unsafe {
+            let (first, last) = (pt_str_index(word, 0), pt_str_index(word, 2));
+            assert_eq!(first, last);
+            assert_eq!(borrow(first).text(), "a");
+            assert_eq!(borrow(first).chars, 1);
+            assert!(borrow(first).is_literal());
+            pt_str_dec(first);
+            pt_str_dec(last);
+            assert_eq!(borrow(first).text(), "a");
+            assert_eq!(borrow(pt_str_index(word, 3)).text(), "\u{7f}");
+            // Not ASCII: a string of its own, counted and freed.
+            let wide = pt_str_index(word, 1);
+            assert_eq!(borrow(wide).text(), "é");
+            assert!(!borrow(wide).is_literal());
+            assert_eq!(borrow(wide).rc.get(), 1);
+            pt_str_dec(wide);
+            assert!(pt_str_index(word, 4).is_null());
+            pt_str_dec(word);
+        }
+        assert!(one_char(0x80).is_none());
+        assert!(one_char(0).is_some());
+    }
+
+    #[test]
+    fn replace_and_ascii_slices_match_the_general_paths() {
+        let cases = [
+            ("the cat the", "the", "a"),
+            ("aaa", "aa", "b"),
+            ("héllo wörld", "ö", "oe"),
+            ("héllo", "l", ""),
+            ("abc", "abc", "é"),
+            ("abcabc", "bc", "a much longer replacement than before"),
+            ("", "x", "y"),
+            ("abc", "", "-"),
+            ("abc", "x", "y"),
+        ];
+        for (text, old, new) in cases {
+            let (from, o, n) = (into_ptr(s(text)), into_ptr(s(old)), into_ptr(s(new)));
+            let want = text.replace(old, new);
+            // SAFETY: all three are live; the result is released.
+            unsafe {
+                let made = pt_str_replace(from, o, n);
+                assert_eq!(borrow(made).text(), want, "{text:?} {old:?} {new:?}");
+                assert_eq!(borrow(made).chars, want.chars().count());
+                // Nothing replaced: the string itself, with one more reference.
+                assert_eq!(made == from, !old.is_empty() && !text.contains(old));
+                pt_str_dec(made);
+                assert_eq!(borrow(from).rc.get(), 1);
+                [from, o, n].into_iter().for_each(|p| pt_str_dec(p));
+            }
+        }
+        let word = "abcdefghijklmnopqrstuvwxyz0123";
+        let source = s(word);
+        let chars: Vec<char> = word.chars().collect();
+        for (start, stop, step) in [
+            (None, None, 1),
+            (Some(2), Some(5), 1),
+            (Some(5), Some(2), 1),
+            (Some(-3), None, 1),
+            (Some(0), Some(99), 1),
+            (Some(30), None, 1),
+            (None, None, -1),
+            (None, None, 7),
+            (Some(-1), Some(3), -4),
+        ] {
+            let want: String = crate::slice::indices(chars.len(), start, stop, step)
+                .into_iter()
+                .flatten()
+                .map(|k| chars[k])
+                .collect();
+            let made = ascii_slice(&source, (start, stop), step).expect("ascii");
+            assert_eq!((made.text(), made.chars), (want.as_str(), want.len()));
+        }
+        assert!(ascii_slice(&s("é"), (None, None), 1).is_none());
+    }
+
+    #[test]
+    fn join_builds_short_and_long_texts_with_their_lengths() {
+        let cases: [(&str, &[&str]); 8] = [
+            ("-", &["alpha", "beta", "12345", "delta"]),
+            ("-", &["alpha", "beta", "12345", "delta", "x"]),
+            (", ", &[]),
+            (", ", &["only"]),
+            ("", &["a", "b", "c"]),
+            ("é", &["ü", "", "ö"]),
+            ("--", &["", ""]),
+            (" ", &["a much longer part than fits inline", "é"]),
+        ];
+        for (sep, parts) in cases {
+            let want = parts.join(sep);
+            let held: Vec<PtStr> = parts.iter().map(|p| s(p)).collect();
+            let made = join(&s(sep), held.iter(), held.iter());
+            assert_eq!(made.text(), want, "{sep:?} {parts:?}");
+            assert_eq!(made.chars, want.chars().count());
+            assert_eq!(
+                matches!(made.text, Text::Inline { .. }),
+                want.len() <= INLINE
+            );
+        }
+    }
+
+    #[test]
+    fn a_literal_that_is_not_utf8_is_replaced_not_trusted() {
+        static CELL: AtomicU64 = AtomicU64::new(0);
+        static BYTES: [u8; 3] = [b'a', 0xff, b'b'];
+        // SAFETY: `CELL` is a zeroed static word used only here; `BYTES`
+        // is static.
+        let made = unsafe { pt_static_str(&CELL, BYTES.as_ptr(), BYTES.len()) };
+        // SAFETY: never freed.
+        assert_eq!(unsafe { borrow(made) }.text(), "a\u{fffd}b");
+    }
+
+    #[test]
+    fn a_literal_joins_and_compares_as_any_string() {
+        static CELL: AtomicU64 = AtomicU64::new(0);
+        const TEXT: &str = "key:";
+        // SAFETY: as above; `joined` is ours and freed here.
+        unsafe {
+            let lit = pt_static_str(&CELL, TEXT.as_ptr(), TEXT.len());
+            let joined = pt_str_concat(lit, lit);
+            assert_eq!(borrow(joined).text(), "key:key:");
+            assert_eq!(borrow(joined).chars, 8);
+            assert!(!borrow(joined).is_literal());
+            pt_str_dec(joined);
+        }
+    }
+
+    #[test]
+    fn threads_racing_for_a_literal_share_one_object() {
+        static CELL: AtomicU64 = AtomicU64::new(0);
+        const TEXT: &str = "raced";
+        let made: Vec<usize> = std::thread::scope(|scope| {
+            let racers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        // SAFETY: as above; the reference is dropped at once.
+                        unsafe {
+                            let p = pt_static_str(&CELL, TEXT.as_ptr(), TEXT.len());
+                            pt_str_dec(p);
+                            p as usize
+                        }
+                    })
+                })
+                .collect();
+            racers.into_iter().map(|r| r.join().unwrap()).collect()
+        });
+        assert!(made.iter().all(|p| *p == made[0]));
+        // SAFETY: the object is never freed.
+        assert_eq!(unsafe { borrow(made[0] as *const PtStr) }.text(), TEXT);
     }
 
     #[test]
@@ -875,19 +1530,27 @@ mod tests {
         assert_eq!(text(repeat(&s("ab"), -2)).as_deref(), Some(""));
         assert_eq!(text(repeat(&s(""), i64::MAX)).as_deref(), Some(""));
         assert!(repeat(&s("ab"), i64::MAX).is_none());
+        // Either side of what a string holds inline, and no repeats.
+        for n in [0, 1, 10, 11, 12, 40] {
+            let made = repeat(&s("ab"), n).expect("small");
+            assert_eq!(
+                (made.text(), made.chars),
+                ("ab".repeat(n as usize).as_str(), 2 * n as usize)
+            );
+        }
     }
 
     #[test]
     fn index_counts_chars_and_wraps_negatives() {
         let ascii = s("rust");
-        assert_eq!(text(index(&ascii, 0)).as_deref(), Some("r"));
-        assert_eq!(text(index(&ascii, -1)).as_deref(), Some("t"));
+        assert_eq!(index(&ascii, 0), Some("r"));
+        assert_eq!(index(&ascii, -1), Some("t"));
         assert!(index(&ascii, 4).is_none());
         assert!(index(&ascii, -5).is_none());
         assert!(index(&ascii, i64::MIN).is_none());
         let wide = s("héllo");
-        assert_eq!(text(index(&wide, 1)).as_deref(), Some("é"));
-        assert_eq!(text(index(&wide, -1)).as_deref(), Some("o"));
+        assert_eq!(index(&wide, 1), Some("é"));
+        assert_eq!(index(&wide, -1), Some("o"));
         assert!(index(&s(""), 0).is_none());
     }
 
@@ -973,7 +1636,7 @@ mod tests {
                 let wide = s("é🙂中");
                 let joined = concat(borrow(out), &wide);
                 assert_eq!(joined.chars, want.len() + 3);
-                assert_eq!(index(&joined, -1).unwrap().text(), "中");
+                assert_eq!(index(&joined, -1), Some("中"));
                 assert!(!joined.is_ascii());
                 pt_str_inc(out);
                 pt_str_dec(out);

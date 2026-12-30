@@ -68,6 +68,23 @@ impl FnBuilder<'_, '_> {
         loop_insts.for_each(|i| rename(i, t, h));
         let pooled = self.pools.iter_mut().flatten().filter(|l| **l == t);
         pooled.for_each(|l| *l = h);
+        self.len_once(h, setup, at + 2, first);
+    }
+
+    /// Takes the loop's own `len` of its hold `h`, the first statement
+    /// of its head block `head`, once: it moves to `at` in block
+    /// `setup`, after the hold starts. No statement of the loop changes
+    /// the held list, so every step would count the same items again.
+    fn len_once(&mut self, h: LocalId, setup: BlockId, at: usize, head: usize) {
+        let own = |i: &Inst| matches!(i, Inst::Assign { value: Rvalue::Len(s), .. } if *s == Operand::Local(h));
+        let Some(insts) = self.blocks.get_mut(head).map(|b| &mut b.insts) else {
+            return;
+        };
+        if head == setup.0 || !insts.first().is_some_and(own) {
+            return;
+        }
+        let len = insts.remove(0);
+        self.blocks[setup.0].insts.insert(at, len);
     }
 
     /// Whether `inst` may change a list of type `list`: it changes one

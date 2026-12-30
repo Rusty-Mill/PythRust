@@ -30,32 +30,55 @@ pub fn repr(f: f64) -> String {
         Some(m) => ("-", m),
         None => ("", mantissa),
     };
-    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    // The mantissa is "d" or "d.ddd": its digits are the first byte and
+    // what follows the point. The result is built once, in one buffer.
+    let (lead, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let mut out = String::with_capacity(sci.len() + 24);
+    out.push_str(sign);
     if (-4..16).contains(&exp) {
-        return format!("{sign}{}", positional(&digits, exp));
+        positional(&mut out, lead, frac, exp);
+        return out;
     }
-    let frac = &digits[1..];
-    let dot = if frac.is_empty() { "" } else { "." };
-    let exp_sign = if exp < 0 { '-' } else { '+' };
-    format!(
-        "{sign}{}{dot}{frac}e{exp_sign}{:02}",
-        &digits[..1],
-        exp.abs()
-    )
+    out.push_str(lead);
+    if !frac.is_empty() {
+        out.push('.');
+        out.push_str(frac);
+    }
+    out.push('e');
+    out.push(if exp < 0 { '-' } else { '+' });
+    if exp.abs() < 10 {
+        out.push('0');
+    }
+    out.push_str(&exp.abs().to_string());
+    out
 }
 
-/// Places the decimal point in `digits` (d.ddd times 10**exp).
-fn positional(digits: &str, exp: i32) -> String {
+/// Appends `lead` and `frac`, the digits of d.ddd times 10**exp, to
+/// `out` with the decimal point in its place.
+fn positional(out: &mut String, lead: &str, frac: &str, exp: i32) {
+    let zeros = |out: &mut String, n: usize| (0..n).for_each(|_| out.push('0'));
     if exp < 0 {
-        let zeros = "0".repeat((-exp - 1) as usize);
-        return format!("0.{zeros}{digits}");
+        out.push_str("0.");
+        zeros(out, (-exp - 1) as usize);
+        out.push_str(lead);
+        out.push_str(frac);
+        return;
     }
-    let point = exp as usize + 1;
-    if digits.len() <= point {
-        let zeros = "0".repeat(point - digits.len());
-        return format!("{digits}{zeros}.0");
+    // How many of `frac`'s digits come before the point.
+    let whole = exp as usize;
+    out.push_str(lead);
+    match frac.split_at_checked(whole) {
+        Some((before, after)) if !after.is_empty() => {
+            out.push_str(before);
+            out.push('.');
+            out.push_str(after);
+        }
+        _ => {
+            out.push_str(frac);
+            zeros(out, whole - frac.len());
+            out.push_str(".0");
+        }
     }
-    format!("{}.{}", &digits[..point], &digits[point..])
 }
 
 /// CPython's `float_divmod`: floor quotient and divisor-signed remainder.
@@ -145,8 +168,13 @@ pub fn pow_hint(a: i64, b: i64) -> String {
 }
 
 /// Removes `_` separators, each of which must sit between two digits, as
-/// in Python's numeric strings. `None` if one does not.
-fn strip_underscores(s: &str) -> Option<String> {
+/// in Python's numeric strings. `None` if one does not. Text without
+/// any, the usual case, is given back as it is, with nothing allocated.
+fn strip_underscores(s: &str) -> Option<std::borrow::Cow<'_, str>> {
+    use std::borrow::Cow;
+    if !s.contains('_') {
+        return Some(Cow::Borrowed(s));
+    }
     let bytes = s.as_bytes();
     let valid = bytes.iter().enumerate().all(|(i, b)| {
         *b != b'_'
@@ -154,7 +182,7 @@ fn strip_underscores(s: &str) -> Option<String> {
                 && bytes[i - 1].is_ascii_digit()
                 && bytes.get(i + 1).is_some_and(u8::is_ascii_digit))
     });
-    valid.then(|| s.replace('_', ""))
+    valid.then(|| Cow::Owned(s.replace('_', "")))
 }
 
 /// `float(s)`; `None` if `s` is not a float literal.
@@ -200,7 +228,8 @@ pub extern "C" fn pt_write_float(f: f64) {
 /// `str(f)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn pt_str_from_float(f: f64) -> *mut PtStr {
-    into_ptr(PtStr::new(repr(f).into()))
+    // Copied: short text sits in the string itself, with no buffer.
+    into_ptr(PtStr::copied(&repr(f)))
 }
 
 /// `a // b` on floats; `b` is nonzero (generated code checks).
@@ -346,6 +375,26 @@ mod tests {
             (0.0001, "0.0001"),
             (0.00001, "1e-05"),
             (-1.25e-7, "-1.25e-07"),
+            (5e-324_f64, "5e-324"),
+            (1.7976931348623157e+308_f64, "1.7976931348623157e+308"),
+            (100.0_f64, "100.0"),
+            (123.456_f64, "123.456"),
+            (0.001234_f64, "0.001234"),
+            (-2.5e-05_f64, "-2.5e-05"),
+            (1e+100_f64, "1e+100"),
+            (1e+22_f64, "1e+22"),
+            (9999000000000000.0_f64, "9999000000000000.0"),
+            (1234500000000000.0_f64, "1234500000000000.0"),
+            (12.5_f64, "12.5"),
+            (9999999999999998.0_f64, "9999999999999998.0"),
+            (0.00012345678901234567_f64, "0.00012345678901234567"),
+            (1.5e-300_f64, "1.5e-300"),
+            (-123456789012345.6_f64, "-123456789012345.6"),
+            (2.0_f64, "2.0"),
+            (0.0001_f64, "0.0001"),
+            (9.5e-05_f64, "9.5e-05"),
+            (4.35_f64, "4.35"),
+            (1234567.875_f64, "1234567.875"),
             (f64::INFINITY, "inf"),
             (f64::NEG_INFINITY, "-inf"),
             (f64::NAN, "nan"),

@@ -15,6 +15,20 @@ use super::table::Part;
 use super::{unsupported, FnBuilder, Loop};
 
 /// What a loop does with each item.
+impl<'s> Looped<'s> {
+    /// The targets of a `for` or comprehension that unpacks each item
+    /// into exactly `n` of them, as `for i, x in ...` does for two.
+    pub(super) fn unpacks(&self, n: usize) -> Option<&'s [Target]> {
+        let (Looped::For { target, .. } | Looped::Comp { target, .. }) = self else {
+            return None;
+        };
+        match &target.kind {
+            TargetKind::Tuple(targets) if targets.len() == n => Some(targets),
+            _ => None,
+        }
+    }
+}
+
 pub(super) enum Looped<'s> {
     /// A `for` statement's target, body and `else`; `takes` where it
     /// reads `map`'s results, each step taking a task's result.
@@ -661,6 +675,46 @@ impl FnBuilder<'_, '_> {
         })
     }
 
+    /// One iteration of a `for` or comprehension `l`, whose target `bind`
+    /// binds: then the body, which continues at `latch` or leaves for
+    /// `end`. Any other `l` has no target; it only continues.
+    pub(super) fn iteration_bound(
+        &mut self,
+        l: &Looped,
+        bind: impl FnOnce(&mut Self) -> Result<()>,
+        latch: BlockId,
+        end: BlockId,
+    ) -> Result<()> {
+        match l {
+            Looped::For { body, takes, .. } => {
+                if let Some(at) = takes {
+                    self.took_result(*at)?;
+                }
+                bind(self)?;
+                self.loop_body(body, latch, end)
+            }
+            Looped::Comp {
+                ifs,
+                gather,
+                rest,
+                sink,
+                takes,
+                ..
+            } => {
+                if let Some(at) = takes {
+                    self.took_result(*at)?;
+                }
+                bind(self)?;
+                self.comp_body(ifs, gather, rest, *sink, (latch, end))
+            }
+            Looped::Map { .. } | Looped::Collect { .. } | Looped::Fold { .. } => {
+                bind(self)?;
+                self.terminate(Term::Goto(latch));
+                Ok(())
+            }
+        }
+    }
+
     /// One iteration of `l`: binds the item `next` gives and runs the
     /// body, which continues at `latch` or leaves for `end`.
     pub(super) fn iteration(
@@ -671,31 +725,8 @@ impl FnBuilder<'_, '_> {
         end: BlockId,
     ) -> Result<()> {
         match l {
-            Looped::For {
-                target,
-                body,
-                takes,
-                ..
-            } => {
-                if let Some(at) = takes {
-                    self.took_result(*at)?;
-                }
-                self.bind_iteration(target, next)?;
-                self.loop_body(body, latch, end)
-            }
-            Looped::Comp {
-                target,
-                ifs,
-                gather,
-                rest,
-                sink,
-                takes,
-            } => {
-                if let Some(at) = takes {
-                    self.took_result(*at)?;
-                }
-                self.bind_iteration(target, next)?;
-                self.comp_body(ifs, gather, rest, *sink, (latch, end))
+            Looped::For { target, .. } | Looped::Comp { target, .. } => {
+                self.iteration_bound(l, |b| b.bind_iteration(target, next), latch, end)
             }
             Looped::Map { f, out, exec, span } => {
                 self.pooled_stmt(|b| {
