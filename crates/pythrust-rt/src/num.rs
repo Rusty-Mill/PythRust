@@ -256,6 +256,9 @@ pub enum ParseIntError {
 
 /// `int(s)` in base 10.
 pub fn parse_int(s: &str) -> Result<i64, ParseIntError> {
+    if let Some(n) = plain_int(s.as_bytes()) {
+        return Ok(n);
+    }
     let text = strip_underscores(s.trim()).ok_or(ParseIntError::Invalid)?;
     let digits = text.strip_prefix(['+', '-']).unwrap_or(&text);
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -263,6 +266,30 @@ pub fn parse_int(s: &str) -> Result<i64, ParseIntError> {
     }
     // Only digits and a sign remain, so the one failure left is range.
     text.parse().map_err(|_| ParseIntError::Overflow)
+}
+
+/// The int that `text` spells when it is only digits after an optional
+/// `-`, few enough that no step can overflow: what most text given to
+/// `int` is, read with no copy. `None` for anything else, including
+/// text the full reading accepts (space, `+`, underscores, more digits).
+fn plain_int(text: &[u8]) -> Option<i64> {
+    /// Eighteen nines are below `i64::MAX`.
+    const DIGITS: usize = 18;
+    let (negative, digits) = match text {
+        [b'-', rest @ ..] => (true, rest),
+        _ => (false, text),
+    };
+    if digits.is_empty() || digits.len() > DIGITS {
+        return None;
+    }
+    let mut n: i64 = 0;
+    for b in digits {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        n = n * 10 + i64::from(b - b'0');
+    }
+    Some(if negative { -n } else { n })
 }
 
 /// Writes `status` for the caller.
@@ -515,6 +542,40 @@ mod tests {
         assert_eq!(parse_float("1_000.5"), Some(1000.5));
         assert_eq!(parse_float("1__0"), None);
         assert_eq!(parse_float("x"), None);
+        // Plain digits are read directly, and as the full reading has
+        // them; anything else is left to it.
+        for text in [
+            "0",
+            "-0",
+            "7",
+            "-42",
+            "007",
+            "999999999999999999",
+            "-999999999999999999",
+        ] {
+            assert_eq!(plain_int(text.as_bytes()), text.parse().ok(), "{text}");
+            assert_eq!(parse_int(text), Ok(text.parse().unwrap()), "{text}");
+        }
+        for text in [
+            "",
+            "-",
+            "+1",
+            " 1",
+            "1 ",
+            "1_0",
+            "1.0",
+            "--1",
+            "1-",
+            "٣",
+            "1000000000000000000",
+        ] {
+            assert_eq!(plain_int(text.as_bytes()), None, "{text}");
+        }
+        assert_eq!(
+            parse_int("1000000000000000000"),
+            Ok(1_000_000_000_000_000_000)
+        );
+        assert_eq!(parse_int("-9223372036854775808"), Ok(i64::MIN));
         assert_eq!(parse_int(" -42 "), Ok(-42));
         assert_eq!(parse_int("1_000"), Ok(1000));
         assert_eq!(parse_int("4.5"), Err(ParseIntError::Invalid));
