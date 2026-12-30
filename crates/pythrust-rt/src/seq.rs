@@ -549,7 +549,9 @@ fn reuse() -> Option<Kept> {
 struct Slots {
     desc: &'static [u8],
     k: usize,
-    /// The next field's type, for a tuple, record or object.
+    /// The last field's type and all after it, for a tuple, record or
+    /// object: the next one starts where that one ends, which is found
+    /// only when a next one is asked for, so never for the last field.
     rest: &'static [u8],
 }
 
@@ -580,9 +582,11 @@ impl Iterator for Slots {
                 }
             }
             Kind::Tuple | Kind::Record | Kind::Data | Kind::Plain => {
-                let ty = self.rest;
-                self.rest = ty.get(span(ty)..).unwrap_or_default();
-                ty
+                if k > 0 {
+                    let last = self.rest;
+                    self.rest = last.get(span(last)..).unwrap_or_default();
+                }
+                self.rest
             }
             _ => slot_at(desc, k),
         };
@@ -636,8 +640,31 @@ pub(crate) fn release(
     items: impl IntoIterator<Item = u64>,
     todo: &mut Vec<u64>,
 ) {
-    for (ty, v) in Slots::new(desc).zip(items) {
-        dec_into(ty, v, todo);
+    // A tuple's, record's or object's fields are read off its bytes as
+    // they come: a number, bool or `None` owns nothing and is one byte,
+    // and a counted field's end is looked for only to reach the next.
+    // The general walk asked the sequence's kind and each field's end
+    // for every slot, which cost more than the drops themselves.
+    let [b't' | b'c' | b'm' | b'p', _, fields @ ..] = desc else {
+        for (ty, v) in Slots::new(desc).zip(items) {
+            dec_into(ty, v, todo);
+        }
+        return;
+    };
+    let mut rest = fields;
+    // The field before, when its end is still to be found.
+    let mut counted: Option<&'static [u8]> = None;
+    for v in items {
+        if let Some(before) = counted.take() {
+            rest = before.get(span(before)..).unwrap_or_default();
+        }
+        match rest.first() {
+            Some(b'i' | b'f' | b'b' | b'n') => rest = rest.get(1..).unwrap_or_default(),
+            _ => {
+                dec_into(resolve(rest), v, todo);
+                counted = Some(rest);
+            }
+        }
     }
 }
 
@@ -4873,6 +4900,73 @@ mod tests {
             pt_seq_dec(outer);
             assert_eq!(seq(inner as u64).rc.get(), 1);
             pt_seq_dec(inner);
+        }
+    }
+
+    #[test]
+    fn freeing_drops_each_counted_field_and_no_plain_one() {
+        let list = make(b"li", &[1]);
+        let text = pstr::copied_ptr("a text too long to sit in its object");
+        let (l, t) = (list as u64, text as u64);
+        // A plain field holds a value no reference could be: dropping it
+        // as one would fault. Counted fields stand first, last, between
+        // plain ones, after a nested tuple, a dict and an optional, in a
+        // record and an object (whose names follow the field types).
+        let odd = 0xdead_beef_0001;
+        let inner = |items: &[u64]| make(b"t\x02ili", items) as u64;
+        // A type, its items (made when the case runs), and how many of
+        // them are the list and the text.
+        type Case<'a> = (&'static [u8], &'a dyn Fn() -> Vec<u64>, usize, usize);
+        let cases: [Case; 9] = [
+            (b"t\x03ilif", &|| vec![odd, l, odd], 1, 0),
+            (b"t\x04liisli", &|| vec![l, odd, t, l], 2, 1),
+            (b"t\x03sbs", &|| vec![t, 1, t], 0, 2),
+            (b"t\x03t\x02ililis", &|| vec![inner(&[odd, l]), l, t], 2, 1),
+            (
+                b"t\x03diilis",
+                &|| vec![make(b"dii", &[]) as u64, l, t],
+                1,
+                1,
+            ),
+            (b"t\x04olinolis", &|| vec![0, 0, l, t], 1, 1),
+            (b"t\x03oliii", &|| vec![l, odd, odd], 1, 0),
+            (b"c\x03lisi\x01P\x01z\x01y\x01x", &|| vec![l, t, odd], 1, 1),
+            (
+                b"p\x03ilis\x01P\x01z\x01y\x01x\x00\x00",
+                &|| vec![odd, l, t],
+                1,
+                1,
+            ),
+        ];
+        for (desc, items, lists, texts) in cases {
+            // Made here, so each case holds only its own references.
+            let items = items();
+            let whole = make(desc, &items);
+            // SAFETY: every sequence and string here is live and ours.
+            unsafe {
+                // The nested ones are the whole's alone from here.
+                let nested = items.iter().zip(Slots::new(desc));
+                nested.for_each(|(v, ty)| {
+                    if matches!(kind(ty), Kind::Tuple | Kind::Dict) {
+                        pt_seq_dec(*v as *mut PtSeq);
+                    }
+                });
+                let held = |n: usize| 1 + n;
+                let (lists, texts) = (held(lists), held(texts));
+                assert_eq!(seq(l).rc.get(), lists, "{desc:?}");
+                assert_eq!(pstr::borrow(text).rc.get(), texts, "{desc:?}");
+                pt_seq_dec(whole);
+                assert_eq!(
+                    (seq(l).rc.get(), pstr::borrow(text).rc.get()),
+                    (1, 1),
+                    "{desc:?}"
+                );
+            }
+        }
+        // SAFETY: the last references.
+        unsafe {
+            pt_seq_dec(list);
+            pstr::pt_str_dec(text);
         }
     }
 
