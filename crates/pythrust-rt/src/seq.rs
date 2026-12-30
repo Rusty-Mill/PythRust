@@ -3309,7 +3309,7 @@ mod tests {
 
     #[test]
     fn flat_sequences_compare_as_the_walk_compares_them() {
-        let word = |w: &str| pstr::into_ptr(PtStr::copied(w)) as u64;
+        let word = |w: &str| pstr::copied_ptr(w) as u64;
         let f = |x: f64| x.to_bits();
         let (w1, w2, w3) = (word("pear"), word("pear"), word("peas"));
         // Each row: a type and sequences of it, compared every way round.
@@ -3466,7 +3466,7 @@ mod tests {
 
     #[test]
     fn flat_sequences_are_shown_as_the_walk_shows_them() {
-        let word = |w: &str| pstr::into_ptr(PtStr::copied(w)) as u64;
+        let word = |w: &str| pstr::copied_ptr(w) as u64;
         let f = |x: f64| x.to_bits();
         let texts = [word("a'b"), word(""), word("é\n")];
         let cases: Vec<(&'static [u8], Vec<u64>)> = vec![
@@ -3500,7 +3500,7 @@ mod tests {
 
     #[test]
     fn a_string_is_found_in_a_list_by_its_text() {
-        let word = |w: &str| pstr::into_ptr(PtStr::copied(w)) as u64;
+        let word = |w: &str| pstr::copied_ptr(w) as u64;
         let held = [
             word("pear"),
             word(""),
@@ -3572,10 +3572,7 @@ mod tests {
                 format!("{}{tail}", all[(v >> 8) as usize % all.len()])
             })
             .collect();
-        let made: Vec<u64> = words
-            .iter()
-            .map(|w| pstr::into_ptr(PtStr::copied(w)) as u64)
-            .collect();
+        let made: Vec<u64> = words.iter().map(|w| pstr::copied_ptr(w) as u64).collect();
         for reverse in [false, true] {
             let mut want = made.clone();
             // SAFETY: `made` holds live strings.

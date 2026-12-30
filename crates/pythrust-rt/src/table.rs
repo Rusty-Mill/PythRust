@@ -659,7 +659,7 @@ mod tests {
         assert!(matches!(Keyed::of(b"t\x02sili"), Keyed::Leaves));
         let key = |text: &str, n: i64, flag: u64| {
             let t = empty(DESC);
-            let word = crate::str::into_ptr(crate::str::PtStr::copied(text)) as u64;
+            let word = crate::str::copied_ptr(text) as u64;
             // SAFETY: `t` is live and takes these three; the push counts
             // the string, so this reference to it is given up.
             unsafe {

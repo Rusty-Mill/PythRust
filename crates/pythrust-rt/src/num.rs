@@ -10,7 +10,7 @@
 
 #![allow(unsafe_code)] // The status out-pointers below; the logic is safe.
 
-use crate::str::{into_ptr, PtStr};
+use crate::str::{copied_ptr, into_ptr, PtStr};
 
 /// Python's `repr` of a float: shortest round-trip digits, positional
 /// for exponents in `-4..16`, scientific otherwise.
@@ -312,7 +312,7 @@ pub extern "C" fn pt_write_float(f: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn pt_str_from_float(f: f64) -> *mut PtStr {
     // Copied: short text sits in the string itself, with no buffer.
-    into_ptr(PtStr::copied(shown(f).as_str()))
+    copied_ptr(shown(f).as_str())
 }
 
 /// `a // b` on floats; `b` is nonzero (generated code checks).
