@@ -190,8 +190,20 @@ impl<T> Slot<T> {
         self.state.fetch_or(MARK, Ordering::Relaxed);
     }
 
-    pub(crate) fn into_inner(self) -> T {
-        self.value.into_inner()
+    /// The value of a slot that is fresh again: unmarked and unborrowed,
+    /// as [`Slot::new`] makes one, with its value where it was. For an
+    /// object given out a second time, through the one reference to it,
+    /// so nothing else can hold a borrow.
+    #[inline]
+    pub(crate) fn renew(&mut self) -> &mut T {
+        *self.state.get_mut() = 0;
+        self.value.get_mut()
+    }
+
+    /// The value, through the one reference to its slot.
+    #[inline]
+    pub(crate) fn get_mut(&mut self) -> &mut T {
+        self.value.get_mut()
     }
 
     /// Takes a read borrow that outlives this call, as a `for` loop's
@@ -535,13 +547,26 @@ mod tests {
     }
 
     #[test]
+    fn a_renewed_slot_is_unmarked_and_keeps_its_value() {
+        let mut s = Slot::new(vec![1, 2]);
+        s.mark();
+        s.hold();
+        assert!(s.is_marked() && !s.is_free());
+        s.renew().push(3);
+        assert!(!s.is_marked() && s.is_free());
+        assert_eq!(*s.borrow(), vec![1, 2, 3]);
+        s.get_mut().clear();
+        assert!(s.borrow().is_empty() && s.is_free());
+    }
+
+    #[test]
     fn a_slot_admits_many_readers_on_one_thread() {
         let s = Slot::new(vec![1, 2]);
         let (a, b) = (s.borrow(), s.borrow());
         assert_eq!(a.len() + b.len(), 4);
         drop((a, b));
         s.borrow_mut().push(3);
-        assert_eq!(s.into_inner(), vec![1, 2, 3]);
+        assert_eq!(*s.borrow(), vec![1, 2, 3]);
     }
 
     #[test]
@@ -569,7 +594,7 @@ mod tests {
             ),
             (Some((0, 11)), Some(20), Some((1, 21)))
         );
-        assert_eq!(s.into_inner(), vec![11, 21, 30]);
+        assert_eq!(*s.borrow(), vec![11, 21, 30]);
     }
 
     /// On a marked slot the caller retains the item while the read
@@ -603,7 +628,7 @@ mod tests {
         let mut ran = false;
         assert_eq!(s.replace(5, 9, |_| ran = true), None);
         assert!(!ran && !writing(&s));
-        assert_eq!(s.into_inner(), vec![1, 3]);
+        assert_eq!(*s.borrow(), vec![1, 3]);
     }
 
     /// A held read borrow sends copying reads down the counted path,

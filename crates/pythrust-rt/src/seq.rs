@@ -336,17 +336,31 @@ const TODO_KEPT: usize = 64;
 /// one, as every drop did before.
 fn with_todo(drop: impl FnOnce(&mut Vec<u64>)) {
     thread_local! {
-        static SPARE: std::cell::Cell<Vec<u64>> = const { std::cell::Cell::new(Vec::new()) };
+        static SPARE: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
     }
-    // No spare once the thread's locals are gone: a new list, as before.
-    let mut todo = SPARE.try_with(std::cell::Cell::take).unwrap_or_default();
-    drop(&mut todo);
-    while let Some(p) = todo.pop() {
-        drop_one(p, &mut todo);
-    }
-    if todo.capacity() <= TODO_KEPT {
-        // Without a spare to fill (the thread is ending), it drops here.
-        let _ = SPARE.try_with(|spare| spare.set(todo));
+    let mut drop = Some(drop);
+    // Used where it is: taking the list out and putting it back copies
+    // it in wider pieces than a push writes, which the processor waits on.
+    let _ = SPARE.try_with(|spare| {
+        let Ok(mut todo) = spare.try_borrow_mut() else {
+            return;
+        };
+        if let Some(drop) = drop.take() {
+            drop(&mut todo);
+        }
+        while let Some(p) = todo.pop() {
+            drop_one(p, &mut todo);
+        }
+        if todo.capacity() > TODO_KEPT {
+            *todo = Vec::new();
+        }
+    });
+    // No spare (the thread's locals are gone, or this drop runs inside
+    // another): a new list, as before.
+    if let Some(drop) = drop {
+        let mut todo = Vec::new();
+        drop(&mut todo);
+        free_all(todo);
     }
 }
 
@@ -397,6 +411,14 @@ pub(crate) fn free_all(mut todo: Vec<u64>) {
 /// holds a sequence, so dropping a count above zero, or freeing a
 /// sequence of scalars and strings, allocates nothing.
 fn drop_one(p: u64, todo: &mut Vec<u64>) {
+    if drop_ref(p) {
+        free_one(p, todo);
+    }
+}
+
+/// Drops one reference to sequence `p`, giving whether it was the last:
+/// the sequence is then the caller's to free ([`free_one`]).
+fn drop_ref(p: u64) -> bool {
     // SAFETY: `p` is a live sequence whose reference is given up.
     let s = unsafe { seq(p) };
     // Read before the drop: once it leaves the count above zero, another
@@ -412,8 +434,16 @@ fn drop_one(p: u64, todo: &mut Vec<u64>) {
         if cyc && !marked {
             crate::gc::candidate(s, p);
         }
-        return;
+        return false;
     }
+    true
+}
+
+/// Frees sequence `p`, whose last reference [`drop_ref`] just dropped,
+/// pushing the sequences its slots own on `todo`.
+fn free_one(p: u64, todo: &mut Vec<u64>) {
+    // SAFETY: live until freed below; no other reference remains.
+    let s = unsafe { seq(p) };
     if s.buffered.load(Relaxed) {
         // The collector's buffer still names it: empty it, and leave
         // the freeing to the collector ([`crate::gc`]).
@@ -425,13 +455,16 @@ fn drop_one(p: u64, todo: &mut Vec<u64>) {
     // other reference remains.
     let mut owned = unsafe { Box::from_raw(p as *mut PtSeq) };
     crate::live_dec();
-    let mut items = std::mem::replace(&mut owned.items, Slot::new(Vec::new())).into_inner();
-    match plain_only(owned.desc) {
+    let desc = owned.desc;
+    // Emptied where they are: the buffer stays in the object, so a kept
+    // one is a pointer in the pool and nothing of it is copied.
+    let items = owned.items.get_mut();
+    match plain_only(desc) {
         // Numbers, bools and `None`: nothing to release.
         true => items.clear(),
-        false => release(owned.desc, items.drain(..), todo),
+        false => release(desc, items.drain(..), todo),
     }
-    recycle(owned, items);
+    recycle(owned);
 }
 
 /// Whether `desc` is a list, tuple, record or object whose every slot
@@ -462,7 +495,7 @@ const POOL_MAX: usize = 65536;
 const POOL_SLOTS: usize = 16;
 
 /// A freed sequence object and its emptied buffer.
-type Kept = (Box<PtSeq>, Vec<u64>);
+type Kept = Box<PtSeq>;
 
 thread_local! {
     /// Freed sequence objects, kept for [`allocate`] to hand out again: a
@@ -473,24 +506,25 @@ thread_local! {
 }
 
 /// Frees a sequence object whose last reference is gone and whose slots
-/// are released, keeping it and its emptied `buffer` for reuse when this
-/// thread's pool has room. A dict or set, with its index, is not kept.
-fn recycle(dead: Box<PtSeq>, buffer: Vec<u64>) {
+/// are released and emptied, keeping it, buffer and all, for reuse when
+/// this thread's pool has room. A dict or set, with its index, is not
+/// kept.
+fn recycle(mut dead: Box<PtSeq>) {
     let plain = !matches!(kind(dead.desc), Kind::Dict | Kind::Set);
-    if !plain || buffer.capacity() > POOL_SLOTS {
+    if !plain || dead.items.get_mut().capacity() > POOL_SLOTS {
         return;
     }
-    // Without a pool (the thread is ending) or room, both drop here.
+    // Without a pool (the thread is ending) or room, it drops here.
     let _ = POOL.try_with(|pool| {
         let mut pool = pool.borrow_mut();
         if pool.len() < POOL_MAX {
-            pool.push((dead, buffer));
+            pool.push(dead);
         }
     });
 }
 
-/// A freed object from this thread's pool and its empty buffer, if the
-/// pool holds one.
+/// A freed object from this thread's pool, its empty buffer in it, if
+/// the pool holds one.
 fn reuse() -> Option<Kept> {
     POOL.try_with(|pool| pool.borrow_mut().pop()).ok()?
 }
@@ -1588,9 +1622,25 @@ fn allocate(desc: &'static [u8], mut items: Vec<u64>, cap: usize, nulls: usize) 
     }
     let index = matches!(kind(desc), Kind::Dict | Kind::Set).then(Box::default);
     crate::live_inc();
-    let (kept, buffer) = reuse().unzip();
-    if items.capacity() == 0 {
-        items = buffer.unwrap_or_default();
+    if let Some(mut kept) = reuse() {
+        // Written a field at a time, where the object is: its buffer is
+        // already in it, and a whole object built aside is copied in
+        // wider pieces than it was written, which the processor waits on.
+        let own = kept.items.renew();
+        if items.capacity() != 0 {
+            *own = items;
+        }
+        // Nothing when the room is there already.
+        own.reserve_exact(cap.saturating_sub(own.len()));
+        own.resize(own.len() + nulls, 0);
+        // A kept object was no dict or set, so it comes without an index.
+        *kept.index.renew() = index;
+        kept.rc = Count::new();
+        kept.desc = desc;
+        kept.cyc = cyclic_cached(desc);
+        *kept.buffered.get_mut() = false;
+        *kept.place.get_mut() = 0;
+        return Box::into_raw(kept);
     }
     // Nothing when the room is there already.
     items.reserve_exact(cap.saturating_sub(items.len()));
@@ -1604,14 +1654,7 @@ fn allocate(desc: &'static [u8], mut items: Vec<u64>, cap: usize, nulls: usize) 
         buffered: AtomicBool::new(false),
         place: AtomicU32::new(0),
     };
-    let boxed = match kept {
-        Some(mut kept) => {
-            *kept = made;
-            kept
-        }
-        None => Box::new(made),
-    };
-    Box::into_raw(boxed)
+    Box::into_raw(Box::new(made))
 }
 
 /// A new object described by `desc[..len]` (D150): `n` null slots, which
@@ -2223,14 +2266,19 @@ pub unsafe extern "C" fn pt_seq_dec(s: *mut PtSeq) {
         return;
     }
     // SAFETY: non-null, so live by the caller's guarantee.
-    if plain_only(unsafe { seq(s as u64) }.desc) {
+    let plain = plain_only(unsafe { seq(s as u64) }.desc);
+    // Most drops are not the last: nothing to free, no work list.
+    if !drop_ref(s as u64) {
+        return;
+    }
+    if plain {
         // Nothing it holds is counted, so nothing is queued: no work
         // list to fetch. One that is filled anyway is still freed.
         let mut none = Vec::new();
-        drop_one(s as u64, &mut none);
+        free_one(s as u64, &mut none);
         return free_all(none);
     }
-    with_todo(|todo| drop_one(s as u64, todo));
+    with_todo(|todo| free_one(s as u64, todo));
 }
 
 /// Sorts list `s` in place by `<`, stably, as `sorted` does in `run`:
@@ -3870,6 +3918,56 @@ mod tests {
 
     fn pooled() -> usize {
         POOL.with(|pool| pool.borrow().len())
+    }
+
+    #[test]
+    fn a_reused_object_is_fresh_whatever_it_was() {
+        with_empty_pool(|| {
+            // A list another task could reach is marked, count and slots.
+            let shared = make(b"li", &[1, 2]);
+            // SAFETY: a static descriptor and a live list.
+            unsafe { pt_mark(b"li".as_ptr(), 2, shared as u64) };
+            // SAFETY: `shared` is live and ours.
+            let s = unsafe { seq(shared as u64) };
+            assert!(s.rc.is_marked() && s.items.is_marked());
+            dec(b"li", shared as u64);
+            assert_eq!(pooled(), 1);
+            // Handed out as a dict, it has a dict's index and no marks.
+            // SAFETY: a static descriptor; the result is ours.
+            let dict = unsafe { pt_seq_new(b"dii".as_ptr(), 3, 0) };
+            assert_eq!(dict, shared, "the same object");
+            // SAFETY: `dict` is live and ours.
+            let d = unsafe { seq(dict as u64) };
+            assert!(!d.rc.is_marked() && !d.items.is_marked() && !d.index.is_marked());
+            assert!(d.index.borrow().is_some() && d.items.borrow().is_empty());
+            assert_eq!((d.rc.get(), d.desc), (1, &b"dii"[..]));
+            dec(b"dii", dict as u64);
+            // A dict is not kept, so the next object is a new one.
+            assert_eq!(pooled(), 0);
+        });
+    }
+
+    #[test]
+    fn a_drop_inside_a_drop_frees_everything() {
+        with_empty_pool(|| {
+            // Freeing the outer list queues the inner ones on the
+            // thread's work list, which is in use while they are freed.
+            let inner: Vec<u64> = (0..3).map(|i| make(b"li", &[i]) as u64).collect();
+            let outer = make(b"lli", &inner);
+            // The outer list took its own references.
+            inner.iter().for_each(|v| dec(b"li", *v));
+            let before = pooled();
+            dec(b"lli", outer as u64);
+            assert_eq!(pooled(), before + 4, "the list and its three lists");
+            // A reference that is not the last frees nothing.
+            let kept = make(b"lli", &[]);
+            inc(b"lli", kept as u64);
+            // SAFETY: `kept` is live with two references, one given up.
+            unsafe { pt_seq_dec(kept) };
+            // SAFETY: still live: one reference is left.
+            assert_eq!(unsafe { seq(kept as u64) }.rc.get(), 1);
+            dec(b"lli", kept as u64);
+        });
     }
 
     #[test]
