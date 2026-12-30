@@ -74,6 +74,7 @@ impl FnBuilder<'_, '_> {
                 let (_, reverse) = self.sort_args(args, &ops, span)?;
                 self.emit(Inst::Sort {
                     list,
+                    keys: None,
                     reverse,
                     span,
                 });

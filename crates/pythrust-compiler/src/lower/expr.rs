@@ -102,6 +102,11 @@ impl<'a> FnBuilder<'_, 'a> {
     }
 
     fn binary(&mut self, op: BinOp, left: &Expr, right: &Expr, span: Span) -> Result<Operand> {
+        if op == BinOp::Add {
+            if let Some(joined) = self.str_chain(left, right, span)? {
+                return Ok(joined);
+            }
+        }
         let l = self.expr(left)?;
         let r = self.expr(right)?;
         self.arith(op, l, r, span)
@@ -818,6 +823,7 @@ impl<'a> FnBuilder<'_, 'a> {
                 let (_, reverse) = self.sort_args(args, &ops, span)?;
                 self.emit(Inst::Sort {
                     list: ops[k],
+                    keys: None,
                     reverse,
                     span,
                 });
@@ -1009,6 +1015,9 @@ impl<'a> FnBuilder<'_, 'a> {
         if name == crate::ast::FORMAT {
             return self.format_field(args, &ops, span);
         }
+        if name == crate::ast::SORTED_BY {
+            return self.sorted_by(&ops, span);
+        }
         if let Some(stub) = self.cx.stubs.get(name).copied() {
             return self.rust(stub, args, ops, span);
         }
@@ -1078,7 +1087,12 @@ impl<'a> FnBuilder<'_, 'a> {
     /// An f-string's field `<format>(value, conv, spec)` (D219): the
     /// value as `str` or `repr` shows it, then the spec's layout; a
     /// number or string with a spec goes to the runtime's formatter.
-    fn format_field(&mut self, args: &[Arg], ops: &[Operand], span: Span) -> Result<Operand> {
+    pub(super) fn format_field(
+        &mut self,
+        args: &[Arg],
+        ops: &[Operand],
+        span: Span,
+    ) -> Result<Operand> {
         let ([value, ..], [_, conv, spec]) = (ops, args) else {
             return Err(super::internal(span, "a malformed f-string field"));
         };

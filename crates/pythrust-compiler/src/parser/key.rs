@@ -1,15 +1,16 @@
 //! `key=` of `sorted`, `min` and `max` (step 6-1, D181-D185): a call with
-//! `key=NAME` is rewritten once, here, into comprehensions over index
-//! pairs, so inference, `raises`, `run` and `build` see only what they
-//! already do. The key runs once per element, in order, before any
-//! comparison; the index breaks ties, which makes `sorted` stable (also
-//! with `reverse=True`) and has `min`/`max` take the first of equal keys:
+//! `key=NAME` is rewritten once, here, into comprehensions, so the key
+//! is an ordinary call that inference, `raises`, `run` and `build` see
+//! as any other. The key runs once per element, in order, before any
+//! comparison. `sorted` hands a copy of the list and its keys to the
+//! hidden `<sorted_by>` (D335), which sorts the copy by them, stably
+//! (also with `reverse=True`), and is that copy; `min`/`max` fold index
+//! pairs, the index breaking ties, so they take the first of equal keys:
 //!
 //! ```text
 //! sorted(XS, key=F, reverse=R)
-//!   [a[s*p[1]] for a in [[v for v in XS]] for s in [-1 if R else 1]
-//!               for p in sorted([(F(x), s*i) for i, x in enumerate(a)],
-//!                               reverse=s < 0)]
+//!   [<sorted_by>([v for v in a], [F(x) for x in a], s < 0)
+//!      for a in [[v for v in XS]] for s in [-1 if R else 1]][0]
 //! min(XS, key=F)   [a[m[1]] for a in [..] for m in [min([(F(x), i) ..])]][0]
 //! max(XS, key=F)   the same with (F(x), -i) and a[-m[1]]
 //! ```
@@ -22,7 +23,7 @@ use std::collections::HashSet;
 use super::error;
 use crate::ast::{
     comp_name, Arg, BinOp, Branch, CmpOp, CompFor, Expr, ExprKind, Gather, Ident, Stmt, StmtKind,
-    Target, TargetKind, UnaryOp,
+    Target, TargetKind, UnaryOp, SORTED_BY,
 };
 use crate::diag::Result;
 use crate::span::Span;
@@ -379,10 +380,6 @@ impl Build {
         let j = match sign {
             Sign::Plus => i,
             Sign::Minus => self.neg(i),
-            Sign::Var => {
-                let s = self.name("s");
-                self.binary(BinOp::Mul, s, i)
-            }
         };
         let pair = self.e(ExprKind::Tuple(vec![key, j]));
         let a = self.name("a");
@@ -401,32 +398,38 @@ impl Build {
         if which != "sorted" {
             return self.extreme(which, f, (ta, own));
         }
-        let (ts, tp) = (self.target("s"), self.target("p"));
-        let (sign, order) = match reverse {
-            Some(r) => (self.sign(r), Some(self.descending())),
-            None => (self.int(1), None),
+        // `R` is read once, before any key runs, and by its truth.
+        let sign = reverse.map(|r| {
+            let (ts, sign) = (self.target("s"), self.sign(r));
+            (ts, self.list(vec![sign]), self.descending())
+        });
+        let (a, from, x, tx) = (
+            self.name("a"),
+            self.name("a"),
+            self.name("x"),
+            self.target("x"),
+        );
+        let key = self.e(ExprKind::Call {
+            func: Box::new(f),
+            args: vec![Self::arg(x)],
+        });
+        let keys = self.comp(key, vec![(tx, from)]);
+        let mut clauses = vec![(ta, own)];
+        let order = match sign {
+            Some((ts, signs, descending)) => {
+                clauses.push((ts, signs));
+                descending
+            }
+            None => self.e(ExprKind::Bool(false)),
         };
-        let signs = self.list(vec![sign]);
-        let pairs = self.pairs(f, Sign::Var);
-        let mut args = vec![Self::arg(pairs)];
-        if let Some(order) = order {
-            args.push(Arg {
-                name: Some(Ident {
-                    name: "reverse".to_string(),
-                    span: order.span,
-                }),
-                span: order.span,
-                value: order,
-            });
-        }
-        let func = Box::new(self.e(ExprKind::Name("sorted".to_string())));
-        let sorted = self.e(ExprKind::Call { func, args });
-        let (a, s, p) = (self.name("a"), self.name("s"), self.name("p"));
-        let one = self.int(1);
-        let second = self.index(p, one);
-        let at = self.binary(BinOp::Mul, s, second);
-        let pick = self.index(a, at);
-        self.comp(pick, vec![(ta, own), (ts, signs), (tp, sorted)])
+        // The keys' loop may hold the list it walks to the end of the
+        // statement, so the sort gets a copy of its own.
+        let (v, tv) = (self.name("v"), self.target("v"));
+        let mine = self.comp(v, vec![(tv, a)]);
+        let sorted = self.call(SORTED_BY, vec![mine, keys, order]);
+        let all = self.comp(sorted, clauses);
+        let zero = self.int(0);
+        self.index(all, zero)
     }
 
     /// `-1 if R else 1`: the sign on the index of a reversed sort.
@@ -475,12 +478,11 @@ impl Build {
     }
 }
 
-/// Which index a key pair carries: `i`, `-i` or `s*i`.
+/// Which index a key pair carries: `i` or `-i`.
 #[derive(Clone, Copy)]
 enum Sign {
     Plus,
     Minus,
-    Var,
 }
 
 /// Every span of `e`'s expressions, targets and names.

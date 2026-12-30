@@ -583,6 +583,12 @@ pub const COUNT: &str = "<count>";
 /// and `spec` the field's format spec, both literals.
 pub const FORMAT: &str = "<format>";
 
+/// The hidden builtin a `key=` sort is rewritten to (D335):
+/// `<sorted_by>(xs, keys, reverse)` sorts list `xs` in place by `keys`,
+/// the key of each item at its place, and is `xs`. Only the parser can
+/// write the name.
+pub const SORTED_BY: &str = "<sorted_by>";
+
 /// Whether `name` is the hidden def a lambda is lifted to (D195).
 pub fn is_lambda(name: &str) -> bool {
     source_name(name) != name && name.starts_with("lambda")

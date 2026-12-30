@@ -42,6 +42,8 @@ pub(super) enum Builtin {
     Zip,
     /// An f-string's field (D219): `Interp::format`.
     Format,
+    /// The hidden keyed sort (D335).
+    SortedBy,
     Exception(ExcKind),
     /// A module function; the interpreter calls it (`Interp::std`).
     Std(StdFn),
@@ -80,6 +82,7 @@ impl Builtin {
             "enumerate" => Builtin::Enumerate,
             "zip" => Builtin::Zip,
             crate::ast::FORMAT => Builtin::Format,
+            crate::ast::SORTED_BY => Builtin::SortedBy,
             _ => {
                 if let Some(f) = StdFn::from_name(name) {
                     return Some(Builtin::Std(f));
@@ -114,6 +117,7 @@ impl Builtin {
             Builtin::Enumerate => "enumerate",
             Builtin::Zip => "zip",
             Builtin::Format => crate::ast::FORMAT,
+            Builtin::SortedBy => crate::ast::SORTED_BY,
             Builtin::Exception(kind) => kind.name(),
             Builtin::Std(f) => f.name(),
         }
@@ -140,6 +144,7 @@ pub(super) fn call<'m>(b: Builtin, args: Args<'m>, out: &mut dyn Write) -> Exec<
         Builtin::List => copy_list(one(b, pos, span)?, span)?,
         Builtin::Set => new_set(opt(b, pos, span)?, span)?,
         Builtin::Sorted => sorted(one(b, pos, span)?, reversed(&args)?, span)?,
+        Builtin::SortedBy => sorted_by(pos, span)?,
         Builtin::Range => range(pos, span)?,
         Builtin::Str => {
             Value::str(&opt(b, pos, span)?.map_or(Ok(String::new()), |v| v.to_str(span))?)
@@ -446,26 +451,50 @@ fn sorted<'m>(v: &Value<'m>, reverse: bool, span: Span) -> Result<Value<'m>> {
     Ok(Value::list(merge_sort(items, reverse, span)?))
 }
 
+/// `<sorted_by>(xs, keys, reverse)` (D335): list `xs` sorted where it
+/// is by `keys`, the key of each item at its place, and `xs` itself.
+fn sorted_by<'m>(args: &[Value<'m>], span: Span) -> Result<Value<'m>> {
+    let [Value::List(xs), keys, reverse] = args else {
+        return Err(rt_err(span, "internal: a malformed keyed sort".to_string()));
+    };
+    let keys: Vec<Value<'m>> = keys.iter(span)?.collect();
+    let items = std::mem::take(&mut *xs.borrow_mut());
+    let pairs = keys.into_iter().zip(items).collect();
+    let sorted = merge_sort_by(pairs, reverse.truthy(), span, &|pair| &pair.0)?;
+    *xs.borrow_mut() = sorted.into_iter().map(|(_, item)| item).collect();
+    Ok(Value::List(Rc::clone(xs)))
+}
+
 /// Sorts stably with `<` alone, as Python's sort compares: descending
 /// when `reverse`, equal items keeping their order either way.
 pub(super) fn merge_sort<'m>(
-    mut items: Vec<Value<'m>>,
+    items: Vec<Value<'m>>,
     reverse: bool,
     span: Span,
 ) -> Result<Vec<Value<'m>>> {
+    merge_sort_by(items, reverse, span, &|item| item)
+}
+
+/// [`merge_sort`] of items ordered by the value `by` reads off each.
+fn merge_sort_by<'m, T>(
+    mut items: Vec<T>,
+    reverse: bool,
+    span: Span,
+    by: &dyn Fn(&T) -> &Value<'m>,
+) -> Result<Vec<T>> {
     if items.len() < 2 {
         return Ok(items);
     }
     let right = items.split_off(items.len() / 2);
-    let left = merge_sort(items, reverse, span)?;
-    let right = merge_sort(right, reverse, span)?;
+    let left = merge_sort_by(items, reverse, span, by)?;
+    let right = merge_sort_by(right, reverse, span, by)?;
     let mut out = Vec::with_capacity(left.len() + right.len());
     let (mut left, mut right) = (left.into_iter().peekable(), right.into_iter().peekable());
     while let (Some(l), Some(r)) = (left.peek(), right.peek()) {
         // Take from the right only when it strictly beats the left:
         // equal items keep their order.
         let (a, b) = if reverse { (l, r) } else { (r, l) };
-        let next = match compare(CmpOp::Lt, a, b, span)? {
+        let next = match compare(CmpOp::Lt, by(a), by(b), span)? {
             true => right.next(),
             false => left.next(),
         };

@@ -163,7 +163,9 @@ impl PtStr {
             return None;
         }
         if source.len() > INLINE {
-            let mut text = String::from(self.text());
+            // Into a freed text's buffer of this size, when one is kept.
+            let mut text = spare(source.len());
+            text.push_str(self.text());
             match upper {
                 true => text.make_ascii_uppercase(),
                 false => text.make_ascii_lowercase(),
@@ -254,13 +256,32 @@ fn repeat(s: &PtStr, n: i64) -> Option<PtStr> {
             text: Text::inline(std::iter::repeat_n(s.bytes(), n)),
         });
     }
-    let mut out = String::new();
+    // A freed text's buffer of this length when one is kept (D324);
+    // only a longer one may be more than can be allocated.
+    let mut out = match bytes <= SPARE_LEN {
+        true => spare(bytes),
+        false => String::new(),
+    };
     out.try_reserve_exact(bytes).ok()?;
     (0..n).for_each(|_| out.push_str(s.text()));
     Some(PtStr {
         rc: crate::sync::Count::new(),
         chars: s.chars * n,
         text: Text::owned(out),
+    })
+}
+
+/// `s * n` written straight into a kept object ([`short_with`]), when
+/// the result is short enough to sit in one and this thread keeps one.
+fn repeated_short(s: &PtStr, n: i64) -> Option<*mut PtStr> {
+    let n = usize::try_from(n).unwrap_or(0);
+    let piece = s.bytes();
+    let len = piece.len().checked_mul(n).filter(|len| *len <= INLINE)?;
+    short_with(s.chars * n, len, |room| {
+        // `len` is a whole number of pieces; none when it is 0.
+        for part in room.chunks_exact_mut(piece.len().max(1)) {
+            part.copy_from_slice(piece);
+        }
     })
 }
 
@@ -432,7 +453,12 @@ fn short(chars: usize, len: usize, parts: &[&[u8]]) -> Option<*mut PtStr> {
 
 /// A new string holding a copy of `text`.
 pub(crate) fn copied_ptr(text: &str) -> *mut PtStr {
-    let chars = text.chars().count();
+    counted_ptr(text, text.chars().count())
+}
+
+/// [`copied_ptr`] of a `text` known to be `chars` characters long, which
+/// are then not counted: a piece of ASCII text is as many as its bytes.
+fn counted_ptr(text: &str, chars: usize) -> *mut PtStr {
     short(chars, text.len(), &[text.as_bytes()]).unwrap_or_else(|| {
         into_ptr(PtStr {
             rc: crate::sync::Count::new(),
@@ -587,6 +613,128 @@ pub unsafe extern "C" fn pt_str_concat(a: *const PtStr, b: *const PtStr) -> *mut
     concat_ptr(a, b)
 }
 
+/// The `n` pieces at `parts` joined in order, as their `+` chain joins
+/// them, in one allocation (D332). Piece `k` is an int, shown as `str`
+/// shows it, when bit `k` of `ints` is set, and a string otherwise. Too
+/// long a result fails as a concat's does ([`concat3_capacity`]).
+///
+/// # Safety
+///
+/// `parts` points to `n` slots, at most 64 when `ints` is not 0: an
+/// `i64` where its bit of `ints` is set, else a live string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_str_chain(parts: *const u64, n: usize, ints: u64) -> *mut PtStr {
+    // SAFETY: guaranteed by the caller.
+    let parts = unsafe { std::slice::from_raw_parts(parts, n) };
+    let each = || {
+        parts
+            .iter()
+            .enumerate()
+            .map(|(k, part)| match ints >> (k % 64) & 1 {
+                1 => Piece::Int(*part as i64),
+                // SAFETY: a live string, by the caller's guarantee.
+                _ => Piece::Text(unsafe { borrow(*part as *const PtStr) }),
+            })
+    };
+    let chars = each().map(|piece| piece.chars()).sum();
+    let len = each()
+        .try_fold(0_usize, |len, piece| len.checked_add(piece.len()))
+        .filter(|len| *len <= isize::MAX as usize)
+        .unwrap_or(usize::MAX);
+    let fill = |room: &mut [u8]| {
+        let mut rest = room;
+        for piece in each() {
+            // The pieces are `len` bytes together, so each has its room.
+            let Some((to, after)) = rest.split_at_mut_checked(piece.len()) else {
+                return;
+            };
+            piece.write(to);
+            rest = after;
+        }
+    };
+    short_with(chars, len, fill).unwrap_or_else(|| {
+        let text = match len > INLINE {
+            true => {
+                let mut text = spare(len);
+                each().for_each(|piece| piece.push(&mut text));
+                Text::Heap(text.into_boxed_str())
+            }
+            false => {
+                let mut bytes = [0; INLINE];
+                fill(&mut bytes[..len]);
+                Text::Inline {
+                    len: len as u8,
+                    bytes,
+                }
+            }
+        };
+        let rc = crate::sync::Count::new();
+        into_ptr(PtStr { rc, chars, text })
+    })
+}
+
+/// One piece of a join ([`pt_str_chain`]).
+#[derive(Clone, Copy)]
+enum Piece<'a> {
+    Text(&'a PtStr),
+    Int(i64),
+}
+
+impl Piece<'_> {
+    /// How many bytes the piece is: an int's sign and digits.
+    fn len(self) -> usize {
+        match self {
+            Piece::Text(s) => s.text.len(),
+            Piece::Int(n) => {
+                let digits = n
+                    .unsigned_abs()
+                    .checked_ilog10()
+                    .map_or(1, |d| d as usize + 1);
+                digits + usize::from(n < 0)
+            }
+        }
+    }
+
+    /// How many characters: an int's are its bytes.
+    fn chars(self) -> usize {
+        match self {
+            Piece::Text(s) => s.chars,
+            Piece::Int(_) => self.len(),
+        }
+    }
+
+    /// Writes the piece over `room`, which is [`Self::len`] bytes.
+    fn write(self, room: &mut [u8]) {
+        let n = match self {
+            Piece::Text(s) => return room.copy_from_slice(s.bytes()),
+            Piece::Int(n) => n,
+        };
+        let mut rest = n.unsigned_abs();
+        for byte in room.iter_mut().rev() {
+            *byte = b'0' + (rest % 10) as u8;
+            rest /= 10;
+        }
+        // The sign's place was written as a leading zero.
+        if let (true, Some(sign)) = (n < 0, room.first_mut()) {
+            *sign = b'-';
+        }
+    }
+
+    /// Adds the piece to the end of `text`.
+    fn push(self, text: &mut String) {
+        match self {
+            Piece::Text(s) => text.push_str(s.text()),
+            Piece::Int(n) => {
+                let mut digits = [0; 20];
+                let room = &mut digits[..self.len()];
+                Piece::Int(n).write(room);
+                // ASCII digits and a sign: the lossy path is never taken.
+                text.push_str(&String::from_utf8_lossy(room));
+            }
+        }
+    }
+}
+
 /// `a + b` where the caller drops its reference to `a` at once, as
 /// `s = s + t` and `s += t` do with the old `s` (D320): the result takes
 /// that reference over. When it is the only one, `a` is not shared with
@@ -668,7 +816,9 @@ pub unsafe extern "C" fn pt_str_concat3(
 pub unsafe extern "C" fn pt_str_repeat(s: *const PtStr, n: i64) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
     let s = unsafe { borrow(s) };
-    repeat(s, n).map_or(std::ptr::null_mut(), into_ptr)
+    repeated_short(s, n)
+        .or_else(|| repeat(s, n).map(into_ptr))
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// `s[i]`, or null when out of range.
@@ -807,9 +957,9 @@ pub unsafe extern "C" fn pt_str_split(
     tail_len: usize,
 ) -> *mut crate::seq::PtSeq {
     // SAFETY: guaranteed by the caller.
-    let (s, sep, desc, at) = unsafe {
+    let (whole, sep, desc, at) = unsafe {
         (
-            borrow(s).text(),
+            borrow(s),
             text_or_none(sep),
             std::slice::from_raw_parts(desc, len),
             crate::os::site(head, head_len, tail, tail_len),
@@ -821,8 +971,16 @@ pub unsafe extern "C" fn pt_str_split(
     }
     // Each part goes straight into the list, with no list of parts
     // between.
+    let (s, ascii) = (whole.text(), whole.is_ascii());
     crate::seq::gathered(desc, |items| {
-        let mut keep = |part: &str| items.push(copied_ptr(part) as u64);
+        // A part of ASCII text is as many characters as bytes.
+        let mut keep = |part: &str| {
+            let made = match ascii {
+                true => counted_ptr(part, part.len()),
+                false => copied_ptr(part),
+            };
+            items.push(made as u64)
+        };
         match sep {
             None => text::each_word(s, &mut keep),
             Some(sep) => {
@@ -1651,6 +1809,125 @@ fn run_bounds(len: usize, start: Option<i64>, stop: Option<i64>) -> (usize, usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_int_in_a_chain_is_written_as_str_shows_it() {
+        let ints = [
+            0,
+            7,
+            -7,
+            10,
+            -10,
+            99,
+            100,
+            12345,
+            i64::MAX,
+            i64::MIN,
+            i64::MIN + 1,
+        ];
+        for n in ints {
+            for (head, tail) in [("", ""), ("a", "b"), ("0123456789012345", "é")] {
+                let (first, last) = (into_ptr(s(head)), into_ptr(s(tail)));
+                let parts = [first as u64, n as u64, last as u64, n as u64];
+                // SAFETY: four slots, the second and fourth ints.
+                let made = unsafe { pt_str_chain(parts.as_ptr(), 4, 0b1010) };
+                let want = format!("{head}{n}{tail}{n}");
+                // SAFETY: a live string, freed below with its parts.
+                let got = unsafe { borrow(made) };
+                assert_eq!(
+                    (got.text(), got.chars),
+                    (want.as_str(), want.chars().count())
+                );
+                unsafe {
+                    pt_str_dec(made);
+                    pt_str_dec(first);
+                    pt_str_dec(last);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_chain_of_strings_is_their_concats() {
+        let long = "0123456789".repeat(3);
+        let sets: [&[&str]; 6] = [
+            &["a", "", "b"],
+            &["", "", ""],
+            &["é", "中", "🙂", "x"],
+            &["0123456789", "0123456789", "01"],
+            &["0123456789", "0123456789", "012"],
+            &[&long, "é", &long, "", &long],
+        ];
+        for texts in sets {
+            for kept in [0, 1] {
+                // With and without a freed object to write a short one into.
+                let spare: Vec<*mut PtStr> = (0..kept).map(|_| into_ptr(s("x"))).collect();
+                // SAFETY: each is this test's own live string.
+                spare.iter().for_each(|k| unsafe { pt_str_dec(*k) });
+                let parts: Vec<*mut PtStr> = texts.iter().map(|t| into_ptr(s(t))).collect();
+                let read: Vec<u64> = parts.iter().map(|p| *p as u64).collect();
+                // SAFETY: `read` holds that many live strings.
+                let made = unsafe { pt_str_chain(read.as_ptr(), read.len(), 0) };
+                let want = texts.concat();
+                // SAFETY: a live string, freed below with its parts.
+                let got = unsafe { borrow(made) };
+                assert_eq!(
+                    (got.text(), got.chars),
+                    (want.as_str(), want.chars().count())
+                );
+                unsafe {
+                    pt_str_dec(made);
+                    parts.iter().for_each(|p| pt_str_dec(*p));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_repeat_into_a_kept_object_is_the_repeat_made_aside() {
+        for text in ["", "a", "ab", "é", "abcdefghijk"] {
+            let piece = s(text);
+            for n in [-1, 0, 1, 2, 3, 11, 22, 23, 40] {
+                // Kept objects for the short results to be written into.
+                let kept: Vec<*mut PtStr> = (0..2).map(|_| into_ptr(s("x"))).collect();
+                // SAFETY: each is this test's own live string.
+                kept.iter().for_each(|k| unsafe { pt_str_dec(*k) });
+                // SAFETY: `piece` is a live string, and so is the result.
+                let made = unsafe { pt_str_repeat(&piece, n) };
+                let want = text.repeat(usize::try_from(n).unwrap_or(0));
+                let got = unsafe { borrow(made) };
+                assert_eq!(
+                    (got.text(), got.chars),
+                    (want.as_str(), want.chars().count())
+                );
+                assert_eq!(got.is_ascii(), want.is_ascii());
+                // SAFETY: the last reference to it.
+                unsafe { pt_str_dec(made) };
+            }
+        }
+    }
+
+    #[test]
+    fn a_counted_copy_is_the_copy_that_counts_for_itself() {
+        // Short and long, empty, and not ASCII when the count is given.
+        let long = "x,".repeat(INLINE);
+        for (text, chars) in [
+            ("", 0),
+            ("alpha", 5),
+            (long.as_str(), 2 * INLINE),
+            ("é€", 2),
+        ] {
+            let (counted, copied) = (counted_ptr(text, chars), copied_ptr(text));
+            // SAFETY: both were just made and are freed here.
+            unsafe {
+                assert_eq!(borrow(counted).text(), borrow(copied).text());
+                assert_eq!(borrow(counted).chars, borrow(copied).chars);
+                assert_eq!(borrow(counted).is_ascii(), text.is_ascii());
+                pt_str_dec(counted);
+                pt_str_dec(copied);
+            }
+        }
+    }
 
     fn s(text: &str) -> PtStr {
         PtStr::new(text.into())

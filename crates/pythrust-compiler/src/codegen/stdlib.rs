@@ -4,7 +4,9 @@
 //! flag next. Also calls to Rust bindings' shims ([`crate::interop`]).
 
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{types, AbiParam, InstBuilder, Signature, Value};
+use cranelift_codegen::ir::{
+    types, AbiParam, InstBuilder, Signature, StackSlotData, StackSlotKind, Value,
+};
 use cranelift_module::{Linkage, Module};
 
 use super::{backend, foreign_param, module_err, FnGen, Rt};
@@ -19,6 +21,24 @@ use crate::stdlib::StdFn;
 const ORD_HEAD: &str = "TypeError: ord() expected a character, but string of length ";
 
 impl FnGen<'_, '_, '_> {
+    /// The strings and ints `parts` joined in order by the runtime,
+    /// which reads them off the stack (D332); bit `k` of `ints` says
+    /// part `k` is an int, whose digits it writes.
+    fn chain(&mut self, parts: &[Value], ints: u64) -> Result<Value> {
+        let size = 8 * parts.len() as u32;
+        let data = StackSlotData::new(StackSlotKind::ExplicitSlot, size, 3);
+        let slot = self.b.create_sized_stack_slot(data);
+        for (k, part) in parts.iter().enumerate() {
+            self.b
+                .ins()
+                .stack_store(self.cg.ptr, *part, slot, 8 * k as i32);
+        }
+        let addr = self.b.ins().stack_addr(self.cg.ptr, slot, 0);
+        let count = self.b.ins().iconst(self.cg.ptr, parts.len() as i64);
+        let ints = self.b.ins().iconst(types::I64, ints as i64);
+        self.call_rt_value(Rt::StrChain, &[addr, count, ints])
+    }
+
     /// `xs.index(x)`, raising its `ValueError` at `span`'s site, the
     /// position `xs.remove(x)` removes (-1 when absent), or
     /// `xs.count(x)` (D70): `x` is passed as a slot of the list's
@@ -47,6 +67,17 @@ impl FnGen<'_, '_, '_> {
         };
         let operands = args;
         let args: Vec<Value> = args.iter().map(|a| self.operand(*a)).collect();
+        if f == StdFn::Chain {
+            // Lowering joins at most 64 pieces (`lower::chain`).
+            let int =
+                |(k, v): (usize, &Operand)| u64::from(self.func.ty(*v) == Ty::Int) << (k % 64);
+            let ints = operands
+                .iter()
+                .enumerate()
+                .map(int)
+                .fold(0, |all, bit| all | bit);
+            return self.chain(&args, ints);
+        }
         match (f, args.as_slice()) {
             (StdFn::Argv, []) => {
                 let (desc, len) = self.descriptor(ty)?;
@@ -242,6 +273,13 @@ impl FnGen<'_, '_, '_> {
                 self.call_rt_value(Rt::StrChr, &[[*n].as_slice(), &site].concat())
             }
             (StdFn::FloatSum, [xs, start]) => self.call_rt_value(Rt::SeqFsum, &[*xs, *start]),
+            (StdFn::IntMin, [xs]) => self.call_rt_value(Rt::SeqImin, &[*xs]),
+            (StdFn::IntMax, [xs]) => self.call_rt_value(Rt::SeqImax, &[*xs]),
+            (StdFn::IntSum, [xs, start]) => {
+                let (sum, status) = self.with_status(Rt::SeqIsum, &[*xs, *start])?;
+                self.fail_on(status, 1, span, super::OVERFLOW)?;
+                Ok(sum)
+            }
             _ => Err(backend(format!(
                 "`{}` with {} arguments",
                 f.name(),

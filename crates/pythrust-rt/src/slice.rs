@@ -1,24 +1,26 @@
 //! Python slice normalization over code-point or element positions.
-//! Wider arithmetic is internal: even the final unused increment is safe.
+//! The arithmetic saturates: even the final unused increment is safe.
 
 #[derive(Clone, Debug)]
 pub struct Indices {
-    next: i128,
-    stop: i128,
-    step: i128,
+    /// The next position, and the one to stop before: both within
+    /// `[-1, len]` until the walk is over.
+    next: i64,
+    stop: i64,
+    step: i64,
 }
 
 pub fn indices(len: usize, start: Option<i64>, stop: Option<i64>, step: i64) -> Option<Indices> {
     if step == 0 {
         return None;
     }
-    let n = len as i128;
+    // No sequence is longer than `isize::MAX` slots.
+    let n = i64::try_from(len).unwrap_or(i64::MAX);
     let backwards = step < 0;
     let low = if backwards { -1 } else { 0 };
     let high = if backwards { n - 1 } else { n };
     let bound = |v: i64| {
-        let v = i128::from(v);
-        let v = if v < 0 { v + n } else { v };
+        let v = if v < 0 { v.saturating_add(n) } else { v };
         v.clamp(low, high)
     };
     Some(Indices {
@@ -26,21 +28,21 @@ pub fn indices(len: usize, start: Option<i64>, stop: Option<i64>, step: i64) -> 
             .map(bound)
             .unwrap_or(if backwards { n - 1 } else { 0 }),
         stop: stop.map(bound).unwrap_or(if backwards { -1 } else { n }),
-        step: i128::from(step),
+        step,
     })
 }
 
 impl Indices {
     /// How many positions are left.
     fn left(&self) -> usize {
-        let (gap, step) = match self.step < 0 {
-            true => (self.next - self.stop, -self.step),
-            false => (self.stop - self.next, self.step),
+        let gap = match self.step < 0 {
+            true => self.next.saturating_sub(self.stop),
+            false => self.stop.saturating_sub(self.next),
         };
-        match gap > 0 {
-            // Both lie within `[-1, len]`, so the count fits.
-            true => ((gap + step - 1) / step) as usize,
-            false => 0,
+        match u64::try_from(gap) {
+            // Every `step`th of the `gap` positions, the first included.
+            Ok(gap @ 1..) => ((gap - 1) / self.step.unsigned_abs() + 1) as usize,
+            _ => 0,
         }
     }
 }
@@ -65,7 +67,8 @@ impl Iterator for Indices {
             return None;
         }
         let at = self.next as usize; // normalized into [0, len)
-        self.next += self.step;
+                                     // A step past either end of the numbers ends the walk there.
+        self.next = self.next.saturating_add(self.step);
         Some(at)
     }
 }

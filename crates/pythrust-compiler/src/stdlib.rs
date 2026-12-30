@@ -211,6 +211,15 @@ pub enum StdFn {
     /// The builtin `sum` of floats in a list, tuple or view, from
     /// `start`: CPython's compensated sum (D57).
     FloatSum,
+    /// The builtin `sum` of a `list[int]`, from `start`: each addition
+    /// checked, as the loop it stands for checks them.
+    IntSum,
+    /// Three or more strings joined in order, as their `+` chain joins
+    /// them, in one allocation (D332).
+    Chain,
+    /// The builtins `min` and `max` of a `list[int]` that is not empty.
+    IntMin,
+    IntMax,
     /// `csv.reader(f, delimiter=..., quotechar=...)` (D248, D255): the
     /// rows of text file `f` read to its end, a `list[list[str]]`.
     /// Lowering takes it as [`StdFn::Read`] then [`StdFn::CsvRows`].
@@ -259,7 +268,7 @@ pub enum StdFn {
 }
 
 impl StdFn {
-    pub const ALL: [StdFn; 70] = [
+    pub const ALL: [StdFn; 74] = [
         StdFn::Argv,
         StdFn::Stdout,
         StdFn::Stderr,
@@ -310,6 +319,10 @@ impl StdFn {
         StdFn::Ord,
         StdFn::Chr,
         StdFn::FloatSum,
+        StdFn::IntSum,
+        StdFn::Chain,
+        StdFn::IntMin,
+        StdFn::IntMax,
         StdFn::ListIndex,
         StdFn::ListFind,
         StdFn::ListCount,
@@ -387,6 +400,10 @@ impl StdFn {
             StdFn::Ord => "builtins.ord",
             StdFn::Chr => "builtins.chr",
             StdFn::FloatSum => "builtins.sum",
+            StdFn::IntSum => "builtins.sum_int",
+            StdFn::Chain => "str.__chain__",
+            StdFn::IntMin => "builtins.min_int",
+            StdFn::IntMax => "builtins.max_int",
             StdFn::ListIndex => "list.index",
             StdFn::ListFind => "list.__find__",
             StdFn::ListCount => "list.count",
@@ -582,6 +599,10 @@ impl StdFn {
             | StdFn::Repr
             | StdFn::Ord
             | StdFn::FloatSum
+            | StdFn::IntSum
+            | StdFn::Chain
+            | StdFn::IntMin
+            | StdFn::IntMax
             | StdFn::ListFind
             | StdFn::ListCount
             | StdFn::CsvReader

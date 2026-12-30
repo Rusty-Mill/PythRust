@@ -16,7 +16,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-WRAPS = ['pt_str_new', 'pt_static_str', 'pt_str_concat', 'pt_str_concat3', 'malloc', 'calloc', 'realloc', 'free', 'memcpy', 'memmove']
+WRAPS = ['pt_str_new', 'pt_static_str', 'pt_str_concat', 'pt_str_concat3', 'pt_str_chain', 'pt_str_from_int', 'malloc', 'calloc', 'realloc', 'free', 'memcpy', 'memmove']
 
 
 def run(cmd, env=None):
@@ -139,6 +139,12 @@ def main():
                 # Long operands: the refused allocation is the prefix's buffer.
                 'fallback_prefix': 'def later() -> str:\n    return "LATER"\ndef f(a: str, b: str) -> str:\n    return a + b + later()\ntry:\n    print(f("%s", "%s"))\nexcept Exception:\n    print("caught")\n' % (A, B),
                 'fused_literal': 'def f(a: str, b: str) -> str:\n    return a + b + "%s"\ntry:\n    print(f("%s", "%s"))\nexcept Exception:\n    print("caught")\n' % (C, A, B),
+                # A run joined in one allocation (D332), then an operand that
+                # is not quiet: the join is made, and refused, before it runs.
+                'joined_prefix': 'def later() -> str:\n    return "LATER"\ndef f(a: str, b: str) -> str:\n    return "%s" + a + b + later()\ntry:\n    print(f("%s", "%s"))\nexcept Exception:\n    print("caught")\n' % (C, A, B),
+                # An int field in first place, then a call (D333): the int's
+                # string is made, and refused, before the call runs.
+                'int_prefix': 'def later() -> str:\n    return "LATER"\ndef f(i: int) -> str:\n    return f"{i}{later()}"\ntry:\n    print(f(123456789012345678))\nexcept Exception:\n    print("caught")\n',
                 'fused': head+'    return a + b + c\ntry:\n    print(chain('+operands+'))\nexcept Exception:\n    print("caught")\n',
             }.items():
                 src=tmp/(version+'-'+kind+'.pyr')

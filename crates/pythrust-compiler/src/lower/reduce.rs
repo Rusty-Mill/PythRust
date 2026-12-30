@@ -61,8 +61,15 @@ impl FnBuilder<'_, '_> {
             );
             return Ok(v);
         }
-        let total = self.pooled(Ty::Int);
         let start = start.map_or(Operand::Int(0), |s| self.as_int(s, span));
+        // A list of ints is summed by the runtime, which adds as this
+        // loop would and checks as it would.
+        let ints = matches!(self.ty(xs), Ty::List(_)) && self.items_of(xs, span)?.0 == Ty::Int;
+        if ints && self.ty(start) == Ty::Int {
+            let sum = Rvalue::Std(StdFn::IntSum, vec![xs, start]);
+            return Ok(self.temp(Ty::Int, sum, span));
+        }
+        let total = self.pooled(Ty::Int);
         self.assign(total, Rvalue::Use(start), span);
         self.each(xs, span, |b, x| {
             let x = b.as_int(x, span);
@@ -98,6 +105,16 @@ impl FnBuilder<'_, '_> {
         let empty = Rvalue::Cmp(CmpOp::Eq, n, Operand::Int(0));
         self.raise_if(empty, ExcKind::Value, &message, span)?;
         let (item, read) = self.items_of(*xs, span)?;
+        // The least or greatest int of a list is found by the runtime.
+        if matches!(self.ty(*xs), Ty::List(_)) && item == Ty::Int && ty == Ty::Int {
+            let pick = if name == "min" {
+                StdFn::IntMin
+            } else {
+                StdFn::IntMax
+            };
+            self.assign(best, Rvalue::Std(pick, vec![*xs]), span);
+            return Ok(Operand::Local(best));
+        }
         self.pooled_stmt(|b| {
             let first = b.temp(item, read(*xs, Operand::Int(0)), span);
             b.put(best, first, span);

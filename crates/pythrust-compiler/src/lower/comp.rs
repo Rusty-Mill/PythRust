@@ -6,7 +6,7 @@
 //! it comes, `any`/`all` stop at the item that decides, and the others,
 //! which read every item before anything observable, gather a list.
 
-use crate::ast::{Arg, CompFor, Expr, ExprKind, Gather};
+use crate::ast::{Arg, CompFor, Expr, ExprKind, Gather, TargetKind};
 use crate::diag::Result;
 use crate::ir::{BlockId, CmpOp, Inst, IntOp, LocalId, Operand, Rvalue, Term, Ty};
 use crate::span::Span;
@@ -38,7 +38,11 @@ impl FnBuilder<'_, '_> {
         clauses: &[CompFor],
         span: Span,
     ) -> Result<Operand> {
-        let (out, sink) = match self.settled_ty_at(span)? {
+        let settled = self.settled_ty_at(span)?;
+        if let Some(copy) = self.copied(gather, clauses, settled, span)? {
+            return Ok(copy);
+        }
+        let (out, sink) = match settled {
             Some(ty) => {
                 let out = self.pooled(ty);
                 (out, Sink::Into(out))
@@ -63,6 +67,34 @@ impl FnBuilder<'_, '_> {
             return Err(super::unsupported(span, what));
         }
         Ok(Operand::Local(out))
+    }
+
+    /// `[x for x in xs]` over a list of the comprehension's own type: a
+    /// copy of the list, which is what the loop gathers, an item and a
+    /// call at a time. `None`, having lowered nothing, for any other.
+    fn copied(
+        &mut self,
+        gather: &Gather,
+        clauses: &[CompFor],
+        settled: Option<Ty>,
+        span: Span,
+    ) -> Result<Option<Operand>> {
+        let (Gather::List(item), [only], Some(ty @ Ty::List(_))) = (gather, clauses, settled)
+        else {
+            return Ok(None);
+        };
+        let (ExprKind::Name(item), TargetKind::Name(bound)) = (&item.kind, &only.target.kind)
+        else {
+            return Ok(None);
+        };
+        if item != bound || !only.ifs.is_empty() || self.ty_at(only.iter.span)? != ty {
+            return Ok(None);
+        }
+        let xs = self.expr(&only.iter)?;
+        if self.ty(xs) != ty {
+            return Err(super::internal(span, "a copied list of another type"));
+        }
+        Ok(Some(self.temp(ty, Rvalue::CopyList(xs), span)))
     }
 
     /// A builtin reducer (`name`) of a generator expression (D119), run

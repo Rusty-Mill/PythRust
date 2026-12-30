@@ -1,0 +1,16 @@
+# An int that an f-string field shows as it stands is written by the join
+# itself (D333): signs, zero, the widest ints, fields beside text that is
+# not ASCII, results short and long, and one or two pieces.
+def f(i: int, s: str) -> None:
+    print(f"{i}|{i}")
+    print(f"a{i}b{s}c{0}d{-9223372036854775807 - 1}e{9223372036854775807}")
+    print(f"{i}{s}", f"{s}{i}", f"{i}", f"{i}{i}")
+    print(f"{i}-{i + 1}-{i}")
+    print(f"{True}{i}{None}{1.5}{i}")
+    xs = [f"{k}:{k * k}:{s}" for k in range(-2, 3)]
+    print(xs, len(f"{i}{i}{i}{i}{i}{i}{i}{i}"))
+    long = f"{s}{i}{s}{i}{s}{i}{s}{i}{s}{i}{s}{i}{s}{i}{s}{i}"
+    print(long, len(long))
+f(0, "wé")
+f(-12345, "")
+f(9223372036854775806 - 1, "0123456789012345678901234567890")

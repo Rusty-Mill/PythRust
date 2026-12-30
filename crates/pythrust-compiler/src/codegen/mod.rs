@@ -36,6 +36,7 @@ mod concat;
 mod constarg;
 mod dictread;
 mod exc;
+mod fieldkey;
 mod leaf;
 mod lit;
 mod num;
@@ -219,12 +220,15 @@ enum Rt {
     Uncaught,
     DictSet,
     DictGet,
+    DictGetFields,
     SetAdd,
     TableContains,
+    TableContainsFields,
     TableEntry,
     ViewNew,
     ListOf,
     ListSort,
+    ListSortBy,
     Argv,
     StdStream,
     OsListdir,
@@ -294,6 +298,10 @@ enum Rt {
     PyMismatch,
     StrChr,
     SeqFsum,
+    SeqIsum,
+    StrChain,
+    SeqImin,
+    SeqImax,
     ListInsert,
     ListRemove,
     TableRemove,
@@ -302,7 +310,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 165] = [
+    const ALL: [Rt; 172] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -388,12 +396,15 @@ impl Rt {
         Rt::Uncaught,
         Rt::DictSet,
         Rt::DictGet,
+        Rt::DictGetFields,
         Rt::SetAdd,
         Rt::TableContains,
+        Rt::TableContainsFields,
         Rt::TableEntry,
         Rt::ViewNew,
         Rt::ListOf,
         Rt::ListSort,
+        Rt::ListSortBy,
         Rt::Argv,
         Rt::StdStream,
         Rt::OsListdir,
@@ -463,6 +474,10 @@ impl Rt {
         Rt::PyMismatch,
         Rt::StrChr,
         Rt::SeqFsum,
+        Rt::SeqIsum,
+        Rt::StrChain,
+        Rt::SeqImin,
+        Rt::SeqImax,
         Rt::ListInsert,
         Rt::ListRemove,
         Rt::TableRemove,
@@ -557,12 +572,15 @@ impl Rt {
             Rt::Uncaught => "pt_uncaught",
             Rt::DictSet => "pt_dict_set",
             Rt::DictGet => "pt_dict_get",
+            Rt::DictGetFields => "pt_dict_get_fields",
             Rt::SetAdd => "pt_set_add",
             Rt::TableContains => "pt_table_contains",
+            Rt::TableContainsFields => "pt_table_contains_fields",
             Rt::TableEntry => "pt_table_entry",
             Rt::ViewNew => "pt_view_new",
             Rt::ListOf => "pt_list_of",
             Rt::ListSort => "pt_list_sort",
+            Rt::ListSortBy => "pt_list_sort_by",
             Rt::Argv => "pt_argv",
             Rt::StdStream => "pt_std_stream",
             Rt::OsListdir => "pt_os_listdir",
@@ -623,6 +641,10 @@ impl Rt {
             Rt::PyMismatch => "pt_py_mismatch",
             Rt::StrChr => "pt_str_chr",
             Rt::SeqFsum => "pt_seq_fsum",
+            Rt::SeqIsum => "pt_seq_isum",
+            Rt::StrChain => "pt_str_chain",
+            Rt::SeqImin => "pt_seq_imin",
+            Rt::SeqImax => "pt_seq_imax",
             Rt::Mark => "pt_mark",
             Rt::ExecNew => "pt_exec_new",
             Rt::ExecEnd => "pt_exec_end",
@@ -706,11 +728,14 @@ impl Rt {
             Rt::Uncaught => (vec![], None),
             Rt::DictSet => (vec![ptr, I64, I64], None),
             Rt::DictGet => (vec![ptr, I64, ptr], Some(I64)),
+            Rt::DictGetFields => (vec![ptr, ptr, ptr, ptr], Some(I64)),
             Rt::SetAdd => (vec![ptr, I64], None),
             Rt::TableContains => (vec![ptr, I64], Some(I8)),
+            Rt::TableContainsFields => (vec![ptr, ptr, ptr], Some(I8)),
             Rt::TableEntry => (vec![ptr, I64, I64], Some(I64)),
             Rt::ViewNew | Rt::ListOf => (vec![ptr, ptr, ptr], Some(ptr)),
             Rt::ListSort => (vec![ptr, I8], None),
+            Rt::ListSortBy => (vec![ptr, ptr, I8], None),
             Rt::ListInsert => (vec![ptr, I64, I64], None),
             Rt::ListRemove | Rt::TableRemove => (vec![ptr, I64], None),
             Rt::ListIndex => (vec![ptr, I64, I8, ptr, ptr, ptr, ptr], Some(I64)),
@@ -773,6 +798,9 @@ impl Rt {
             Rt::PyMismatch => (vec![ptr; 7], None),
             Rt::StrChr => (vec![I64, ptr, ptr, ptr, ptr], Some(ptr)),
             Rt::SeqFsum => (vec![ptr, F64], Some(F64)),
+            Rt::SeqIsum => (vec![ptr, I64, ptr], Some(I64)),
+            Rt::StrChain => (vec![ptr, ptr, I64], Some(ptr)),
+            Rt::SeqImin | Rt::SeqImax => (vec![ptr], Some(I64)),
         }
     }
 }
@@ -1069,6 +1097,8 @@ struct FnGen<'b, 'c, 'r> {
     /// ([`select`]): whether that arm is the one taken, which every
     /// failure test is masked by.
     fail_mask: Option<Value>,
+    /// The searches made by a tuple key's fields, without the tuple.
+    field_keys: fieldkey::FieldKeys,
 }
 
 impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
@@ -1134,6 +1164,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             raise_to: None,
             bound,
             fail_mask: None,
+            field_keys: fieldkey::FieldKeys::default(),
         };
         if registers {
             g.register_reprs()?;
@@ -1146,12 +1177,20 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
         // one search, and is not made again where it stood.
         let reads = dictread::reads(func, |b| merged.contains(&b) || diamonds.contains_key(&b));
         let read_at: std::collections::BTreeSet<BlockId> = reads.values().map(|r| r.ok).collect();
+        // A tuple key made only to be searched for is searched by its
+        // fields, and made only where a miss needs it.
+        g.field_keys = fieldkey::plan(func, types, &reads, |b| {
+            merged.contains(&b) || diamonds.contains_key(&b)
+        });
         for (i, block) in func.blocks.iter().enumerate() {
             if merged.contains(&BlockId(i)) {
                 continue;
             }
             if i > 0 {
                 g.b.switch_to_block(g.blocks[i]);
+            }
+            if let Some(make) = g.field_keys.makes.get(&BlockId(i)).cloned() {
+                g.inst(&make)?;
             }
             let rest;
             let block = match read_at.contains(&BlockId(i)) {
@@ -1173,7 +1212,10 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
                     g.concat_insts(&block.insts)?;
                     g.select_arms(*cond, *d)?;
                 }
-                (_, _, Some(read)) => g.read_head(block, read)?,
+                (_, _, Some(read)) => match g.field_keys.reads.get(&BlockId(i)).cloned() {
+                    Some(keyed) => g.field_read_head(block, read, &keyed)?,
+                    None => g.read_head(block, read)?,
+                },
                 _ => g.body(block)?,
             }
         }
@@ -1303,9 +1345,22 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
                 let (d, k, v) = (self.operand(*list), self.slot(*index), self.slot(*value));
                 self.call_rt(Rt::DictSet, &[d, k, v]);
             }
-            Inst::Sort { list, reverse, .. } => {
+            Inst::Sort {
+                list,
+                keys,
+                reverse,
+                ..
+            } => {
                 let (s, r) = (self.operand(*list), self.operand(*reverse));
-                self.call_rt(Rt::ListSort, &[s, r]);
+                match keys {
+                    Some(keys) => {
+                        let keys = self.operand(*keys);
+                        self.call_rt(Rt::ListSortBy, &[s, keys, r]);
+                    }
+                    None => {
+                        self.call_rt(Rt::ListSort, &[s, r]);
+                    }
+                }
             }
             Inst::Insert {
                 list, index, value, ..

@@ -417,9 +417,12 @@ pub enum Inst {
         span: Span,
     },
     /// Sorts a list in place by `<`, stably; descending when the `Bool`
-    /// `reverse` is true, equal items keeping their order (D70).
+    /// `reverse` is true, equal items keeping their order (D70). With
+    /// `keys`, a list of each item's key at its place, by `<` of the
+    /// keys (D335).
     Sort {
         list: Operand,
+        keys: Option<Operand>,
         reverse: Operand,
         span: Span,
     },
@@ -891,7 +894,12 @@ impl Inst {
             } => [list, index, value].into_iter().any(local),
             Inst::Raise { exc, .. } | Inst::Reverse(exc) => local(exc),
             Inst::Stash | Inst::Restore => false,
-            Inst::Sort { list, reverse, .. } => local(list) || local(reverse),
+            Inst::Sort {
+                list,
+                keys,
+                reverse,
+                ..
+            } => local(list) || local(reverse) || keys.as_ref().is_some_and(local),
             Inst::Insert {
                 list, index, value, ..
             } => [list, index, value].into_iter().any(local),

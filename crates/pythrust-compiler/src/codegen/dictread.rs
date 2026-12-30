@@ -26,18 +26,16 @@ use crate::ir::{Block, BlockId, Func, Inst, LocalId, Operand, Rvalue, Term, Ty};
 /// and the read's local, in the block `ok` the test branches to.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Read {
-    hay: Operand,
-    needle: Operand,
-    found: LocalId,
-    dest: LocalId,
+    pub(super) hay: Operand,
+    pub(super) needle: Operand,
+    pub(super) found: LocalId,
+    pub(super) dest: LocalId,
     pub(super) ok: BlockId,
 }
 
-/// The reads of `func` to make with one search, by the block their test
-/// ends; `apart` says which blocks are not emitted on their own.
-pub(super) fn reads(func: &Func, apart: impl Fn(BlockId) -> bool) -> BTreeMap<BlockId, Read> {
+/// How many branches and jumps of `func` go to each of its blocks.
+pub(super) fn entries(func: &Func) -> Vec<usize> {
     let mut entries = vec![0_usize; func.blocks.len()];
-    let mut defined = vec![0_usize; func.locals.len()];
     for block in &func.blocks {
         let targets = match block.term {
             Term::Goto(to) => vec![to],
@@ -45,6 +43,16 @@ pub(super) fn reads(func: &Func, apart: impl Fn(BlockId) -> bool) -> BTreeMap<Bl
             _ => Vec::new(),
         };
         targets.iter().for_each(|to| entries[to.0] += 1);
+    }
+    entries
+}
+
+/// The reads of `func` to make with one search, by the block their test
+/// ends; `apart` says which blocks are not emitted on their own.
+pub(super) fn reads(func: &Func, apart: impl Fn(BlockId) -> bool) -> BTreeMap<BlockId, Read> {
+    let entries = entries(func);
+    let mut defined = vec![0_usize; func.locals.len()];
+    for block in &func.blocks {
         for inst in &block.insts {
             if let Inst::Assign { dest, .. } = inst {
                 defined[dest.0] += 1;

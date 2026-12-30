@@ -1336,23 +1336,27 @@ fn error_span_points_at_offending_token() {
 // `key=` of `sorted`, `min`, `max` and `list.sort` (step 6-1, D181).
 
 #[test]
-fn key_of_a_name_becomes_comprehensions_over_index_pairs() {
-    for call in [
-        "sorted ( xs , key = f )",
-        "sorted ( xs , key = f , reverse = r )",
-        "min ( xs , key = f )",
-        "max ( 1 , 2 , key = f )",
+fn key_of_a_name_becomes_comprehensions_that_call_it() {
+    // `sorted` hands a copy and its keys to the hidden sort (D335);
+    // `min` and `max` fold pairs of a key and its index.
+    for (call, by) in [
+        ("sorted ( xs , key = f )", "(call <sorted_by> (listcomp "),
+        (
+            "sorted ( xs , key = f , reverse = r )",
+            "(call <sorted_by> (listcomp ",
+        ),
+        ("min ( xs , key = f )", "enumerate"),
+        ("max ( 1 , 2 , key = f )", "enumerate"),
     ] {
         let got = ok(&format!("z = {call} NL"));
-        assert!(
-            got.contains("enumerate") && got.contains("(call f "),
-            "{got}"
-        );
+        assert!(got.contains(by) && got.contains("(call f "), "{got}");
         assert!(!got.contains("key"), "{got}");
     }
+    let plain = ok("z = sorted ( xs , key = f ) NL");
+    assert!(plain.contains("(for x@4 a@4)) False) (for a@4 "), "{plain}");
     let sort = ok("xs . sort ( key = f ) NL");
     assert!(
-        sort.starts_with("(for ") && sort.contains("enumerate"),
+        sort.starts_with("(for ") && sort.contains("<sorted_by>"),
         "{sort}"
     );
 }

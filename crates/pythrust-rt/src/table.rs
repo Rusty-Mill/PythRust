@@ -412,6 +412,37 @@ fn search(t: &PtSeq, items: &[u64], slots: &[usize], k: u64) -> Result<usize, Op
     }
 }
 
+/// [`lookup`] by the slots a key would hold, for a table whose keys are
+/// [`slots_only`] tuples: such a key is hashed and compared as its
+/// slots, so a search needs them and not a tuple made to hold them.
+fn lookup_fields<R>(
+    t: &PtSeq,
+    fields: &[u64],
+    found: impl FnOnce(&[u64], usize) -> Option<R>,
+) -> Option<R> {
+    debug_assert!(slots_only(key_desc(t)));
+    let items = t.items.borrow();
+    let index = t.index.borrow();
+    let slots = &index.as_ref()?.slots;
+    if slots.is_empty() {
+        return None;
+    }
+    let step = stride(t.desc);
+    let mut probe = Probe::new(hash_slots(fields), slots.len());
+    loop {
+        let entry = *slots.get(probe.at)?;
+        if entry == EMPTY {
+            return None;
+        }
+        let stored = items.get(entry * step).copied()?;
+        // SAFETY: a tuple key holds a live tuple.
+        if *unsafe { seq::seq(stored) }.items.borrow() == *fields {
+            return found(&items, entry);
+        }
+        probe.step();
+    }
+}
+
 /// [`find`], or on a miss the free slot [`search`] ended at.
 fn find_or_free(t: &PtSeq, k: u64) -> Result<usize, Option<usize>> {
     let items = t.items.borrow();
@@ -601,6 +632,52 @@ pub unsafe extern "C" fn pt_table_contains(t: *const PtSeq, k: u64) -> u8 {
     u8::from(find(unsafe { table(t) }, k).is_some())
 }
 
+/// [`pt_table_contains`] for the key that is the tuple of the `n` slots
+/// at `fields`, which is not made.
+///
+/// # Safety
+///
+/// `t` is a live dict or set whose keys are tuples of ints, bools and
+/// `None`s, and `fields` points to `n` slots, one for each field.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_table_contains_fields(
+    t: *const PtSeq,
+    fields: *const u64,
+    n: usize,
+) -> u8 {
+    // SAFETY: guaranteed by the caller.
+    let (t, fields) = unsafe { (table(t), std::slice::from_raw_parts(fields, n)) };
+    u8::from(lookup_fields(t, fields, |_, entry| Some(entry)).is_some())
+}
+
+/// [`pt_dict_get`] for the key that is the tuple of the `n` slots at
+/// `fields`, which is not made.
+///
+/// # Safety
+///
+/// `d` is a live dict whose keys are tuples of ints, bools and `None`s,
+/// `fields` points to `n` slots, one for each field, and `status` is
+/// writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_dict_get_fields(
+    d: *const PtSeq,
+    fields: *const u64,
+    n: usize,
+    status: *mut u8,
+) -> u64 {
+    // SAFETY: guaranteed by the caller.
+    let (d, fields) = unsafe { (table(d), std::slice::from_raw_parts(fields, n)) };
+    // Retained under the read borrow, so no writer can free it first.
+    let v = lookup_fields(d, fields, |items, entry| {
+        let v = items.get(entry * 2 + 1).copied()?;
+        seq::inc(value_desc(d), v);
+        Some(v)
+    });
+    // SAFETY: guaranteed by the caller.
+    unsafe { *status = u8::from(v.is_none()) };
+    v.unwrap_or(0)
+}
+
 /// `d[k]`, a new reference; `*status` is 1, and the result 0, when `k`
 /// is missing.
 ///
@@ -747,6 +824,52 @@ mod tests {
                 assert_eq!((pt_dict_get(d, k, &mut status), status), (k + 1, 0));
             }
             seq::dec(b"dii", d as u64);
+        }
+    }
+
+    #[test]
+    fn a_key_given_as_its_slots_is_found_where_its_tuple_is() {
+        let (d, e) = (empty(b"dt\x02ibi"), empty(b"et\x02ib"));
+        let pair = |a: u64, b: u64| {
+            // SAFETY: a new tuple of an int and a bool, pushed its slots.
+            unsafe {
+                let t = seq::pt_seq_new(b"t\x02ib".as_ptr(), 4, 2);
+                [a, b].into_iter().for_each(|v| seq::pt_seq_push(t, v));
+                t as u64
+            }
+        };
+        let mut status = 0;
+        // SAFETY: `d` and `e` are live tables of ours with such keys;
+        // each set takes the reference to the key made for it.
+        unsafe {
+            // Nothing is found in a table with no index yet.
+            assert_eq!(pt_table_contains_fields(e, [1, 1].as_ptr(), 2), 0);
+            assert_eq!(
+                (
+                    pt_dict_get_fields(d, [1, 1].as_ptr(), 2, &mut status),
+                    status
+                ),
+                (0, 1)
+            );
+            // Keys alike in their low bits, and negative ones.
+            let keys = (0..300u64).map(|k| (k.wrapping_mul(64).wrapping_sub(640), k % 2));
+            for (a, b) in keys.clone() {
+                pt_dict_set(d, pair(a, b), a ^ b);
+                pt_set_add(e, pair(a, b));
+            }
+            for (a, b) in keys {
+                let (held, swapped) = ([a, b], [a, 1 - b]);
+                let got = pt_dict_get_fields(d, held.as_ptr(), 2, &mut status);
+                assert_eq!((got, status), (a ^ b, 0), "{held:?}");
+                assert_eq!(got, pt_dict_get(d, pair(a, b), &mut status));
+                assert_eq!(pt_table_contains_fields(e, held.as_ptr(), 2), 1);
+                // The other bool with the same int is another key.
+                let missed = pt_dict_get_fields(d, swapped.as_ptr(), 2, &mut status);
+                assert_eq!((missed, status), (0, 1), "{swapped:?}");
+                assert_eq!(pt_table_contains_fields(e, swapped.as_ptr(), 2), 0);
+            }
+            seq::dec(b"dt\x02ibi", d as u64);
+            seq::dec(b"et\x02ib", e as u64);
         }
     }
 

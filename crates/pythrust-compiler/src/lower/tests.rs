@@ -1305,3 +1305,153 @@ fn tuple_ordering_keeps_inferences_rejected_boundaries() {
         assert!(error.message.contains(message), "{source}: {error}");
     }
 }
+
+/// How many strings each join of `src` takes, in order, and how many
+/// concats it has (D332).
+fn joins(src: &str) -> (Vec<usize>, usize) {
+    let program = lowered(src);
+    let values = program
+        .funcs
+        .iter()
+        .flat_map(|f| &f.blocks)
+        .flat_map(|b| &b.insts)
+        .filter_map(|inst| match inst {
+            Inst::Assign { value, .. } => Some(value),
+            _ => None,
+        });
+    let mut found = (Vec::new(), 0);
+    for value in values {
+        match value {
+            Rvalue::Std(crate::stdlib::StdFn::Chain, parts) => found.0.push(parts.len()),
+            Rvalue::Concat(..) => found.1 += 1,
+            _ => {}
+        }
+    }
+    found
+}
+
+#[test]
+fn a_run_of_string_plus_is_one_join() {
+    let f = |body: &str| {
+        format!("def f(i: int, x: float, s: str, b: bool) -> str:\n    return {body}\nprint(f(1, 2.0, 'a', True))\n")
+    };
+    // Literals, and the text of numbers, bools and strings, laid out or not.
+    assert_eq!(joins(&f("f'{i}|{i}'")), (vec![3], 0));
+    assert_eq!(
+        joins(&f("f'a{i:05d}b{x:.3f}c{s:>6}d{b}e{s!r}'")),
+        (vec![10], 0)
+    );
+    assert_eq!(joins(&f("'a' + s + 'b' + str(i)")), (vec![4], 0));
+    // Two strings are a concat, as they were.
+    assert_eq!(joins(&f("f'{s:>3}|'")), (vec![], 1));
+    // With an int shown as it stands, they are a join: no string for it.
+    assert_eq!(joins(&f("f'{i}|'")), (vec![2], 0));
+    assert_eq!(joins(&f("f'{i}{i}'")), (vec![2], 0));
+    assert_eq!(joins(&f("f'|{s}'")), (vec![], 1));
+    assert_eq!(joins(&f("'a' + s")), (vec![], 1));
+    // A chain that starts with a name keeps its concats (D320).
+    assert_eq!(joins(&f("s + 'a' + s + 'b'")), (vec![], 3));
+    // So does an f-string whose first field is a string variable as it is.
+    assert_eq!(joins(&f("f'{s}|{i}|{i}'")), (vec![], 4));
+    assert_eq!(joins(&f("f'{s:>4}|{i}|{i}'")), (vec![5], 0));
+}
+
+#[test]
+fn an_operand_that_is_not_quiet_ends_the_run_before_it() {
+    let f = |body: &str| {
+        format!("def g(s: str) -> str:\n    print(s)\n    return s\ndef f(i: int, s: str, xs: list[str]) -> str:\n    return {body}\nprint(f(0, 'a', ['b']))\n")
+    };
+    // A call in second place is evaluated before the first `+` either way.
+    assert_eq!(joins(&f("'a' + g(s) + 'b' + s")), (vec![4], 0));
+    // In third place it ends the run: a concat of two, then a join.
+    assert_eq!(joins(&f("'a' + s + g(s) + 'b' + s")), (vec![4], 1));
+    // After a run of three: a join, then a concat with the call's string.
+    assert_eq!(joins(&f("'a' + s + 'b' + g(s)")), (vec![3], 1));
+    // An int in first place is made a string before a call in second
+    // place runs, as its field made one (D333); before a quiet second
+    // it joins as the int.
+    let texts = |src: &str| {
+        let program = lowered(src);
+        let insts = program
+            .funcs
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .flat_map(|b| &b.insts);
+        insts
+            .filter(|inst| {
+                matches!(
+                    inst,
+                    Inst::Assign {
+                        value: Rvalue::ToStr(_),
+                        ..
+                    }
+                )
+            })
+            .count()
+    };
+    assert_eq!(joins(&f("f'{i}{g(s)}'")), (vec![], 1));
+    assert_eq!(texts(&f("f'{i}{g(s)}'")), 1);
+    assert_eq!(joins(&f("f'{i}{g(s)}|{i}'")), (vec![4], 0));
+    assert_eq!(texts(&f("f'{i}{g(s)}|{i}'")), 1);
+    assert_eq!(
+        (joins(&f("f'{i}{s}'")), texts(&f("f'{i}{s}'"))),
+        ((vec![2], 0), 0)
+    );
+    // An index can fail, and arithmetic can overflow: neither is quiet.
+    // The sum joins as an int: its digits are written by the join.
+    assert_eq!(joins(&f("'a' + s + xs[i] + 'b' + s")), (vec![4], 1));
+    assert_eq!(joins(&f("f'{i}|{s}|{i + 1}'")), (vec![4, 2], 0));
+}
+
+#[test]
+fn a_name_that_may_be_unbound_or_a_class_value_is_not_quiet() {
+    let unbound = "def f(i: int, s: str) -> str:\n    if i > 0:\n        t = 'x'\n    return 'a' + s + t + 'b' + s\nprint(f(1, 'a'))\n";
+    assert_eq!(joins(unbound), (vec![4], 1));
+    let class = "class P:\n    def __init__(self, n: int) -> None:\n        self.n = n\n    def __str__(self) -> str:\n        print('str')\n        return 'P'\ndef f(n: int, s: str, p: P) -> str:\n    return f'{n}|{p}|{s}'\nprint(f(1, 'a', P(1)))\n";
+    // The int and the bar are joined before the object's `__str__`
+    // runs, then that with the rest.
+    assert_eq!(joins(class), (vec![2, 4], 0));
+}
+
+/// How many list copies `src` has.
+fn copies(src: &str) -> usize {
+    let program = lowered(src);
+    let insts = program
+        .funcs
+        .iter()
+        .flat_map(|f| &f.blocks)
+        .flat_map(|b| &b.insts);
+    insts
+        .filter(|inst| {
+            matches!(
+                inst,
+                Inst::Assign {
+                    value: Rvalue::CopyList(_),
+                    ..
+                }
+            )
+        })
+        .count()
+}
+
+#[test]
+fn a_comprehension_of_a_lists_own_items_is_a_copy() {
+    let f = |body: &str| {
+        format!("def f(xs: list[int], ws: list[str], d: dict[int, int]) -> int:\n    ys = {body}\n    return len(ys)\nprint(f([1], ['a'], {{1: 2}}))\n")
+    };
+    assert_eq!(copies(&f("[x for x in xs]")), 1);
+    assert_eq!(copies(&f("[w for w in ws]")), 1);
+    assert_eq!(copies(&f("[x for x in [y for y in xs]]")), 2);
+    // A filter, another item, another source or two loops stay loops.
+    for body in [
+        "[x for x in xs if x > 0]",
+        "[x + 1 for x in xs]",
+        "[x for x in d]",
+        "[x for x in range(3)]",
+        "[x for x in xs for w in ws]",
+        "[w for x in xs for w in ws]",
+        "{x for x in xs}",
+    ] {
+        assert_eq!(copies(&f(body)), 0, "{body}");
+    }
+}

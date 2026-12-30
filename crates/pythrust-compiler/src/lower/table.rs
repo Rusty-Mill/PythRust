@@ -506,6 +506,22 @@ impl FnBuilder<'_, '_> {
 
     /// `sorted(xs)`: a new list, of the call's type, of what `xs`
     /// iterates over, sorted by `<`, descending with `reverse=` (D70).
+    /// `<sorted_by>(xs, keys, reverse)` (D335): `xs` sorted where it is by
+    /// its keys, and `xs` itself, so what it holds stays what the
+    /// source's list held.
+    pub(super) fn sorted_by(&mut self, ops: &[Operand], span: Span) -> Result<Operand> {
+        let [list, keys, reverse] = ops else {
+            return Err(internal(span, "a malformed keyed sort"));
+        };
+        self.emit(Inst::Sort {
+            list: *list,
+            keys: Some(*keys),
+            reverse: *reverse,
+            span,
+        });
+        Ok(*list)
+    }
+
     pub(super) fn sorted(&mut self, args: &[Arg], ops: &[Operand], span: Span) -> Result<Operand> {
         let (positional, reverse) = self.sort_args(args, ops, span)?;
         let [xs] = positional.as_slice() else {
@@ -532,6 +548,7 @@ impl FnBuilder<'_, '_> {
         };
         self.emit(Inst::Sort {
             list,
+            keys: None,
             reverse,
             span,
         });
