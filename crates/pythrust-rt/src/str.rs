@@ -163,7 +163,9 @@ impl PtStr {
             return None;
         }
         if source.len() > INLINE {
-            let mut text = String::from(self.text());
+            // Into a freed text's buffer of this size, when one is kept.
+            let mut text = spare(source.len());
+            text.push_str(self.text());
             match upper {
                 true => text.make_ascii_uppercase(),
                 false => text.make_ascii_lowercase(),
