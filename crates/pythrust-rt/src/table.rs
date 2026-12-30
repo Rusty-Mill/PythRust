@@ -17,13 +17,73 @@ use crate::seq::{self, kind, new_seq, slot, Kind, PtSeq};
 
 /// The open-addressing index of a dict or set: entry numbers by hash,
 /// probed as [`Probe`] walks, at most half full. [`EMPTY`] marks a free
-/// slot.
-#[derive(Debug, Default)]
-pub struct Index {
-    slots: Vec<usize>,
+/// slot. A slot is four bytes while every entry number fits in them
+/// ([`NARROW`]) and eight past that: the index is the memory a search
+/// touches at random, so its size is most of what a large table costs
+/// to build and to search (D340).
+#[derive(Debug)]
+pub enum Index {
+    Narrow(Vec<u32>),
+    Wide(Vec<usize>),
 }
 
 const EMPTY: usize = usize::MAX;
+
+/// The most slots an index of four-byte slots has. It is at most half
+/// full, so its entry numbers stay under `u32::MAX`, which marks a free
+/// slot there. Tests take it small, to reach the wide form.
+const NARROW: usize = if cfg!(test) { 512 } else { 1 << 31 };
+
+impl Default for Index {
+    fn default() -> Index {
+        Index::Narrow(Vec::new())
+    }
+}
+
+impl Index {
+    /// An index of `slots` free slots.
+    fn free(slots: usize) -> Index {
+        if slots <= NARROW {
+            return Index::Narrow(vec![u32::MAX; slots]);
+        }
+        Index::Wide(vec![EMPTY; slots])
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Index::Narrow(slots) => slots.len(),
+            Index::Wide(slots) => slots.len(),
+        }
+    }
+
+    /// The entry number in slot `at`, [`EMPTY`] for a free slot.
+    fn entry(&self, at: usize) -> Option<usize> {
+        match self {
+            Index::Narrow(slots) => slots.get(at).map(|e| match *e {
+                u32::MAX => EMPTY,
+                e => e as usize,
+            }),
+            Index::Wide(slots) => slots.get(at).copied(),
+        }
+    }
+
+    /// Puts `entry` in slot `at`. A narrow index holds only entry
+    /// numbers under `u32::MAX` ([`NARROW`]), so the cast keeps it.
+    fn set(&mut self, at: usize, entry: usize) {
+        match self {
+            Index::Narrow(slots) => {
+                if let Some(slot) = slots.get_mut(at) {
+                    *slot = entry as u32;
+                }
+            }
+            Index::Wide(slots) => {
+                if let Some(slot) = slots.get_mut(at) {
+                    *slot = entry;
+                }
+            }
+        }
+    }
+}
 
 /// The slots to try for a hash, in order: CPython's walk. It starts at
 /// the hash's low bits, so keys that are consecutive ints sit side by
@@ -383,15 +443,15 @@ fn find(t: &PtSeq, k: u64) -> Option<usize> {
 fn lookup<R>(t: &PtSeq, k: u64, found: impl FnOnce(&[u64], usize) -> Option<R>) -> Option<R> {
     let items = t.items.borrow();
     let index = t.index.borrow();
-    let entry = search(t, &items, &index.as_ref()?.slots, k).ok()?;
+    let entry = search(t, &items, index.as_ref()?, k).ok()?;
     found(&items, entry)
 }
 
 /// The entry of `t` holding key `k`, or else the free slot of the index
 /// where the search for it ended, which is where an entry for `k` goes
 /// while the index stays as it is; no slot when there is no index yet.
-fn search(t: &PtSeq, items: &[u64], slots: &[usize], k: u64) -> Result<usize, Option<usize>> {
-    if slots.is_empty() {
+fn search(t: &PtSeq, items: &[u64], slots: &Index, k: u64) -> Result<usize, Option<usize>> {
+    if slots.len() == 0 {
         return Err(None);
     }
     let step = stride(t.desc);
@@ -400,7 +460,7 @@ fn search(t: &PtSeq, items: &[u64], slots: &[usize], k: u64) -> Result<usize, Op
     let hash = keyed.hash(desc, k);
     let mut probe = Probe::new(hash, slots.len());
     loop {
-        let entry = *slots.get(probe.at).ok_or(None)?;
+        let entry = slots.entry(probe.at).ok_or(None)?;
         if entry == EMPTY {
             return Err(Some(probe.at));
         }
@@ -423,14 +483,14 @@ fn lookup_fields<R>(
     debug_assert!(slots_only(key_desc(t)));
     let items = t.items.borrow();
     let index = t.index.borrow();
-    let slots = &index.as_ref()?.slots;
-    if slots.is_empty() {
+    let slots = index.as_ref()?;
+    if slots.len() == 0 {
         return None;
     }
     let step = stride(t.desc);
     let mut probe = Probe::new(hash_slots(fields), slots.len());
     loop {
-        let entry = *slots.get(probe.at)?;
+        let entry = slots.entry(probe.at)?;
         if entry == EMPTY {
             return None;
         }
@@ -448,20 +508,18 @@ fn find_or_free(t: &PtSeq, k: u64) -> Result<usize, Option<usize>> {
     let items = t.items.borrow();
     let index = t.index.borrow();
     match index.as_ref() {
-        Some(index) => search(t, &items, &index.slots, k),
+        Some(index) => search(t, &items, index, k),
         None => Err(None),
     }
 }
 
 /// Records entry `entry`, keyed by `k`, in `slots`.
-fn place(slots: &mut [usize], hash: usize, entry: usize) {
+fn place(slots: &mut Index, hash: usize, entry: usize) {
     let mut probe = Probe::new(hash, slots.len());
-    while slots.get(probe.at).is_some_and(|s| *s != EMPTY) {
+    while slots.entry(probe.at).is_some_and(|e| e != EMPTY) {
         probe.step();
     }
-    if let Some(s) = slots.get_mut(probe.at) {
-        *s = entry;
-    }
+    slots.set(probe.at, entry);
 }
 
 /// Appends key `k` (and value `v` for a dict), adding references, and
@@ -486,24 +544,21 @@ fn append(t: &PtSeq, k: u64, v: Option<u64>, free: Option<usize>) {
         entries(t.desc, items.len())
     };
     let mut index = t.index.borrow_mut();
-    let slots = &mut index.get_or_insert_with(Box::default).slots;
+    let slots = &mut **index.get_or_insert_with(Box::default);
     if entries * 2 > slots.len() {
         grow(t, slots, entries);
         return;
     }
     // Still free: nothing has touched the index since the search.
-    match free
-        .and_then(|at| slots.get_mut(at))
-        .filter(|slot| **slot == EMPTY)
-    {
-        Some(slot) => *slot = entries - 1,
+    match free.filter(|at| slots.entry(*at) == Some(EMPTY)) {
+        Some(at) => slots.set(at, entries - 1),
         None => place(slots, hash_of(key, k), entries - 1),
     }
 }
 
 /// Rebuilds `slots` with room for twice `entries`.
-fn grow(t: &PtSeq, slots: &mut Vec<usize>, entries: usize) {
-    *slots = vec![EMPTY; (entries * 2).next_power_of_two()];
+fn grow(t: &PtSeq, slots: &mut Index, entries: usize) {
+    *slots = Index::free((entries * 2).next_power_of_two());
     let items = t.items.borrow();
     let (step, key) = (stride(t.desc), key_desc(t));
     for (entry, k) in items.iter().step_by(step).enumerate() {
@@ -597,7 +652,7 @@ pub unsafe extern "C" fn pt_table_remove(d: *const PtSeq, k: u64) {
     };
     {
         let mut index = d.index.borrow_mut();
-        let slots = &mut index.get_or_insert_with(Box::default).slots;
+        let slots = &mut **index.get_or_insert_with(Box::default);
         let entries = d.items.borrow().len() / step;
         grow(d, slots, entries);
     }
@@ -809,15 +864,19 @@ mod tests {
                 let Err(free) = find_or_free(t, k) else {
                     panic!("{k} is not in yet");
                 };
-                let before = t.index.borrow().as_ref().map_or(0, |i| i.slots.len());
+                let before = t.index.borrow().as_ref().map_or(0, |i| i.len());
                 pt_dict_set(d, k, k + 1);
                 let entry = find(t, k).unwrap();
-                let slots = t.index.borrow().as_ref().unwrap().slots.clone();
+                let index = t.index.borrow();
+                let slots = index.as_ref().unwrap();
+                let all: Vec<usize> = (0..slots.len()).filter_map(|at| slots.entry(at)).collect();
                 // Where the search ended, unless the index grew for it.
-                let held = slots.iter().position(|s| *s == entry).unwrap();
+                let held = all.iter().position(|s| *s == entry).unwrap();
                 let grew = slots.len() != before;
                 assert!(grew || free == Some(held), "{k}: {free:?}, {held}");
-                assert_eq!(slots.iter().filter(|s| **s != EMPTY).count(), entry + 1);
+                assert_eq!(all.iter().filter(|s| **s != EMPTY).count(), entry + 1);
+                // Four-byte slots up to NARROW of them, eight past it.
+                assert_eq!(matches!(**slots, Index::Narrow(_)), slots.len() <= NARROW);
             }
             let mut status = 0;
             for k in (0..400u64).map(|k| k * 64 + 7) {
