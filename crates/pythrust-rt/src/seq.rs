@@ -3100,19 +3100,27 @@ pub unsafe extern "C" fn pt_list_slice(
         step,
     );
     let desc = slot(s.desc, 0);
+    // How many slots are selected, known without walking them.
+    let count = indices.as_ref().map_or(0, ExactSizeIterator::len);
     let all = indices.into_iter().flatten();
     // A step of one selects one run of slots, copied whole; any other
     // gathers its slots one by one.
     let run = match (step, all.clone().next()) {
-        (1, Some(first)) => items.get(first..first + all.clone().count()),
+        (1, Some(first)) => items.get(first..first + count),
         _ => None,
     };
-    let selected: Vec<u64> = match run {
-        Some(run) => run.to_vec(),
-        None => all.map(|k| items[k]).collect(),
-    };
-    selected.iter().for_each(|v| inc(desc, *v));
-    new_seq(s.desc, selected)
+    // Numbers, bools and `None`s are not counted.
+    let counted = !matches!(desc, [b'i' | b'f' | b'b' | b'n']);
+    // Into a freed list's buffer, when this thread kept one.
+    gathered(s.desc, |selected| {
+        match run {
+            Some(run) => selected.extend_from_slice(run),
+            None => selected.extend(all.map(|k| items[k])),
+        }
+        if counted {
+            selected.iter().for_each(|v| inc(desc, *v));
+        }
+    })
 }
 
 #[cfg(test)]
