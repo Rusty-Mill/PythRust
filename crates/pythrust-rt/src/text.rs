@@ -24,6 +24,9 @@ pub fn is_space(c: char) -> bool {
 /// the text's length times the needle's at worst, which this bounds.
 pub const SHORT_NEEDLE: usize = 16;
 
+/// The shortest text [`find_from`] scans eight bytes at a time.
+const BY_WORDS: usize = 32;
+
 /// Where non-empty `needle` first starts in `hay` at or after `from`:
 /// candidates by its first byte, then the rest compared. The standard
 /// searcher is prepared anew for every search, which costs more than a
@@ -32,6 +35,10 @@ pub const SHORT_NEEDLE: usize = 16;
 pub fn find_from(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     let (first, rest) = needle.split_first()?;
     let last_start = hay.len().checked_sub(needle.len())?;
+    if hay.len() >= BY_WORDS {
+        return find_by_words(hay, (*first, rest), from, last_start);
+    }
+    // A few bytes are looked at one by one sooner than words are set up.
     let mut at = from;
     while at <= last_start {
         if hay[at] == *first && hay[at + 1..at + needle.len()] == *rest {
@@ -40,6 +47,50 @@ pub fn find_from(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         at += 1;
     }
     None
+}
+
+/// [`find_from`] for a longer text: the needle's first byte is looked
+/// for eight bytes at a time, among the starts up to `last_start`, which
+/// leave room for the whole needle. Kept out of line so that the short
+/// scan stays small where it is called.
+#[inline(never)]
+fn find_by_words(
+    hay: &[u8],
+    (first, rest): (u8, &[u8]),
+    from: usize,
+    last_start: usize,
+) -> Option<usize> {
+    let starts = hay.get(..=last_start)?;
+    let mut at = from;
+    while let Some(hit) = byte_from(starts, first, at) {
+        if hay[hit + 1..=hit + rest.len()] == *rest {
+            return Some(hit);
+        }
+        at = hit + 1;
+    }
+    None
+}
+
+/// Where byte `b` first is in `hay` at or after `from`. Eight bytes are
+/// tested at a time: a word XORed with `b` in every byte has a zero byte
+/// exactly where `hay` holds `b`, and the lowest such byte is found
+/// without looking at each one.
+fn byte_from(hay: &[u8], b: u8, from: usize) -> Option<usize> {
+    const LOW: u64 = 0x0101_0101_0101_0101;
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    let (words, tail) = hay.get(from..)?.as_chunks::<8>();
+    let every = LOW * u64::from(b);
+    for (k, word) in words.iter().enumerate() {
+        let x = u64::from_le_bytes(*word) ^ every;
+        // The lowest set bit marks the first zero byte of `x`; a borrow
+        // can only set bits above it.
+        let zero = x.wrapping_sub(LOW) & !x & HIGH;
+        if zero != 0 {
+            return Some(from + k * 8 + (zero.trailing_zeros() / 8) as usize);
+        }
+    }
+    let at = from + words.len() * 8;
+    tail.iter().position(|c| *c == b).map(|k| at + k)
 }
 
 /// Whether non-empty `sub` is short enough for [`find_from`].
@@ -569,6 +620,23 @@ mod tests {
         }
         let grown = format!("{long}{long}");
         assert!(contains(&grown, &long));
+        // Every position of a byte, at every start, as a plain scan
+        // finds it: across word boundaries, in the tail, and with bytes
+        // one bit off the wanted one next to it.
+        let hay: Vec<u8> = (0..61_u8)
+            .map(|i| [b'a', b'`', 0xE1, b'b', 0x80][usize::from(i) % 5])
+            .collect();
+        for b in [b'a', b'b', b'`', 0x80, 0xE1, 0, 0xFF] {
+            for from in 0..=hay.len() + 1 {
+                let plain = hay
+                    .iter()
+                    .enumerate()
+                    .skip(from)
+                    .find(|(_, c)| **c == b)
+                    .map(|(k, _)| k);
+                assert_eq!(byte_from(&hay, b, from), plain, "{b} from {from}");
+            }
+        }
         assert_eq!(find_from(b"abc", b"", 0), None);
         assert_eq!(find_from(b"abcabc", b"bc", 2), Some(4));
         assert_eq!(find_from(b"abc", b"bc", 3), None);
