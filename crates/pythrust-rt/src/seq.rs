@@ -1687,8 +1687,11 @@ pub unsafe extern "C" fn pt_list_copy(s: *const PtSeq) -> *mut PtSeq {
     let s = unsafe { seq(s as u64) };
     let desc = slot(s.desc, 0);
     // Retained under the read borrow, so no writer can free one first.
+    // Numbers, bools and `None`s have nothing to retain.
     let items = s.items.borrow();
-    items.iter().for_each(|v| inc(desc, *v));
+    if !plain_only(s.desc) {
+        items.iter().for_each(|v| inc(desc, *v));
+    }
     // Into a freed list's buffer when this thread kept one.
     let copy = allocate(s.desc, Vec::new(), items.len(), 0);
     // SAFETY: `copy` was just made and is this call's alone.
@@ -1720,7 +1723,10 @@ pub unsafe extern "C" fn pt_list_extend(s: *const PtSeq, t: *const PtSeq) {
     let from = t.items.borrow();
     let mut into = s.items.borrow_mut();
     let marked = into.is_marked();
-    from.iter().for_each(|v| store(desc, *v, marked));
+    // Numbers, bools and `None`s are neither marked nor counted.
+    if !plain_only(s.desc) {
+        from.iter().for_each(|v| store(desc, *v, marked));
+    }
     into.extend_from_slice(&from);
 }
 
@@ -1757,6 +1763,12 @@ pub unsafe extern "C" fn pt_list_scale(s: *const PtSeq, n: i64) -> u8 {
     if items.try_reserve_exact(more).is_err() {
         return 1;
     }
+    if plain_only(s.desc) {
+        // Numbers, bools and `None`s are neither marked nor counted: the
+        // slots are copied a stretch at a time, into the room reserved.
+        scale_plain(&mut items, len, more);
+        return 0;
+    }
     let marked = items.is_marked();
     for k in (0..len).cycle().take(more) {
         let v = items[k];
@@ -1764,6 +1776,22 @@ pub unsafe extern "C" fn pt_list_scale(s: *const PtSeq, n: i64) -> u8 {
         items.push(v);
     }
     0
+}
+
+/// Appends `more` slots to `items`, its first `len` repeated in order:
+/// one slot is filled in, any more are copied from what is there
+/// already, twice as many each time.
+fn scale_plain(items: &mut Vec<u64>, len: usize, more: usize) {
+    let end = len + more;
+    if let [only] = items[..] {
+        return items.resize(end, only);
+    }
+    while items.len() < end {
+        // A whole number of repeats is there, so any stretch from the
+        // start carries the pattern on.
+        let take = items.len().min(end - items.len());
+        items.extend_from_within(..take);
+    }
 }
 
 /// Appends `items` to list `s`, each gaining a reference.
@@ -3750,6 +3778,33 @@ mod tests {
             pt_list_sort(xs, 0);
             assert_eq!(shown(xs), "[0.0, -0.0, 0.0, 1.0]");
             pt_seq_dec(xs);
+        }
+    }
+
+    #[test]
+    fn lists_of_numbers_copy_extend_and_repeat_as_counted_ones_do() {
+        for (len, n) in [(1, 1), (1, 7), (2, 2), (3, 5), (5, 4), (7, 1), (4, 33)] {
+            let pattern: Vec<u64> = (10..10 + len).collect();
+            let xs = make(b"li", &pattern);
+            // SAFETY: all live until dropped below, each once.
+            unsafe {
+                assert_eq!(pt_list_scale(xs, n), 0);
+                let want: Vec<u64> = (0..n).flat_map(|_| pattern.clone()).collect();
+                assert_eq!(*seq(xs as u64).items.borrow(), want, "{len} x {n}");
+                let copy = pt_list_copy(xs);
+                pt_list_extend(copy, xs);
+                pt_list_extend(copy, copy);
+                let twice = [want.clone(), want.clone()].concat();
+                let four = [twice.clone(), twice].concat();
+                assert_eq!(*seq(copy as u64).items.borrow(), four);
+                assert_eq!(
+                    *seq(xs as u64).items.borrow(),
+                    want,
+                    "the source is as it was"
+                );
+                pt_seq_dec(copy);
+                pt_seq_dec(xs);
+            }
         }
     }
 
