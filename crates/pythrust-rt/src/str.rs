@@ -541,7 +541,7 @@ pub unsafe extern "C" fn pt_str_cmp(a: *const PtStr, b: *const PtStr) -> i64 {
 pub unsafe extern "C" fn pt_str_contains(hay: *const PtStr, needle: *const PtStr) -> u8 {
     // SAFETY: guaranteed by the caller.
     let (hay, needle) = unsafe { (borrow(hay), borrow(needle)) };
-    u8::from(hay.text().contains(needle.text()))
+    u8::from(text::contains(hay.text(), needle.text()))
 }
 
 /// The text of `p`, or `None` for null.
@@ -667,18 +667,31 @@ fn replaced(s: &PtStr, old: &PtStr, new: &PtStr) -> Replaced {
     if from.is_empty() {
         return Replaced::Other;
     }
-    let found = text.matches(from).count();
+    let (hay, needle) = (text.as_bytes(), from.as_bytes());
+    // The scan below compares up to the whole of `old` at each place.
+    if needle.len() > text::SHORT_NEEDLE {
+        return Replaced::Other;
+    }
+    let mut found = 0;
+    let mut at = 0;
+    while let Some(hit) = text::find_from(hay, needle, at) {
+        found += 1;
+        at = hit + needle.len();
+    }
     if found == 0 {
         return Replaced::Unchanged;
     }
     let len = text.len() - found * from.len() + found * to.len();
     let mut out = String::with_capacity(len);
-    for (k, kept) in text.split(from).enumerate() {
-        if k > 0 {
-            out.push_str(to);
-        }
-        out.push_str(kept);
+    let mut kept = 0;
+    while let Some(hit) = text::find_from(hay, needle, kept) {
+        // Both ends are where a whole match starts or ends, so they
+        // are character boundaries of `text`.
+        out.push_str(&text[kept..hit]);
+        out.push_str(to);
+        kept = hit + needle.len();
     }
+    out.push_str(&text[kept..]);
     Replaced::Made(PtStr {
         rc: crate::sync::Count::new(),
         chars: s.chars - found * old.chars + found * new.chars,

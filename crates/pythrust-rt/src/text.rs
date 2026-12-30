@@ -20,9 +20,67 @@ pub fn is_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
+/// The longest text [`find_from`] is asked to look for: its scan is
+/// the text's length times the needle's at worst, which this bounds.
+pub const SHORT_NEEDLE: usize = 16;
+
+/// Where non-empty `needle` first starts in `hay` at or after `from`:
+/// candidates by its first byte, then the rest compared. The standard
+/// searcher is prepared anew for every search, which costs more than a
+/// short text takes to scan. Matches of whole UTF-8 texts found by
+/// bytes are the ones found by characters.
+pub fn find_from(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    let (first, rest) = needle.split_first()?;
+    let last_start = hay.len().checked_sub(needle.len())?;
+    let mut at = from;
+    while at <= last_start {
+        if hay[at] == *first && hay[at + 1..at + needle.len()] == *rest {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// Whether non-empty `sub` is short enough for [`find_from`].
+fn short(sub: &str) -> bool {
+    (1..=SHORT_NEEDLE).contains(&sub.len())
+}
+
+/// `sub in s`.
+pub fn contains(s: &str, sub: &str) -> bool {
+    match short(sub) {
+        true => find_from(s.as_bytes(), sub.as_bytes(), 0).is_some(),
+        false => s.contains(sub),
+    }
+}
+
+/// [`is_space`] for an ASCII byte.
+fn is_space_byte(b: u8) -> bool {
+    matches!(b, b' ' | b'\t'..=b'\r' | 0x1c..=0x1f)
+}
+
 /// `s.split()`: the runs of non-space, with no empty parts.
 pub fn split_space(s: &str) -> Vec<&str> {
-    s.split(is_space).filter(|p| !p.is_empty()).collect()
+    if !s.is_ascii() {
+        return s.split(is_space).filter(|p| !p.is_empty()).collect();
+    }
+    // ASCII: a byte is a character, so the runs are found by bytes.
+    let bytes = s.as_bytes();
+    let mut parts = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if is_space_byte(bytes[at]) {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while at < bytes.len() && !is_space_byte(bytes[at]) {
+            at += 1;
+        }
+        parts.push(&s[start..at]);
+    }
+    parts
 }
 
 /// `s.split(sep)`: every part between two `sep`s, empty ones too;
@@ -31,7 +89,18 @@ pub fn split<'s>(s: &'s str, sep: &str) -> Option<Vec<&'s str>> {
     if sep.is_empty() {
         return None;
     }
-    Some(s.split(sep).collect())
+    if !short(sep) {
+        return Some(s.split(sep).collect());
+    }
+    let mut parts = Vec::new();
+    let mut kept = 0;
+    while let Some(hit) = find_from(s.as_bytes(), sep.as_bytes(), kept) {
+        // A whole match starts and ends on character boundaries.
+        parts.push(&s[kept..hit]);
+        kept = hit + sep.len();
+    }
+    parts.push(&s[kept..]);
+    Some(parts)
 }
 
 /// `s.strip(chars)` at `side`: drops the code points in `chars` from
@@ -63,7 +132,11 @@ fn chars_before(s: &str, at: usize) -> usize {
 /// index of the first or last `sub`, or `None`. An empty `sub` is found
 /// at 0, or at the end from the right, as in CPython.
 pub fn find(s: &str, sub: &str, right: bool) -> Option<usize> {
-    let at = if right { s.rfind(sub) } else { s.find(sub) }?;
+    let at = match (right, short(sub)) {
+        (true, _) => s.rfind(sub),
+        (false, true) => find_from(s.as_bytes(), sub.as_bytes(), 0),
+        (false, false) => s.find(sub),
+    }?;
     Some(chars_before(s, at))
 }
 
@@ -85,7 +158,16 @@ pub fn count(s: &str, sub: &str) -> usize {
             .map(|part| usize::from(run(part)))
             .sum();
     }
-    s.matches(sub).count()
+    if !short(sub) {
+        return s.matches(sub).count();
+    }
+    let mut found = 0;
+    let mut at = 0;
+    while let Some(hit) = find_from(s.as_bytes(), sub.as_bytes(), at) {
+        found += 1;
+        at = hit + sub.len();
+    }
+    found
 }
 
 /// `s.upper()` (`upper` true) or `s.lower()`: Rust's full Unicode case
@@ -436,6 +518,60 @@ pub const CHR_SURROGATE: &str = "chr() arg is a surrogate, which a str cannot ho
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_needles_are_found_as_the_standard_searcher_finds_them() {
+        let hays = [
+            "",
+            "a",
+            "aaaa",
+            "abcabcabc",
+            "the quick brown fox jumps over the lazy dog",
+            "é中🙂é中🙂",
+            "a,b,,c,",
+            ",",
+            "aab",
+        ];
+        let long = "x".repeat(SHORT_NEEDLE + 1);
+        let needles = [
+            "a", "aa", "ab", "abc", "the", ",", ",,", "é", "中🙂", "dog", "z", "aab", &long,
+        ];
+        for hay in hays {
+            for needle in needles {
+                let case = format!("{hay:?} {needle:?}");
+                assert_eq!(contains(hay, needle), hay.contains(needle), "{case}");
+                assert_eq!(count(hay, needle), hay.matches(needle).count(), "{case}");
+                let parts: Vec<&str> = hay.split(needle).collect();
+                assert_eq!(split(hay, needle), Some(parts), "{case}");
+                let at = hay.find(needle).map(|at| hay[..at].chars().count());
+                assert_eq!(find(hay, needle, false), at, "{case}");
+            }
+        }
+        let grown = format!("{long}{long}");
+        assert!(contains(&grown, &long));
+        assert_eq!(find_from(b"abc", b"", 0), None);
+        assert_eq!(find_from(b"abcabc", b"bc", 2), Some(4));
+        assert_eq!(find_from(b"abc", b"bc", 3), None);
+    }
+
+    #[test]
+    fn ascii_whitespace_splits_as_the_character_path_does() {
+        let texts = [
+            "",
+            "   ",
+            "alpha beta   gamma\tdelta  epsilon",
+            " lead and trail ",
+            "a\x0bb\x0cc\rd\ne\x1cf\x1dg\x1eh\x1fi",
+            "one",
+            "a\x00b \x7fc",
+        ];
+        for text in texts {
+            assert!(text.is_ascii());
+            let slow: Vec<&str> = text.split(is_space).filter(|p| !p.is_empty()).collect();
+            assert_eq!(split_space(text), slow, "{text:?}");
+        }
+        assert_eq!(split_space("é\u{a0}中 x"), ["é", "中", "x"]);
+    }
 
     /// With places, the quotient of exact integers is what the written
     /// digits parse to, bit for bit, wherever it answers.
