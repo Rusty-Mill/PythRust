@@ -970,7 +970,54 @@ enum Step {
 /// Appends Python's `repr` of slot `v` of type `desc` to `out`. A loop
 /// with its own stack, since exceptions nest to any depth.
 pub(crate) fn repr(desc: &'static [u8], v: u64, out: &mut String) -> Result<(), TooDeep> {
+    if let Some(types) = flat(desc) {
+        // SAFETY: a list or tuple slot holds a live sequence.
+        show_flat(unsafe { seq(v) }, types, out);
+        return Ok(());
+    }
     repr_holding(desc, v, out, &mut Held::new())
+}
+
+/// The slot types of a list or tuple that holds only numbers, bools,
+/// `None` and strings, each one byte of `desc`: one type for a list, one
+/// a field for a tuple. Showing such a sequence nests nothing, closes no
+/// cycle and runs no program code, so it needs no walk.
+fn flat(desc: &'static [u8]) -> Option<&'static [u8]> {
+    let leaf = |ty: &u8| matches!(ty, b'i' | b'f' | b'b' | b'n' | b's');
+    let types = match desc {
+        [b'l', _] => desc.get(1..)?,
+        [b't', n, rest @ ..] => rest.get(..usize::from(*n))?,
+        _ => return None,
+    };
+    types.iter().all(leaf).then_some(types)
+}
+
+/// [`repr`] of a [`flat`] sequence: `[1, 2.5]`, `('a',)`, `()`.
+fn show_flat(s: &PtSeq, types: &[u8], out: &mut String) {
+    use std::fmt::Write;
+    let tuple = kind(s.desc) == Kind::Tuple;
+    let items = s.items.borrow();
+    out.push(if tuple { '(' } else { '[' });
+    for (k, v) in items.iter().enumerate() {
+        if k > 0 {
+            out.push_str(", ");
+        }
+        // A list's one type is every item's.
+        match types.get(if tuple { k } else { 0 }) {
+            // Writing to a `String` never fails.
+            Some(b'i') => _ = write!(out, "{}", *v as i64),
+            Some(b'f') => out.push_str(crate::num::shown(f64::from_bits(*v)).as_str()),
+            Some(b'b') => out.push_str(if *v != 0 { "True" } else { "False" }),
+            // SAFETY: a string slot holds a live string.
+            Some(b's') => out.push_str(&pstr::repr(unsafe { text(*v) })),
+            _ => out.push_str("None"),
+        }
+    }
+    out.push_str(match (tuple, items.len()) {
+        (true, 1) => ",)",
+        (true, _) => ")",
+        (false, _) => "]",
+    });
 }
 
 /// [`repr`], leaving the borrows of the containers it read in `held`.
@@ -3054,6 +3101,40 @@ mod tests {
             seed ^ (seed >> 29)
         };
         (0..n).map(step).collect()
+    }
+
+    #[test]
+    fn flat_sequences_are_shown_as_the_walk_shows_them() {
+        let word = |w: &str| pstr::into_ptr(PtStr::copied(w)) as u64;
+        let f = |x: f64| x.to_bits();
+        let texts = [word("a'b"), word(""), word("é\n")];
+        let cases: Vec<(&'static [u8], Vec<u64>)> = vec![
+            (b"li", vec![1, (-2i64) as u64, 0]),
+            (b"li", vec![]),
+            (b"lf", vec![f(1.5), f(-0.0), f(1e22), f(f64::NAN)]),
+            (b"lb", vec![1, 0]),
+            (b"ls", texts.to_vec()),
+            (b"t\x00", vec![]),
+            (b"t\x01i", vec![7]),
+            (b"t\x01s", vec![texts[0]]),
+            (b"t\x05ifbns", vec![3, f(2.0), 1, 0, texts[2]]),
+        ];
+        for (desc, items) in cases {
+            assert!(flat(desc).is_some(), "{desc:?}");
+            let xs = make(desc, &items);
+            let (mut direct, mut walked) = (String::new(), String::new());
+            repr(desc, xs as u64, &mut direct).unwrap();
+            repr_holding(desc, xs as u64, &mut walked, &mut Held::new()).unwrap();
+            assert_eq!(direct, walked, "{desc:?}");
+            // SAFETY: made above, dropped once.
+            unsafe { pt_seq_dec(xs) };
+        }
+        // A sequence that nests is left to the walk.
+        assert!(flat(b"lli").is_none() && flat(b"t\x02ili").is_none() && flat(b"i").is_none());
+        // SAFETY: made above, dropped once.
+        texts
+            .iter()
+            .for_each(|w| unsafe { pstr::pt_str_dec(*w as *mut PtStr) });
     }
 
     #[test]
