@@ -1,0 +1,48 @@
+# A nested `enumerate`/`zip` whose target unpacks it too is read part by
+# part; the results are those of building each inner tuple.
+xs = [1, 2, 3, 4]
+ys = [1.5, 2.5, 3.5]
+names = ["a", "bb", "ccc", "dddd", "eeeee"]
+
+for i, (x, y) in enumerate(zip(xs, ys)):
+    print(i, x, y)
+else:
+    print("done")
+
+for (i, n), x in zip(enumerate(names, start=10), xs):
+    print(i, n, x)
+
+for i, (j, (x, n)) in enumerate(enumerate(zip(xs, names), 5)):
+    print(i, j, x, n)
+
+for (x, y), (n, m) in zip(zip(xs, ys), zip(names, names)):
+    print(x, y, n + m)
+
+# A nested item taken whole is still a tuple.
+for i, pair in enumerate(zip(xs, names)):
+    print(i, pair, len(pair))
+
+d = {"k": 1, "j": 2}
+for i, (k, v) in enumerate(d.items()):
+    print(i, k, v)
+
+print([i * x + len(n) for i, (x, n) in enumerate(zip(xs, names)) if x != 2])
+print([(a, b, c) for a, (b, c) in zip(ys, enumerate(xs))])
+
+total = 0
+for r in range(3):
+    for i, (x, n) in enumerate(zip(xs, names)):
+        if i == 2:
+            break
+        total += i + x + len(n)
+print(total)
+
+grown = [1]
+for i, (g, n) in enumerate(zip(grown, names)):
+    if i < 2:
+        grown.append(g + 1)
+    print(i, g, n)
+
+for i, (x, y) in enumerate(zip(xs, [])):
+    print("never")
+print("end")

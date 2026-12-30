@@ -1046,9 +1046,14 @@ where
     });
     let text = match len > INLINE {
         true => {
-            let mut text = String::with_capacity(len);
-            pieces.for_each(|piece| text.push_str(piece.as_str()));
-            Text::Heap(text.into_boxed_str())
+            // Copied as bytes and checked once, whole: a short part's
+            // bytes would each be checked on their way to being a `str`.
+            let mut bytes = Vec::with_capacity(len);
+            pieces.for_each(|piece| bytes.extend_from_slice(piece.as_bytes()));
+            match String::from_utf8(bytes) {
+                Ok(text) => Text::Heap(text.into_boxed_str()),
+                Err(_) => unreachable!("whole texts joined are a whole text"),
+            }
         }
         false => Text::inline(pieces.map(Text::as_bytes)),
     };
