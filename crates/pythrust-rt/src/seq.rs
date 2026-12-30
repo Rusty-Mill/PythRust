@@ -2626,12 +2626,25 @@ pub unsafe extern "C" fn pt_seq_cmp(a: *const PtSeq, b: *const PtSeq) -> i64 {
 
 /// Whether a slot of type `desc` equals `v`, as `==` has it. Two ints or
 /// bools are equal exactly when their slots are, so a search for one
-/// compares slots and walks no type.
-fn equal_to(desc: &'static [u8], v: u64) -> impl Fn(&u64) -> bool {
-    let plain = matches!(kind(desc), Kind::Int | Kind::Bool);
-    move |x| match plain {
-        true => *x == v,
-        false => eq(desc, *x, v),
+/// compares slots and walks no type; a search for a string reads its
+/// text once and compares each slot's bytes with it.
+///
+/// # Safety
+///
+/// `v`, and every slot the result is called on, is a live value of type
+/// `desc`, for as long as the result is used.
+unsafe fn equal_to(desc: &'static [u8], v: u64) -> impl Fn(&u64) -> bool {
+    let kind = kind(desc);
+    let wanted: &[u8] = match kind {
+        // SAFETY: a string slot holds a live string.
+        Kind::Str => unsafe { pstr::borrow(v as *const PtStr) }.bytes(),
+        _ => &[],
+    };
+    move |x| match kind {
+        Kind::Int | Kind::Bool => *x == v,
+        // SAFETY: as above; one object is one text.
+        Kind::Str => *x == v || unsafe { pstr::borrow(*x as *const PtStr) }.bytes() == wanted,
+        _ => eq(desc, *x, v),
     }
 }
 
@@ -2645,7 +2658,8 @@ pub unsafe extern "C" fn pt_list_contains(s: *const PtSeq, v: u64) -> u8 {
     // SAFETY: guaranteed by the caller.
     let s = unsafe { seq(s as u64) };
     let desc = slot(s.desc, 0);
-    u8::from(s.items.borrow().iter().any(equal_to(desc, v)))
+    // SAFETY: `v` and the items are live values of the element type.
+    u8::from(s.items.borrow().iter().any(unsafe { equal_to(desc, v) }))
 }
 
 /// `s.insert(i, v)` on a list: `i` counts from the end when negative,
@@ -2710,7 +2724,12 @@ pub unsafe extern "C" fn pt_list_index(
     // SAFETY: guaranteed by the caller.
     let s = unsafe { seq(s as u64) };
     let desc = slot(s.desc, 0);
-    let found = s.items.borrow().iter().position(equal_to(desc, v));
+    // SAFETY: `v` and the items are live values of the element type.
+    let found = s
+        .items
+        .borrow()
+        .iter()
+        .position(unsafe { equal_to(desc, v) });
     if let Some(at) = found {
         return i64::try_from(at).unwrap_or(i64::MAX);
     }
@@ -2736,9 +2755,9 @@ pub unsafe extern "C" fn pt_list_count(s: *const PtSeq, v: u64) -> i64 {
     // SAFETY: guaranteed by the caller.
     let s = unsafe { seq(s as u64) };
     let desc = slot(s.desc, 0);
-    let n = (s.items.borrow().iter())
-        .filter(|x| equal_to(desc, v)(x))
-        .count();
+    // SAFETY: `v` and the items are live values of the element type.
+    let same = unsafe { equal_to(desc, v) };
+    let n = s.items.borrow().iter().filter(|x| same(x)).count();
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
@@ -3035,6 +3054,46 @@ mod tests {
             seed ^ (seed >> 29)
         };
         (0..n).map(step).collect()
+    }
+
+    #[test]
+    fn a_string_is_found_in_a_list_by_its_text() {
+        let word = |w: &str| pstr::into_ptr(PtStr::copied(w)) as u64;
+        let held = [
+            word("pear"),
+            word(""),
+            word("péar"),
+            word("pear"),
+            word("a longer text than fits inline"),
+        ];
+        let xs = make(b"ls", &held);
+        let cases = [
+            ("pear", 0, 2),
+            ("", 1, 1),
+            ("péar", 2, 1),
+            ("pea", -1, 0),
+            ("pearl", -1, 0),
+        ];
+        // SAFETY: all live until dropped below, each once.
+        unsafe {
+            for (text, at, times) in cases {
+                // Another object with the same text, and the list's own.
+                let probe = word(text);
+                let none = std::ptr::null();
+                assert_eq!(pt_list_contains(xs, probe), u8::from(at >= 0), "{text:?}");
+                assert_eq!(
+                    pt_list_index(xs, probe, 0, none, 0, none, 0),
+                    at,
+                    "{text:?}"
+                );
+                assert_eq!(pt_list_count(xs, probe), times, "{text:?}");
+                pstr::pt_str_dec(probe as *mut PtStr);
+            }
+            assert_eq!(pt_list_contains(xs, held[4]), 1);
+            assert_eq!(pt_list_count(xs, held[3]), 2);
+            pt_seq_dec(xs);
+            held.iter().for_each(|w| pstr::pt_str_dec(*w as *mut PtStr));
+        }
     }
 
     #[test]
