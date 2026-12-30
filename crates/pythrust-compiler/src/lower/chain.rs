@@ -2,7 +2,7 @@
 //! allocation (D332): `a + b + c + d` is `Chain(a, b, c, d)`, where a
 //! concat for each `+` made and dropped a string between every two. An
 //! int a field shows as it stands joins as the int: the join writes its
-//! digits, and no string is made for them.
+//! digits, and no string is made for them (D333).
 //!
 //! The operands are evaluated left to right, as before. What moves is
 //! the allocation, to after the last operand of the run, so a third or
@@ -121,9 +121,18 @@ impl FnBuilder<'_, '_> {
                 continue;
             }
             let (v, _) = self.piece(operand)?;
+            let quiet = self.quiet_since(mark);
             // The second of a run is evaluated before its first `+`
-            // allocates, as it always was.
-            if run.len() >= 2 && (run.len() == RUN_MAX || !self.quiet_since(mark)) {
+            // allocates, as it always was. An int in first place has no
+            // string yet, where its field made one before the second
+            // was evaluated: it is made there unless the second is
+            // quiet (D333).
+            if let (false, [first]) = (quiet, run.as_slice()) {
+                if self.ty(*first) == Ty::Int {
+                    run = vec![self.text_at(mark, *first, made)];
+                }
+            }
+            if run.len() >= 2 && (run.len() == RUN_MAX || !quiet) {
                 run = vec![self.joined_at(mark, &run, made)];
             }
             run.push(v);
@@ -220,12 +229,20 @@ impl FnBuilder<'_, '_> {
     /// The strings `run` joined into a new temporary, made where `mark`
     /// stood: before the operand lowered since.
     fn joined_at(&mut self, mark: Mark, run: &[Operand], span: Span) -> Operand {
+        let whole = self.joined(run);
+        self.made_at(mark, whole, span)
+    }
+
+    /// The text of int `v` in a new temporary, made where `mark` stood.
+    fn text_at(&mut self, mark: Mark, v: Operand, span: Span) -> Operand {
+        self.made_at(mark, Rvalue::ToStr(v), span)
+    }
+
+    /// A new string temporary holding `value`, made where `mark` stood:
+    /// before the operand lowered since.
+    fn made_at(&mut self, mark: Mark, value: Rvalue, span: Span) -> Operand {
         let dest = self.pooled(Ty::Str);
-        let made = Inst::Assign {
-            dest,
-            value: self.joined(run),
-            span,
-        };
+        let made = Inst::Assign { dest, value, span };
         self.blocks[mark.block.0].insts.insert(mark.insts, made);
         Operand::Local(dest)
     }

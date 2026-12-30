@@ -1367,6 +1367,36 @@ fn an_operand_that_is_not_quiet_ends_the_run_before_it() {
     assert_eq!(joins(&f("'a' + s + g(s) + 'b' + s")), (vec![4], 1));
     // After a run of three: a join, then a concat with the call's string.
     assert_eq!(joins(&f("'a' + s + 'b' + g(s)")), (vec![3], 1));
+    // An int in first place is made a string before a call in second
+    // place runs, as its field made one (D333); before a quiet second
+    // it joins as the int.
+    let texts = |src: &str| {
+        let program = lowered(src);
+        let insts = program
+            .funcs
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .flat_map(|b| &b.insts);
+        insts
+            .filter(|inst| {
+                matches!(
+                    inst,
+                    Inst::Assign {
+                        value: Rvalue::ToStr(_),
+                        ..
+                    }
+                )
+            })
+            .count()
+    };
+    assert_eq!(joins(&f("f'{i}{g(s)}'")), (vec![], 1));
+    assert_eq!(texts(&f("f'{i}{g(s)}'")), 1);
+    assert_eq!(joins(&f("f'{i}{g(s)}|{i}'")), (vec![4], 0));
+    assert_eq!(texts(&f("f'{i}{g(s)}|{i}'")), 1);
+    assert_eq!(
+        (joins(&f("f'{i}{s}'")), texts(&f("f'{i}{s}'"))),
+        ((vec![2], 0), 0)
+    );
     // An index can fail, and arithmetic can overflow: neither is quiet.
     // The sum joins as an int: its digits are written by the join.
     assert_eq!(joins(&f("'a' + s + xs[i] + 'b' + s")), (vec![4], 1));

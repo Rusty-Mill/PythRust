@@ -142,6 +142,9 @@ def main():
                 # A run joined in one allocation (D332), then an operand that
                 # is not quiet: the join is made, and refused, before it runs.
                 'joined_prefix': 'def later() -> str:\n    return "LATER"\ndef f(a: str, b: str) -> str:\n    return "%s" + a + b + later()\ntry:\n    print(f("%s", "%s"))\nexcept Exception:\n    print("caught")\n' % (C, A, B),
+                # An int field in first place, then a call (D333): the int's
+                # string is made, and refused, before the call runs.
+                'int_prefix': 'def later() -> str:\n    return "LATER"\ndef f(i: int) -> str:\n    return f"{i}{later()}"\ntry:\n    print(f(123456789012345678))\nexcept Exception:\n    print("caught")\n',
                 'fused': head+'    return a + b + c\ntry:\n    print(chain('+operands+'))\nexcept Exception:\n    print("caught")\n',
             }.items():
                 src=tmp/(version+'-'+kind+'.pyr')

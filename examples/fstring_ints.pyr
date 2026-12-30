@@ -1,5 +1,5 @@
 # An int that an f-string field shows as it stands is written by the join
-# itself (D332): signs, zero, the widest ints, fields beside text that is
+# itself (D333): signs, zero, the widest ints, fields beside text that is
 # not ASCII, results short and long, and one or two pieces.
 def f(i: int, s: str) -> None:
     print(f"{i}|{i}")
