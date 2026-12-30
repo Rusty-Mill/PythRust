@@ -16,7 +16,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-WRAPS = ['pt_str_new', 'pt_str_concat', 'pt_str_concat3', 'malloc', 'calloc', 'realloc', 'memcpy', 'memmove']
+WRAPS = ['pt_str_new', 'pt_static_str', 'pt_str_concat', 'pt_str_concat3', 'malloc', 'calloc', 'realloc', 'memcpy', 'memmove']
 
 
 def run(cmd, env=None):
@@ -62,14 +62,22 @@ def main():
             affinity=sorted(os.sched_getaffinity(0)), runs=args.runs,
             cc=run([cc,'--version']).stdout.decode().splitlines()[0]), cases={})
     head = 'def chain(a: str, b: str, c: str) -> str:\n'
-    loop = 'total = 0\nfor i in range(100):\n    total += len(chain("é", "中", "🙂"))\nprint(total)\n'
+    # Operands of 24, 27 and 28 bytes: each, and every result, is longer
+    # than the 22 bytes a string holds in its own object (D302), so every
+    # concat here still fills a separately allocated text buffer, which is
+    # what the probe counts copies into.
+    A, B, C = 'é'*12, '中'*9, '🙂'*7
+    operands = '"%s", "%s", "%s"' % (A, B, C)
+    loop = 'total = 0\nfor i in range(100):\n    total += len(chain('+operands+'))\nprint(total)\n'
     # Expected successful concat objects / fused calls / copied bytes, per version.
+    # Unfused: (a+b) copies 51, then +c copies 79; fused copies 79 once;
+    # a+(b+c) copies 55 then 79.
     cases = {
-        'eligible': (head+'    return a + b + c\n'+loop, (200,0,1400), (100,100,900)),
-        'fallback_call': ('def identity(s: str) -> str:\n    print("", end="")\n    return s\n'+head+'    return a + b + identity(c)\n'+loop, (200,0,1400), (200,0,1400)),
-        'fallback_right': (head+'    return a + (b + c)\n'+loop, (200,0,1600), (200,0,1600)),
-        'empty': (head+'    return a + b + c\n'+loop.replace('"é", "中", "🙂"','"", "", ""'), (200,0,0), (100,100,0)),
-        'mixed_empty': (head+'    return a + b + c\n'+loop.replace('"é", "中", "🙂"','"", "中", ""'), (200,0,600), (100,100,300)),
+        'eligible': (head+'    return a + b + c\n'+loop, (200,0,13000), (100,100,7900)),
+        'fallback_call': ('def identity(s: str) -> str:\n    print("", end="")\n    return s\n'+head+'    return a + b + identity(c)\n'+loop, (200,0,13000), (200,0,13000)),
+        'fallback_right': (head+'    return a + (b + c)\n'+loop, (200,0,13400), (200,0,13400)),
+        'empty': (head+'    return a + b + c\n'+loop.replace(operands,'"", "", ""'), (200,0,0), (100,100,0)),
+        'mixed_empty': (head+'    return a + b + c\n'+loop.replace(operands,'"", "%s", ""' % B), (200,0,5400), (100,100,2700)),
         'startup': ('pass\n', (0,0,0), (0,0,0)),
     }
     if not args.verify_only:
@@ -109,8 +117,11 @@ def main():
                 if wanted:
                     actual=tuple(counts[k] for k in ['concat_objects','fused_calls','concat_copied_bytes'])
                     assert actual == wanted,(name,version,actual,wanted)
-                    # Every concat allocates one PtStr; nonempty buffer adds one.
-                    assert counts['concat_allocations'] == wanted[0]*(1 if name == 'empty' else 2),(name,counts)
+                    # A nonempty result here allocates its text buffer; its
+                    # object is one more allocation unless the thread has a
+                    # freed one to reuse (D302). An empty result has no buffer.
+                    buffers=0 if name == 'empty' else wanted[0]
+                    assert buffers <= counts['concat_allocations'] <= buffers+wanted[0],(name,counts)
                     assert counts['concat_reallocations'] == 0,(name,counts)
                 row['versions'][version]=dict(compile_link=build_times,process_execution=execution,binary_sha256=binary_hash,**counts)
             result['cases'][name]=row
@@ -122,8 +133,9 @@ def main():
         for version,compiler in compilers.items():
             checks = {}
             for kind,source in {
-                'fallback_prefix': 'def later() -> str:\n    return "LATER"\ndef f(a: str, b: str) -> str:\n    return a + b + later()\ntry:\n    print(f("a", "b"))\nexcept Exception:\n    print("caught")\n',
-                'fused': head+'    return a + b + c\ntry:\n    print(chain("a", "b", "c"))\nexcept Exception:\n    print("caught")\n',
+                # Long operands: the refused allocation is the prefix's buffer.
+                'fallback_prefix': 'def later() -> str:\n    return "LATER"\ndef f(a: str, b: str) -> str:\n    return a + b + later()\ntry:\n    print(f("%s", "%s"))\nexcept Exception:\n    print("caught")\n' % (A, B),
+                'fused': head+'    return a + b + c\ntry:\n    print(chain('+operands+'))\nexcept Exception:\n    print("caught")\n',
             }.items():
                 src=tmp/(version+'-'+kind+'.pyr')
                 src.write_text(source)

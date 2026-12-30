@@ -2155,7 +2155,9 @@ unsafe fn whole_key(t: u64) -> [i64; WHOLE_MAX] {
     let mut key = [0; WHOLE_MAX];
     // SAFETY: guaranteed by the caller.
     let fields = unsafe { seq(t) }.items.borrow();
-    (key.iter_mut().zip(fields.iter())).for_each(|(to, from)| *to = *from as i64);
+    for (to, from) in key.iter_mut().zip(fields.iter()) {
+        *to = *from as i64;
+    }
     key
 }
 
@@ -2169,61 +2171,242 @@ unsafe fn whole_key(t: u64) -> [i64; WHOLE_MAX] {
 unsafe fn flat_cmp(fields: &[u8], a: u64, b: u64) -> Ordering {
     // SAFETY: guaranteed by the caller.
     let (a, b) = unsafe { (seq(a).items.borrow(), seq(b).items.borrow()) };
-    let pairs = fields.iter().zip(a.iter().zip(b.iter()));
-    let orders = pairs.map(|(ty, (x, y))| match ty {
-        // SAFETY: a string field holds a live string.
-        b's' => unsafe { text(*x).as_bytes().cmp(text(*y).as_bytes()) },
-        b'n' => Ordering::Equal,
-        _ => (*x as i64).cmp(&(*y as i64)),
-    });
-    orders
-        .into_iter()
-        .find(|order| order.is_ne())
-        .unwrap_or(Ordering::Equal)
+    // A plain loop, as in the sorts below: each adapter and closure of
+    // an iterator chain is a function of its own in an unoptimized
+    // runtime, and the size bound (D137) counts them.
+    for (at, ty) in fields.iter().enumerate() {
+        let (x, y) = (a[at], b[at]);
+        let order = match ty {
+            // SAFETY: a string field holds a live string.
+            b's' => unsafe { text(x).as_bytes().cmp(text(y).as_bytes()) },
+            b'n' => Ordering::Equal,
+            _ => (x as i64).cmp(&(y as i64)),
+        };
+        if order.is_ne() {
+            return order;
+        }
+    }
+    Ordering::Equal
 }
 
 /// Sorts `items` in place when their type `desc` is totally ordered
 /// ([`totally_ordered`]), and says whether it did. Equal items keep
 /// their order, as [`merge_sort`] keeps it, also when reversed. Any
 /// other type stays with [`merge_sort`], which asks no total order.
+///
+/// Each closure handed to the standard sort makes its own copy of that
+/// sort in every program that links a sort, which is what the size bound
+/// on a native binary (D137) counts, about 30 KB each with a debug
+/// runtime. So every order goes through [`sort_through`], the
+/// runtime's own merge sort: one copy, a call per compare.
 fn sort_total(desc: &'static [u8], items: &mut [u64], reverse: bool) -> bool {
-    let way = |order: Ordering| match reverse {
-        true => order.reverse(),
-        false => order,
-    };
     match kind(desc) {
-        Kind::Int => items.sort_by(|a, b| way((*a as i64).cmp(&(*b as i64)))),
-        Kind::Bool => items.sort_by(|a, b| way(a.cmp(b))),
+        // A bool slot is 0 or 1, which orders as an int does.
+        Kind::Int | Kind::Bool if items.len() >= BY_BYTES_MIN => sort_ints(items, reverse),
+        Kind::Int | Kind::Bool => sort_through(items, reverse, &|a, b| (a as i64).cmp(&(b as i64))),
         // SAFETY: string slots hold live strings.
-        Kind::Str => {
-            items.sort_by(|a, b| way(unsafe { text(*a).as_bytes().cmp(text(*b).as_bytes()) }))
-        }
+        Kind::Str => sort_through(items, reverse, &|a, b| unsafe {
+            text(a).as_bytes().cmp(text(b).as_bytes())
+        }),
         // A short tuple of ints, bools and `None`s, as a keyed sort makes
         // of each key and its place: the fields are copied out once and
-        // sorted side by side, so no compare reads a tuple.
+        // the places sorted by them, so no compare reads a tuple.
         Kind::Tuple if whole_fields(desc) => {
-            let mut keyed: Vec<([i64; WHOLE_MAX], u64)> = (items.iter())
+            let mut keys = Vec::with_capacity(items.len());
+            let mut places = Vec::with_capacity(items.len());
+            for (place, t) in items.iter().enumerate() {
                 // SAFETY: the items are live tuples of type `desc`.
-                .map(|t| (unsafe { whole_key(*t) }, *t))
-                .collect();
-            keyed.sort_by(|a, b| way(a.0.cmp(&b.0)));
-            (items.iter_mut().zip(keyed)).for_each(|(at, (_, t))| *at = t);
+                keys.push(unsafe { whole_key(*t) });
+                places.push(place as u64);
+            }
+            sort_through(&mut places, reverse, &|a, b| {
+                keys[a as usize].cmp(&keys[b as usize])
+            });
+            for place in places.iter_mut() {
+                *place = items[*place as usize];
+            }
+            items.copy_from_slice(&places);
         }
         // A tuple of ints, bools, strings and `None`s: field by field,
         // no walk.
         Kind::Tuple if flat_fields(desc).is_some() => {
             let fields = flat_fields(desc).unwrap_or_default();
             // SAFETY: the items are live tuples of type `desc`.
-            items.sort_by(|a, b| way(unsafe { flat_cmp(fields, *a, *b) }));
+            sort_through(items, reverse, &|a, b| unsafe { flat_cmp(fields, a, b) });
         }
         // Lists and tuples of the above: `cmp` orders every pair, so
         // the equal it would stand for is never taken.
         _ if totally_ordered(desc) => {
-            items.sort_by(|a, b| way(cmp(desc, *a, *b).unwrap_or(Ordering::Equal)));
+            sort_through(items, reverse, &|a, b| {
+                cmp(desc, a, b).unwrap_or(Ordering::Equal)
+            });
         }
         _ => return false,
     }
     true
+}
+
+/// From this many ints on, a list of them is sorted by bytes
+/// ([`sort_ints`]): under it the counting costs more than comparing.
+const BY_BYTES_MIN: usize = 256;
+
+/// Sorts int (or bool) slots by their bytes, the low byte first, each
+/// pass keeping the order the one before left: no compare, so no
+/// mispredicted branch, which is most of what sorting random ints by
+/// comparing costs. An int's slot is its value, so the slots are the
+/// keys: the sign bit is flipped for the sort so that negative ints come
+/// first, and every bit when `reverse`, and flipped back after. Equal
+/// ints are one slot value, so their order cannot show.
+fn sort_ints(items: &mut [u64], reverse: bool) {
+    let flip = match reverse {
+        true => !(1 << 63),
+        false => 1 << 63,
+    };
+    let mut counts = [[0_usize; 256]; 8];
+    for v in items.iter_mut() {
+        *v ^= flip;
+        for (byte, count) in counts.iter_mut().enumerate() {
+            count[byte_of(*v, byte)] += 1;
+        }
+    }
+    let mut spare = vec![0_u64; items.len()];
+    let (mut from, mut to) = (&mut *items, &mut spare[..]);
+    let mut moved = false;
+    for (byte, count) in counts.iter().enumerate() {
+        // A byte every slot shares orders nothing.
+        if count.contains(&from.len()) {
+            continue;
+        }
+        spread(from, to, byte, count);
+        (from, to) = (to, from);
+        moved = !moved;
+    }
+    if moved {
+        to.copy_from_slice(from);
+    }
+    for v in items.iter_mut() {
+        *v ^= flip;
+    }
+}
+
+/// Byte `byte` of `v`, counted from the low end.
+fn byte_of(v: u64, byte: usize) -> usize {
+    (v >> (8 * byte)) as usize & 0xff
+}
+
+/// Copies `from` into `to` in the order of each slot's byte `byte`,
+/// slots that share one keeping their order; `count` says how many
+/// slots have each value there.
+fn spread(from: &[u64], to: &mut [u64], byte: usize, count: &[usize; 256]) {
+    let mut next = [0_usize; 256];
+    let mut total = 0;
+    for (at, n) in next.iter_mut().zip(count) {
+        *at = total;
+        total += n;
+    }
+    for v in from {
+        let at = &mut next[byte_of(*v, byte)];
+        to[*at] = *v;
+        *at += 1;
+    }
+}
+
+/// A stretch shorter than this is put in order by insertion before any
+/// merge: under it, moving slots along beats merging them.
+const RUN: usize = 24;
+
+/// Sorts `items` by `order`, reversed when `reverse`, keeping equal
+/// items in their order: stretches already in order are found
+/// ([`next_run`]), then merged two at a time until one is left, so a
+/// list already sorted, either way round, costs one pass.
+fn sort_through(items: &mut [u64], reverse: bool, order: &dyn Fn(u64, u64) -> Ordering) {
+    // Whether `a` may not stay before `b`.
+    let after = |a: u64, b: u64| match reverse {
+        true => order(a, b) == Ordering::Less,
+        false => order(a, b) == Ordering::Greater,
+    };
+    let mut ends = Vec::new();
+    let mut at = 0;
+    while at < items.len() {
+        at = next_run(items, at, &after);
+        ends.push(at);
+    }
+    let mut spare = Vec::with_capacity(items.len() / 2 + 1);
+    while ends.len() > 1 {
+        ends = merge_pairs(items, &ends, &mut spare, &after);
+    }
+}
+
+/// Puts the stretch of `items` that starts at `from` in order and gives
+/// its end: as far as the slots already rise, or fall (then turned
+/// round, which moves no equal slots, a fall being strict), and on to
+/// [`RUN`] slots by insertion when that is shorter.
+fn next_run(items: &mut [u64], from: usize, after: &impl Fn(u64, u64) -> bool) -> usize {
+    let len = items.len();
+    let mut end = from + 1;
+    let falls = end < len && after(items[from], items[end]);
+    while end < len && after(items[end - 1], items[end]) == falls {
+        end += 1;
+    }
+    if falls {
+        items[from..end].reverse();
+    }
+    let wanted = len.min(from + RUN);
+    for next in end..wanted {
+        let v = items[next];
+        let mut hole = next;
+        while hole > from && after(items[hole - 1], v) {
+            items[hole] = items[hole - 1];
+            hole -= 1;
+        }
+        items[hole] = v;
+    }
+    end.max(wanted)
+}
+
+/// Merges each two neighbouring stretches of `items`, which end at
+/// `ends`, and gives the ends of the merged ones.
+fn merge_pairs(
+    items: &mut [u64],
+    ends: &[usize],
+    spare: &mut Vec<u64>,
+    after: &impl Fn(u64, u64) -> bool,
+) -> Vec<usize> {
+    let mut merged = Vec::with_capacity(ends.len() / 2 + 1);
+    let mut from = 0;
+    for pair in ends.chunks(2) {
+        if let [mid, end] = *pair {
+            merge(&mut items[from..end], mid - from, spare, after);
+        }
+        from = pair[pair.len() - 1];
+        merged.push(from);
+    }
+    merged
+}
+
+/// Merges `items[..mid]` and `items[mid..]`, each in order, in place:
+/// the shorter-lived left part waits in `spare`. A right slot goes
+/// first only when the left one may not stay before it, so equal slots
+/// keep their order.
+fn merge(items: &mut [u64], mid: usize, spare: &mut Vec<u64>, after: &impl Fn(u64, u64) -> bool) {
+    if !after(items[mid - 1], items[mid]) {
+        return;
+    }
+    spare.clear();
+    spare.extend_from_slice(&items[..mid]);
+    let (mut left, mut right, mut out) = (0, mid, 0);
+    while left < spare.len() && right < items.len() {
+        let take_right = after(spare[left], items[right]);
+        items[out] = match take_right {
+            true => items[right],
+            false => spare[left],
+        };
+        right += usize::from(take_right);
+        left += usize::from(!take_right);
+        out += 1;
+    }
+    let rest = spare.len() - left;
+    items[out..out + rest].copy_from_slice(&spare[left..]);
 }
 
 /// Reverses list `s` in place: `map`'s results, made in order and taken
@@ -2697,6 +2880,85 @@ mod tests {
             pstr::pt_str_dec(word);
             dec(b"li", list as u64);
             dec(desc, t as u64);
+        }
+    }
+
+    /// `n` scrambled slots, the same on every run.
+    fn scrambled(n: usize) -> Vec<u64> {
+        let mut seed = 7_u64;
+        let step = |_| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            seed ^ (seed >> 29)
+        };
+        (0..n).map(step).collect()
+    }
+
+    #[test]
+    fn the_merge_sort_orders_as_the_standard_stable_sort_does() {
+        let few_keys: Vec<u64> = scrambled(700).iter().map(|v| v % 64).collect();
+        let mut hill: Vec<u64> = (0..300).collect();
+        hill.extend((0..300).rev());
+        let shapes = [
+            vec![],
+            vec![3],
+            scrambled(RUN - 1),
+            scrambled(RUN),
+            scrambled(RUN + 1),
+            scrambled(1000),
+            (0..500).collect(),
+            (0..500).rev().collect(),
+            hill,
+            few_keys,
+            vec![16; 90],
+        ];
+        // The low four bits are no part of the order, so slots of one
+        // key differ, and a sort that moved them past each other shows.
+        let order = |a: u64, b: u64| (a >> 4).cmp(&(b >> 4));
+        for items in shapes {
+            for reverse in [false, true] {
+                let mut ours = items.clone();
+                sort_through(&mut ours, reverse, &order);
+                let mut theirs = items.clone();
+                theirs.sort_by(|a, b| match reverse {
+                    true => order(*a, *b).reverse(),
+                    false => order(*a, *b),
+                });
+                assert_eq!(ours, theirs, "{} slots, reverse {reverse}", items.len());
+            }
+        }
+    }
+
+    #[test]
+    fn ints_sorted_by_bytes_come_out_as_compared() {
+        let mut wide = scrambled(BY_BYTES_MIN);
+        wide.extend([i64::MIN, i64::MAX, -1, 0, 1].map(|n| n as u64));
+        let near: Vec<u64> = (scrambled(900).iter())
+            .map(|v| ((v % 1000) as i64 - 500) as u64)
+            .collect();
+        let bools: Vec<u64> = scrambled(300).iter().map(|v| v & 1).collect();
+        let cases: [(&'static [u8], Vec<u64>); 4] = [
+            (b"i", wide),
+            (b"i", near),
+            (b"i", vec![7; 400]),
+            (b"b", bools),
+        ];
+        for (desc, items) in cases {
+            for reverse in [false, true] {
+                let mut theirs = items.clone();
+                theirs.sort_by(|a, b| match reverse {
+                    true => (*b as i64).cmp(&(*a as i64)),
+                    false => (*a as i64).cmp(&(*b as i64)),
+                });
+                let mut ours = items.clone();
+                sort_ints(&mut ours, reverse);
+                assert_eq!(ours, theirs, "{desc:?} reverse {reverse}");
+                // A list this long takes that way in.
+                let mut sorted = items.clone();
+                assert!(sort_total(desc, &mut sorted, reverse));
+                assert_eq!(sorted, theirs, "{desc:?} reverse {reverse}");
+            }
         }
     }
 
