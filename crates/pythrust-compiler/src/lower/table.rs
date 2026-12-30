@@ -31,6 +31,22 @@ pub(super) fn changed_size(ty: Ty) -> &'static str {
     }
 }
 
+/// Whether the first positional argument is a list comprehension or a
+/// list display: a list no name holds, made for this call alone.
+fn builds_a_list(args: &[Arg]) -> bool {
+    let Some(first) = args.iter().find(|a| a.name.is_none()) else {
+        return false;
+    };
+    matches!(
+        &first.value.kind,
+        ExprKind::List(_)
+            | ExprKind::Comp {
+                gather: ast::Gather::List(_),
+                ..
+            }
+    )
+}
+
 impl FnBuilder<'_, '_> {
     /// `{k: v, ...}`: a new dict holding the pairs, a repeated key
     /// keeping its first place and its last value.
@@ -497,6 +513,11 @@ impl FnBuilder<'_, '_> {
         };
         let ty = self.ty_at(span)?;
         let list = match self.ty(*xs) {
+            // A list the argument itself just built has no other holder,
+            // so it is sorted where it is: no copy, and no count taken
+            // and dropped for each element. A `key=` sort is one (its
+            // pairs are a comprehension).
+            found if found == ty && builds_a_list(args) => *xs,
             Ty::List(_) | Ty::Dict(_) | Ty::Set(_) | Ty::View(_) => {
                 self.temp(ty, Rvalue::CopyList(*xs), span)
             }

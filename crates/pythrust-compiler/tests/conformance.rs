@@ -605,6 +605,7 @@ const NATIVE: &[&str] = &[
     "with_open_read",
     "with_object",
     "sort_key",
+    "sorted_fresh_list",
     "sort_key_method_named_max",
     "lambda_key",
     "fn_value_native",
