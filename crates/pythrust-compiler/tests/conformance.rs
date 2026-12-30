@@ -1587,7 +1587,9 @@ fn memcheck_failure(case: &Case, got: Res<Run>, report: &str) -> Option<String> 
 /// up to just over 1 MB with a debug one on macOS, whose 16 KB pages
 /// round it up (`genexp`, PR #156). Without dead-code removal and
 /// debug-info stripping it is over 5 MB; this bound catches that (D137).
-const MAX_NATIVE_BYTES: u64 = 5 << 18;
+/// It is 1.5 MiB since PR #222 (D313): with a debug runtime the largest
+/// corpus program, `sort_key`, was 1,427,544 bytes on AArch64 Linux.
+const MAX_NATIVE_BYTES: u64 = 3 << 19;
 
 /// The bound for a program using tasks, which links the runtime's
 /// threads: `tasks_map` and `tasks_map_taken` are 1.05 to 1.12 MB on
