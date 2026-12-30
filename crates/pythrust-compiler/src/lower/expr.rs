@@ -102,6 +102,11 @@ impl<'a> FnBuilder<'_, 'a> {
     }
 
     fn binary(&mut self, op: BinOp, left: &Expr, right: &Expr, span: Span) -> Result<Operand> {
+        if op == BinOp::Add {
+            if let Some(joined) = self.str_chain(left, right, span)? {
+                return Ok(joined);
+            }
+        }
         let l = self.expr(left)?;
         let r = self.expr(right)?;
         self.arith(op, l, r, span)

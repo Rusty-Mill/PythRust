@@ -224,6 +224,7 @@ fn std_changes_lists(f: StdFn) -> bool {
         | StdFn::Chr
         | StdFn::FloatSum
         | StdFn::IntSum
+        | StdFn::Chain
         | StdFn::IntMin
         | StdFn::IntMax
         | StdFn::ListIndex

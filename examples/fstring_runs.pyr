@@ -1,0 +1,39 @@
+# A run of string `+`, as an f-string is rewritten into, is joined in one
+# allocation (D332): two to ten fields, specs, conversions, text that is
+# not ASCII, empty pieces, fields whose calls and `__str__` print (each
+# once, left to right), and hand-written chains.
+def noisy(tag: str) -> str:
+    print("call", tag)
+    return tag
+
+class P:
+    def __init__(self, n: int) -> None:
+        self.n = n
+    def __str__(self) -> str:
+        print("str of", self.n)
+        return "P" + str(self.n)
+
+def f(i: int, x: float, s: str, b: bool) -> None:
+    xs = [1, 2, 3]
+    print(f"{i}|{i}")
+    print(f"{i}|{x}|{s}|{b}|{None}")
+    print(f"a{i:05d}b{x:.3f}c{s:>6}d{b}e")
+    print(f"{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}")
+    print(f"é{s}ü{i}ñ{s!r}—{x!r}")
+    print(f"{noisy('a')}-{noisy('b')}-{noisy('c')}-{i}-{noisy('d')}")
+    print(f"{i}:{xs[i]}:{xs}:{i + 1}:{len(s)}")
+    p = P(i)
+    print(f"{i} {p} {i} {p} {i}")
+    print(s + "-" + s + "-" + str(i) + s)
+    print("" + "" + "" + "")
+    print(("a" + s) + ("b" + s + "c") + s)
+    t = s
+    t = t + "x" + "y" + s
+    t += "1" + s + "2" + s
+    print(t, len(f"{i}{i}{i}"))
+    long = "0123456789" * 3
+    print(f"{long}{i}{long}{s}{long}")
+    print("{}-{}-{:>4}".format(i, s, i))
+
+f(1, 2.5, "wé", True)
+f(2, -0.0, "", False)

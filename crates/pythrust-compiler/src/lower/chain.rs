@@ -1,0 +1,198 @@
+//! A run of string `+`, as an f-string is rewritten into, joined in one
+//! allocation (D332): `a + b + c + d` is `Chain(a, b, c, d)`, where a
+//! concat for each `+` made and dropped a string between every two.
+//!
+//! The operands are evaluated left to right, as before. What moves is
+//! the allocation, to after the last operand of the run, so a third or
+//! later operand joins a run only if evaluating it is *quiet*: it runs
+//! no program code, cannot fail and shows nothing, so a program that
+//! dies for want of memory has done nothing the concats would not have
+//! (D64). An operand that is not quiet ends the run before it: what the
+//! run joins is made first, as the concats made it, and starts the next
+//! run with that operand second.
+
+use crate::ast::{Arg, BinOp, Expr, ExprKind, FORMAT};
+use crate::diag::Result;
+use crate::ir::{BlockId, Inst, Operand, Rvalue, Ty};
+use crate::span::Span;
+use crate::stdlib::StdFn;
+
+use super::FnBuilder;
+
+/// Where lowering stood before an operand: its block, how many blocks
+/// there were, and how many instructions the block held.
+#[derive(Clone, Copy)]
+struct Mark {
+    block: BlockId,
+    blocks: usize,
+    insts: usize,
+}
+
+/// Adds the strings `e` joins to `out`, in order, each with the span of
+/// the `+` that adds it. A left operand that is a `+` is its operands,
+/// as a chain written by hand is. A right operand is, too, when it has
+/// its `+`'s own span: only the parser's tree for one f-string has, and
+/// that tree adds its first two pieces before any other is evaluated,
+/// which is what the rule for a third operand rests on. A sum in
+/// brackets, written by hand, stays one operand.
+fn leaves<'e>(e: &'e Expr, plus: Span, out: &mut Vec<(&'e Expr, Span)>) {
+    let ExprKind::Binary {
+        op: BinOp::Add,
+        left,
+        right,
+    } = &e.kind
+    else {
+        return out.push((e, plus));
+    };
+    leaves(left, e.span, out);
+    match &right.kind {
+        ExprKind::Binary { op: BinOp::Add, .. } if right.span == e.span => {
+            leaves(right, e.span, out)
+        }
+        _ => out.push((right, e.span)),
+    }
+}
+
+/// Whether `e` is an f-string's field of a variable, as it stands: the
+/// variable itself when that is a string.
+fn field_of_a_variable(e: &Expr) -> bool {
+    let ExprKind::Call { func, args } = &e.kind else {
+        return false;
+    };
+    let empty = |a: &Arg| matches!(&a.value.kind, ExprKind::Str(s) if s.is_empty());
+    match args.as_slice() {
+        [value, conv, spec] if empty(conv) && empty(spec) => {
+            matches!(&func.kind, ExprKind::Name(n) if n == FORMAT)
+                && matches!(value.value.kind, ExprKind::Name(_))
+        }
+        _ => false,
+    }
+}
+
+impl FnBuilder<'_, '_> {
+    /// `left + right`, the last `+` of three or more strings, joined a
+    /// run at a time; `None`, having lowered nothing, for a `+` of two
+    /// operands, or when the first is a variable, which keeps its
+    /// concats: the first may append to that variable's own text (D320).
+    /// Anything but strings is added a `+` at a time.
+    pub(super) fn str_chain(
+        &mut self,
+        left: &Expr,
+        right: &Expr,
+        span: Span,
+    ) -> Result<Option<Operand>> {
+        let mut all = Vec::new();
+        leaves(left, span, &mut all);
+        match &right.kind {
+            ExprKind::Binary { op: BinOp::Add, .. } if right.span == span => {
+                leaves(right, span, &mut all)
+            }
+            _ => all.push((right, span)),
+        }
+        let Some(((first, _), rest)) = all.split_first() else {
+            return Ok(None);
+        };
+        if rest.len() < 2 || matches!(first.kind, ExprKind::Name(_)) {
+            return Ok(None);
+        }
+        let start = self.mark();
+        let mut run = vec![self.expr(first)?];
+        // A string variable, shown as it is: the first `+` may append
+        // to its own text (D320), so each `+` stays a concat.
+        let appends = field_of_a_variable(first) && !self.made_text_since(start);
+        let mut made = span;
+        for (operand, plus) in rest {
+            let mark = self.mark();
+            let v = self.expr(operand)?;
+            // Numbers, or lists: each `+` as it always was. A string
+            // plus a string is a string, so a chain is strings throughout.
+            if appends || self.ty(run[0]) != Ty::Str || self.ty(v) != Ty::Str {
+                run = vec![self.arith(BinOp::Add, run[0], v, *plus)?];
+                continue;
+            }
+            // The second of a run is evaluated before its first `+`
+            // allocates, as it always was.
+            if run.len() >= 2 && !self.quiet_since(mark) {
+                run = vec![self.joined_at(mark, &run, made)];
+            }
+            run.push(v);
+            made = *plus;
+        }
+        match run.as_slice() {
+            [whole] => Ok(Some(*whole)),
+            _ => Ok(Some(self.temp(Ty::Str, joined(&run), span))),
+        }
+    }
+
+    fn mark(&self) -> Mark {
+        Mark {
+            block: self.cur,
+            blocks: self.blocks.len(),
+            insts: self.blocks[self.cur.0].insts.len(),
+        }
+    }
+
+    /// Whether a new string was made since `mark`, in its block: the
+    /// text of a value, where a string shown as it is makes none.
+    fn made_text_since(&self, mark: Mark) -> bool {
+        self.blocks[mark.block.0].insts[mark.insts..]
+            .iter()
+            .any(|inst| {
+                matches!(
+                    inst,
+                    Inst::Assign {
+                        value: Rvalue::ToStr(_) | Rvalue::Std(..) | Rvalue::Call(..),
+                        ..
+                    }
+                )
+            })
+    }
+
+    /// Whether everything lowered since `mark` is quiet: no branch, and
+    /// only a literal, a copy of a value, or the text of a number, bool,
+    /// `None` or string, with or without a layout or as its `repr`
+    /// (D219: the formatter has no error path).
+    fn quiet_since(&self, mark: Mark) -> bool {
+        if self.cur != mark.block || self.blocks.len() != mark.blocks {
+            return false;
+        }
+        let plain = |v: &Operand| {
+            matches!(
+                self.ty(*v),
+                Ty::Int | Ty::Float | Ty::Bool | Ty::None | Ty::Str
+            )
+        };
+        self.blocks[mark.block.0].insts[mark.insts..]
+            .iter()
+            .all(|inst| match inst {
+                Inst::Assign { value, .. } => match value {
+                    Rvalue::StrLit(_) => true,
+                    Rvalue::Use(v) | Rvalue::BoolToInt(v) | Rvalue::ToStr(v) => plain(v),
+                    Rvalue::Std(StdFn::Format | StdFn::Repr, args) => args.iter().all(plain),
+                    _ => false,
+                },
+                _ => false,
+            })
+    }
+
+    /// The strings `run` joined into a new temporary, made where `mark`
+    /// stood: before the operand lowered since.
+    fn joined_at(&mut self, mark: Mark, run: &[Operand], span: Span) -> Operand {
+        let dest = self.pooled(Ty::Str);
+        let made = Inst::Assign {
+            dest,
+            value: joined(run),
+            span,
+        };
+        self.blocks[mark.block.0].insts.insert(mark.insts, made);
+        Operand::Local(dest)
+    }
+}
+
+/// `run`, two or more strings, as one: a concat of two, a join of more.
+fn joined(run: &[Operand]) -> Rvalue {
+    match run {
+        [a, b] => Rvalue::Concat(*a, *b),
+        _ => Rvalue::Std(StdFn::Chain, run.to_vec()),
+    }
+}

@@ -330,13 +330,14 @@ mod tests {
         };
         for body in [
             "    return a + b + 'tail'\n",
-            "    return 'head' + a + 'tail'\n",
-            "    return f\"x{n}y{a}z\"\n",
             "    return f\"{a}{b}\u{e9}\"\n",
         ] {
             assert_eq!(count(body), 1, "{body}");
         }
         for body in [
+            // No variable at the start: lowering joins these (D332).
+            "    return 'head' + a + 'tail'\n",
+            "    return f\"x{n}y{a}z\"\n",
             // No literal at the end, or one that is not the tail.
             "    return f\"{n}{a}\"\n",
             "    return a + b + str(n)\n",
@@ -466,12 +467,20 @@ mod tests {
     #[test]
     fn effectful_prefix_and_container_alias_keep_the_proven_tail_live() {
         let p = program(include_str!("../../../../examples/string_chain.pyr"));
+        // A prefix that is no variable, then the tail: lowering joins the
+        // three in one allocation (D332), after both calls, so the pair
+        // of concats this pass fused never reaches it.
         for name in ["effects", "overwritten"] {
             let f = p.funcs.iter().find(|f| f.name == name).expect("function");
+            let joined = |inst: &Inst| matches!(inst, Inst::Assign { value: Rvalue::Std(crate::stdlib::StdFn::Chain, parts), .. } if parts.len() == 3);
+            assert!(
+                f.blocks.iter().any(|b| b.insts.iter().any(joined)),
+                "{name}"
+            );
             assert!(
                 f.blocks
                     .iter()
-                    .any(|b| b.insts.windows(2).any(|is| candidate(f, is).is_some())),
+                    .all(|b| b.insts.windows(2).all(|is| candidate(f, is).is_none())),
                 "{name}"
             );
         }

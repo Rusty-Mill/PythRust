@@ -214,6 +214,9 @@ pub enum StdFn {
     /// The builtin `sum` of a `list[int]`, from `start`: each addition
     /// checked, as the loop it stands for checks them.
     IntSum,
+    /// Three or more strings joined in order, as their `+` chain joins
+    /// them, in one allocation (D332).
+    Chain,
     /// The builtins `min` and `max` of a `list[int]` that is not empty.
     IntMin,
     IntMax,
@@ -265,7 +268,7 @@ pub enum StdFn {
 }
 
 impl StdFn {
-    pub const ALL: [StdFn; 73] = [
+    pub const ALL: [StdFn; 74] = [
         StdFn::Argv,
         StdFn::Stdout,
         StdFn::Stderr,
@@ -317,6 +320,7 @@ impl StdFn {
         StdFn::Chr,
         StdFn::FloatSum,
         StdFn::IntSum,
+        StdFn::Chain,
         StdFn::IntMin,
         StdFn::IntMax,
         StdFn::ListIndex,
@@ -397,6 +401,7 @@ impl StdFn {
             StdFn::Chr => "builtins.chr",
             StdFn::FloatSum => "builtins.sum",
             StdFn::IntSum => "builtins.sum_int",
+            StdFn::Chain => "str.__chain__",
             StdFn::IntMin => "builtins.min_int",
             StdFn::IntMax => "builtins.max_int",
             StdFn::ListIndex => "list.index",
@@ -595,6 +600,7 @@ impl StdFn {
             | StdFn::Ord
             | StdFn::FloatSum
             | StdFn::IntSum
+            | StdFn::Chain
             | StdFn::IntMin
             | StdFn::IntMax
             | StdFn::ListFind

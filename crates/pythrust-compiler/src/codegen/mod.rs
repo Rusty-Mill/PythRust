@@ -298,6 +298,7 @@ enum Rt {
     StrChr,
     SeqFsum,
     SeqIsum,
+    StrChain,
     SeqImin,
     SeqImax,
     ListInsert,
@@ -308,7 +309,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 170] = [
+    const ALL: [Rt; 171] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -472,6 +473,7 @@ impl Rt {
         Rt::StrChr,
         Rt::SeqFsum,
         Rt::SeqIsum,
+        Rt::StrChain,
         Rt::SeqImin,
         Rt::SeqImax,
         Rt::ListInsert,
@@ -637,6 +639,7 @@ impl Rt {
             Rt::StrChr => "pt_str_chr",
             Rt::SeqFsum => "pt_seq_fsum",
             Rt::SeqIsum => "pt_seq_isum",
+            Rt::StrChain => "pt_str_chain",
             Rt::SeqImin => "pt_seq_imin",
             Rt::SeqImax => "pt_seq_imax",
             Rt::Mark => "pt_mark",
@@ -792,6 +795,7 @@ impl Rt {
             Rt::StrChr => (vec![I64, ptr, ptr, ptr, ptr], Some(ptr)),
             Rt::SeqFsum => (vec![ptr, F64], Some(F64)),
             Rt::SeqIsum => (vec![ptr, I64, ptr], Some(I64)),
+            Rt::StrChain => (vec![ptr, ptr], Some(ptr)),
             Rt::SeqImin | Rt::SeqImax => (vec![ptr], Some(I64)),
         }
     }
