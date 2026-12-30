@@ -36,6 +36,7 @@ mod concat;
 mod constarg;
 mod exc;
 mod leaf;
+mod lit;
 mod num;
 mod opt;
 mod pair;
@@ -142,6 +143,7 @@ enum Rt {
     StrInc,
     StrDec,
     StrConcat,
+    StrAppend,
     StrConcat3,
     StrRepeat,
     StrIndex,
@@ -299,7 +301,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 164] = [
+    const ALL: [Rt; 165] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -310,6 +312,7 @@ impl Rt {
         Rt::StrInc,
         Rt::StrDec,
         Rt::StrConcat,
+        Rt::StrAppend,
         Rt::StrConcat3,
         Rt::StrRepeat,
         Rt::StrIndex,
@@ -478,6 +481,7 @@ impl Rt {
             Rt::StrInc => "pt_str_inc",
             Rt::StrDec => "pt_str_dec",
             Rt::StrConcat => "pt_str_concat",
+            Rt::StrAppend => "pt_str_append",
             Rt::StrConcat3 => "pt_str_concat3",
             Rt::StrRepeat => "pt_str_repeat",
             Rt::StrIndex => "pt_str_index",
@@ -644,7 +648,7 @@ impl Rt {
             Rt::WriteNone => (vec![], None),
             Rt::WriteStr | Rt::StrInc | Rt::StrDec => (vec![ptr], None),
             Rt::Fail => (vec![ptr, ptr], None),
-            Rt::StrNew | Rt::StrConcat => (vec![ptr, ptr], Some(ptr)),
+            Rt::StrNew | Rt::StrConcat | Rt::StrAppend => (vec![ptr, ptr], Some(ptr)),
             Rt::StrConcat3 => (vec![ptr, ptr, ptr], Some(ptr)),
             Rt::StrRepeat | Rt::StrIndex => (vec![ptr, I64], Some(ptr)),
             Rt::StrSlice | Rt::ListSlice => (vec![ptr, I64, I64, I64, I64], Some(ptr)),
@@ -1048,6 +1052,8 @@ struct FnGen<'b, 'c, 'r> {
     vars: Vec<Variable>,
     /// Proven pair temporaries (and, in a clone, its return chain).
     pair_vars: HashMap<LocalId, [Variable; 2]>,
+    /// The locals that only hold string literals, which are not counted.
+    literals: lit::Literals,
     scalar_return: bool,
     blocks: Vec<cranelift_codegen::ir::Block>,
     /// The running thread's `PtCtx`, the hidden first parameter.
@@ -1120,6 +1126,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             types,
             vars,
             pair_vars,
+            literals: lit::literals(func),
             scalar_return,
             blocks,
             ctx: ctx_param,
@@ -1213,10 +1220,15 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             return Ok(());
         }
         match inst {
+            // A literal nothing reads is not fetched.
+            Inst::Assign { dest, .. } if self.literals.unread.contains(dest) => {}
             Inst::Assign { dest, value, span } => {
                 let v = self.rvalue(value, *dest, *span)?;
                 self.b.def_var(self.vars[dest.0], v);
             }
+            // A literal's references are not counted.
+            Inst::Retain(l) if self.literals.only.contains(l) => {}
+            Inst::Release(l) if self.literals.only.contains(l) => self.forget(*l),
             Inst::SetField {
                 obj, field, value, ..
             } => {

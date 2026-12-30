@@ -1,0 +1,35 @@
+# Text that ends in a literal is built in one piece (D321): the result
+# is the same text, whatever the pieces are.
+def label(i: int, name: str) -> str:
+    return f"item {i}: {name}!"
+
+
+def wrap(a: str, b: str) -> str:
+    return a + b + "]"
+
+
+def accent(a: str) -> str:
+    return "é" + a + "ü — fin"
+
+
+def empty(a: str, b: str) -> str:
+    return a + b + ""
+
+
+def chain(n: int) -> str:
+    out = ""
+    for i in range(n):
+        out = out + f"<{i}>" + ","
+    return out
+
+
+print(label(3, "pear"))
+print(label(-12, ""))
+print(label(0, "naïve café"))
+print(wrap("[", "x"), wrap("", ""), wrap("é", "ß"))
+print(accent("x"), accent(""), len(accent("日本")))
+print(empty("", "") == "", empty("a", ""), empty("", "b"))
+print(chain(5))
+kept = [label(i, "k" * i) for i in range(4)]
+print(kept)
+print(f"{1}{2}3", f"{'a'}{'b'}" + "c", f"x{2.5}y{True}z")

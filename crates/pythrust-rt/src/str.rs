@@ -40,6 +40,12 @@ enum Text {
         bytes: [u8; INLINE],
     },
     Heap(Box<str>),
+    /// Text that appends have grown in place ([`pt_str_append`], D320),
+    /// with room for more. Behind a pointer of its own, so that the room
+    /// does not widen every string: a `String` here would make the
+    /// object three words wider than its inline text needs (D302, D320).
+    #[allow(clippy::box_collection)]
+    Grown(Box<String>),
     /// A literal's text, in the program's read-only data. Its object is
     /// the one every use of the literal shares ([`pt_static_str`]): never
     /// freed, and its references are not counted.
@@ -96,6 +102,7 @@ impl Text {
         match self {
             Text::Inline { len, .. } => usize::from(*len),
             Text::Heap(text) => text.len(),
+            Text::Grown(text) => text.len(),
             Text::Literal(text) => text.len(),
         }
     }
@@ -104,6 +111,7 @@ impl Text {
         match self {
             Text::Inline { len, bytes } => &bytes[..usize::from(*len)],
             Text::Heap(text) => text.as_bytes(),
+            Text::Grown(text) => text.as_bytes(),
             Text::Literal(text) => text.as_bytes(),
         }
     }
@@ -111,6 +119,7 @@ impl Text {
     fn as_str(&self) -> &str {
         match self {
             Text::Heap(text) => text,
+            Text::Grown(text) => text,
             Text::Literal(text) => text,
             // Inline bytes are only ever copied from whole `str`s. Keep the
             // proof local, without unchecked UTF-8.
@@ -145,12 +154,25 @@ impl PtStr {
         self.text.as_str()
     }
 
-    /// `self` in upper or lower case when it is short ASCII text, whose
-    /// case changes byte by byte and stays inline; `None` for any other.
+    /// `self` in upper or lower case when it is ASCII text, whose case
+    /// changes byte by byte, so it keeps its length and character count
+    /// and a short one stays inline; `None` for any other.
     fn ascii_case(&self, upper: bool) -> Option<PtStr> {
         let source = self.bytes();
-        if !self.is_ascii() || source.len() > INLINE {
+        if !self.is_ascii() {
             return None;
+        }
+        if source.len() > INLINE {
+            let mut text = String::from(self.text());
+            match upper {
+                true => text.make_ascii_uppercase(),
+                false => text.make_ascii_lowercase(),
+            }
+            return Some(PtStr {
+                rc: crate::sync::Count::new(),
+                chars: self.chars,
+                text: Text::owned(text),
+            });
         }
         let mut bytes = [0; INLINE];
         let cased = &mut bytes[..source.len()];
@@ -258,8 +280,21 @@ fn index(s: &PtStr, i: i64) -> Option<&str> {
 }
 
 fn compare(a: &PtStr, b: &PtStr) -> i64 {
+    // One object is one text: a literal, and each ASCII character read
+    // from a string, is shared.
+    if std::ptr::eq(a, b) {
+        return 0;
+    }
+    let (a, b) = (a.bytes(), b.bytes());
+    // Most texts that differ do so at once, which settles it without a
+    // call to compare the rest.
+    if let (Some(x), Some(y)) = (a.first(), b.first()) {
+        if x != y {
+            return if x < y { -1 } else { 1 };
+        }
+    }
     // UTF-8 byte order is code point order, which is Python's order.
-    match a.bytes().cmp(b.bytes()) {
+    match a.cmp(b) {
         Ordering::Less => -1,
         Ordering::Equal => 0,
         Ordering::Greater => 1,
@@ -434,6 +469,57 @@ pub unsafe extern "C" fn pt_str_concat(a: *const PtStr, b: *const PtStr) -> *mut
     // SAFETY: guaranteed by the caller.
     let (a, b) = unsafe { (borrow(a), borrow(b)) };
     into_ptr(concat(a, b))
+}
+
+/// `a + b` where the caller drops its reference to `a` at once, as
+/// `s = s + t` and `s += t` do with the old `s` (D320): the result takes
+/// that reference over. When it is the only one, `a` is not shared with
+/// another thread and is no literal, nobody else can read `a` again, so
+/// `b` is appended to `a` itself and `a` is the result; a loop of appends
+/// then copies each piece once, where a new string each time copies the
+/// whole text so far. Otherwise the result is a new string, as
+/// [`pt_str_concat`]'s, and `a`'s reference is dropped.
+///
+/// # Safety
+///
+/// `a` and `b` are live strings, and the caller owns a counted reference
+/// to `a` that it gives up with this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_str_append(a: *mut PtStr, b: *const PtStr) -> *mut PtStr {
+    // SAFETY: guaranteed by the caller.
+    let (left, right) = unsafe { (borrow(a), borrow(b)) };
+    let alone = left.rc.get() == 1 && !left.rc.is_marked() && !left.is_literal();
+    if !alone || std::ptr::eq(a, b) {
+        let made = into_ptr(concat(left, right));
+        // SAFETY: the caller's reference to `a`, given up here.
+        unsafe { pt_str_dec(a) };
+        return made;
+    }
+    // SAFETY: the one reference to `a` is the caller's, given to this
+    // call, and `a` is on this thread alone, so nothing else reads or
+    // writes it; `b` is another object.
+    append(unsafe { &mut *a }, right);
+    a
+}
+
+/// Appends `b`'s text to `a`'s, in place. Short text stays inline, and
+/// the first text past that is a buffer of its own size, as a `+` makes;
+/// only text appended to again moves to a buffer with room to grow, so a
+/// single `+` costs what it did.
+fn append(a: &mut PtStr, b: &PtStr) {
+    let len = a.text.len() + b.text.len();
+    a.chars += b.chars;
+    if let Text::Grown(text) = &mut a.text {
+        return text.push_str(b.text.as_str());
+    }
+    if len <= INLINE || !matches!(a.text, Text::Heap(_)) {
+        a.text = Text::joined(&[&a.text, &b.text], len);
+        return;
+    }
+    let mut text = String::with_capacity(len.saturating_mul(2));
+    text.push_str(a.text.as_str());
+    text.push_str(b.text.as_str());
+    a.text = Text::Grown(Box::new(text));
 }
 
 /// Internal native `(a + b) + c`, with one result object and buffer.
@@ -677,14 +763,34 @@ enum Replaced {
 /// `s.replace(old, new)` for a non-empty `old`, built in one buffer of
 /// the result's size, its length in characters known from the parts'.
 fn replaced(s: &PtStr, old: &PtStr, new: &PtStr) -> Replaced {
-    let (text, from, to) = (s.text(), old.text(), new.text());
-    if from.is_empty() {
+    let (hay, needle, to) = (s.bytes(), old.bytes(), new.bytes());
+    if needle.is_empty() {
         return Replaced::Other;
     }
-    let (hay, needle) = (text.as_bytes(), from.as_bytes());
     // The scan below compares up to the whole of `old` at each place.
     if needle.len() > text::SHORT_NEEDLE {
         return Replaced::Other;
+    }
+    let inline = |bytes: [u8; INLINE], len: usize, found: usize| {
+        Replaced::Made(PtStr {
+            rc: crate::sync::Count::new(),
+            chars: s.chars - found * old.chars + found * new.chars,
+            // At most `INLINE` bytes, so the length fits a byte.
+            text: Text::Inline {
+                len: len as u8,
+                bytes,
+            },
+        })
+    };
+    if hay.len() <= INLINE && to.len() <= needle.len() {
+        // A short text that gets no longer: built where it will sit, in
+        // the one pass that finds the matches.
+        let mut bytes = [0; INLINE];
+        let (len, found) = splice(hay, needle, to, &mut bytes);
+        return match found {
+            0 => Replaced::Unchanged,
+            _ => inline(bytes, len, found),
+        };
     }
     let mut found = 0;
     let mut at = 0;
@@ -695,22 +801,45 @@ fn replaced(s: &PtStr, old: &PtStr, new: &PtStr) -> Replaced {
     if found == 0 {
         return Replaced::Unchanged;
     }
-    let len = text.len() - found * from.len() + found * to.len();
-    let mut out = String::with_capacity(len);
-    let mut kept = 0;
-    while let Some(hit) = text::find_from(hay, needle, kept) {
-        // Both ends are where a whole match starts or ends, so they
-        // are character boundaries of `text`.
-        out.push_str(&text[kept..hit]);
-        out.push_str(to);
-        kept = hit + needle.len();
+    let len = hay.len() - found * needle.len() + found * to.len();
+    let chars = s.chars - found * old.chars + found * new.chars;
+    if len <= INLINE {
+        // Short enough to sit in the string itself: built there.
+        let mut bytes = [0; INLINE];
+        splice(hay, needle, to, &mut bytes[..len]);
+        return inline(bytes, len, found);
     }
-    out.push_str(&text[kept..]);
+    let mut out = vec![0; len];
+    splice(hay, needle, to, &mut out);
+    // Whole texts joined where whole matches start and end, so UTF-8;
+    // the check costs a pass and keeps this free of trust.
+    let Ok(out) = String::from_utf8(out) else {
+        return Replaced::Other;
+    };
     Replaced::Made(PtStr {
         rc: crate::sync::Count::new(),
-        chars: s.chars - found * old.chars + found * new.chars,
+        chars,
         text: Text::owned(out),
     })
+}
+
+/// Writes `hay` with every `needle` replaced by `to` into `out`, which
+/// has room for that text: how long it is, and how many were replaced.
+fn splice(hay: &[u8], needle: &[u8], to: &[u8], out: &mut [u8]) -> (usize, usize) {
+    let mut put = |part: &[u8], at: usize| {
+        if let Some(room) = out.get_mut(at..at + part.len()) {
+            room.copy_from_slice(part);
+        }
+        at + part.len()
+    };
+    let (mut kept, mut at, mut found) = (0, 0, 0);
+    while let Some(hit) = text::find_from(hay, needle, kept) {
+        at = put(&hay[kept..hit], at);
+        at = put(to, at);
+        kept = hit + needle.len();
+        found += 1;
+    }
+    (put(&hay[kept..], at), found)
 }
 
 /// `s.startswith(affix)` (`end` 0) or `s.endswith(affix)`: 1 or 0.
@@ -1046,9 +1175,14 @@ where
     });
     let text = match len > INLINE {
         true => {
-            let mut text = String::with_capacity(len);
-            pieces.for_each(|piece| text.push_str(piece.as_str()));
-            Text::Heap(text.into_boxed_str())
+            // Copied as bytes and checked once, whole: a short part's
+            // bytes would each be checked on their way to being a `str`.
+            let mut bytes = Vec::with_capacity(len);
+            pieces.for_each(|piece| bytes.extend_from_slice(piece.as_bytes()));
+            match String::from_utf8(bytes) {
+                Ok(text) => Text::Heap(text.into_boxed_str()),
+                Err(_) => unreachable!("whole texts joined are a whole text"),
+            }
         }
         false => Text::inline(pieces.map(Text::as_bytes)),
     };
@@ -1252,6 +1386,9 @@ fn ascii_slice(s: &PtStr, (start, stop): (Option<i64>, Option<i64>), step: i64) 
     if !s.is_ascii() {
         return None;
     }
+    if step == 1 {
+        return Some(ascii_run(s, start, stop));
+    }
     let (text, bytes) = (s.text(), s.bytes());
     let all = crate::slice::indices(bytes.len(), start, stop, step)
         .into_iter()
@@ -1267,6 +1404,30 @@ fn ascii_slice(s: &PtStr, (start, stop): (Option<i64>, Option<i64>), step: i64) 
             PtStr::new(picked.into_boxed_str())
         }
     })
+}
+
+/// `s[start:stop]` of an ASCII `s`: one run of its bytes, found by the
+/// two bounds alone and copied once, its length in characters being its
+/// length in bytes.
+fn ascii_run(s: &PtStr, start: Option<i64>, stop: Option<i64>) -> PtStr {
+    let bytes = s.bytes();
+    let n = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
+    // A negative bound counts from the end; each is kept within the text.
+    let bound = |v: i64| match v < 0 {
+        true => v.saturating_add(n).max(0),
+        false => v.min(n),
+    };
+    let low = start.map_or(0, bound) as usize;
+    let high = (stop.map_or(n, bound) as usize).max(low);
+    let text = match high - low > INLINE {
+        true => Text::join(&[&s.text()[low..high]], high - low),
+        false => Text::inline([&bytes[low..high]].into_iter()),
+    };
+    PtStr {
+        rc: crate::sync::Count::new(),
+        chars: high - low,
+        text,
+    }
 }
 
 #[cfg(test)]
@@ -1367,7 +1528,7 @@ mod tests {
     }
 
     #[test]
-    fn case_changes_short_ascii_inline_and_other_text_as_unicode_does() {
+    fn case_changes_ascii_by_bytes_and_other_text_as_unicode_does() {
         let cased = |text: &str, upper: u8| {
             let source = into_ptr(s(text));
             // SAFETY: `source` and the result are live and ours.
@@ -1388,6 +1549,15 @@ mod tests {
         assert_eq!(cased(&edge, 1), ("A".repeat(INLINE), INLINE));
         let long = "b".repeat(INLINE + 1);
         assert_eq!(cased(&long, 1), ("B".repeat(INLINE + 1), INLINE + 1));
+        // Long text: ASCII byte by byte, any other as Unicode has it.
+        let mixed = "Word 7 and Some More Text_".repeat(2);
+        assert_eq!(cased(&mixed, 0), (mixed.to_lowercase(), mixed.len()));
+        assert_eq!(cased(&mixed, 1), (mixed.to_uppercase(), mixed.len()));
+        let sharp = format!("{mixed}ß");
+        assert_eq!(
+            cased(&sharp, 1),
+            (format!("{}SS", mixed.to_uppercase()), mixed.len() + 2)
+        );
     }
 
     #[test]
@@ -1469,6 +1639,95 @@ mod tests {
         assert_eq!(text(short), "007");
     }
 
+    /// A new string holding `text`, and after it `pt_str_append`'s result
+    /// for it and `more`.
+    fn appended(text: &str, more: &PtStr) -> (*mut PtStr, *mut PtStr) {
+        let a = into_ptr(PtStr::copied(text));
+        // SAFETY: `a` is live and its one reference is given up.
+        (a, unsafe { pt_str_append(a, more) })
+    }
+
+    #[test]
+    fn an_append_to_a_string_held_once_grows_it_in_place() {
+        // Room to grow costs a string nothing it does not use.
+        assert_eq!(std::mem::size_of::<Text>(), INLINE + 2);
+        let more = s("0123456789é");
+        // Inline up to the bound, a buffer of its own past it, and room
+        // to grow from the second append to a buffer on.
+        let (first, mut at) = appended("abcdefghij", &more);
+        assert_eq!(first, at);
+        let mut want = String::from("abcdefghij0123456789é");
+        for round in 0..40 {
+            // SAFETY: `at` is live and held once.
+            let made = unsafe { borrow(at) };
+            assert_eq!(
+                (made.text(), made.chars),
+                (want.as_str(), want.chars().count())
+            );
+            match round {
+                0 => assert!(matches!(made.text, Text::Inline { len: 22, .. })),
+                1 => assert!(matches!(made.text, Text::Heap(_))),
+                _ => assert!(matches!(made.text, Text::Grown(_))),
+            }
+            // SAFETY: as above; the reference moves to the result.
+            let next = unsafe { pt_str_append(at, &more) };
+            assert_eq!(next, first, "the same object every time");
+            at = next;
+            want.push_str("0123456789é");
+        }
+        // SAFETY: the one reference, dropped once.
+        unsafe { pt_str_dec(at) };
+    }
+
+    #[test]
+    fn an_append_to_a_string_held_elsewhere_makes_a_new_one() {
+        let more = s("!");
+        // A second holder keeps reading the old text.
+        let shared = into_ptr(PtStr::copied("a text long enough to have a buffer"));
+        // SAFETY: `shared` is live throughout; each reference dropped once.
+        unsafe {
+            pt_str_inc(shared);
+            let made = pt_str_append(shared, &more);
+            assert_ne!(made, shared);
+            assert_eq!(borrow(shared).text(), "a text long enough to have a buffer");
+            assert_eq!(borrow(made).text(), "a text long enough to have a buffer!");
+            assert_eq!(
+                borrow(shared).rc.get(),
+                1,
+                "the caller's reference was dropped"
+            );
+            pt_str_dec(made);
+            // Marked, as a string another thread may read: never grown.
+            borrow(shared).rc.mark();
+            let made = pt_str_append(shared, &more);
+            assert_ne!(made, shared);
+            assert_eq!(borrow(made).text(), "a text long enough to have a buffer!");
+            pt_str_dec(made);
+        }
+        // A literal is every use's one object.
+        static CELL: AtomicU64 = AtomicU64::new(0);
+        // SAFETY: the text is static and `CELL` is this literal's alone.
+        unsafe {
+            let literal = pt_static_str(&CELL, b"lit".as_ptr(), 3);
+            let made = pt_str_append(literal, &more);
+            assert_ne!(made, literal);
+            assert_eq!(
+                (borrow(literal).text(), borrow(made).text()),
+                ("lit", "lit!")
+            );
+            pt_str_dec(made);
+            // A string appended to itself is read whole before it changes.
+            let (old, twice) = appended("abcabcabcabcabcabcabcabcabc", &s(""));
+            assert_eq!(old, twice);
+            let doubled = pt_str_append(twice, twice);
+            assert_eq!(
+                borrow(doubled).text(),
+                "abcabcabcabcabcabcabcabcabc".repeat(2)
+            );
+            pt_str_dec(doubled);
+        }
+    }
+
     #[test]
     fn a_strip_that_strips_nothing_gives_the_string_itself() {
         let s = into_ptr(PtStr::new("no edges".into()));
@@ -1491,7 +1750,7 @@ mod tests {
 
     #[test]
     fn replace_and_ascii_slices_match_the_general_paths() {
-        let cases = [
+        let cases: Vec<(&str, &str, &str)> = vec![
             ("the cat the", "the", "a"),
             ("aaa", "aa", "b"),
             ("héllo wörld", "ö", "oe"),
@@ -1501,6 +1760,18 @@ mod tests {
             ("", "x", "y"),
             ("abc", "", "-"),
             ("abc", "x", "y"),
+            // Short and no longer: one pass, at and around the bound.
+            ("a-b-c-17-d-e", "-", "_"),
+            ("a-b-c-17-d-e", "-", ""),
+            ("----------------------", "-", "+"),
+            ("----------------------", "--", "é"),
+            ("ééééééééééé", "é", "e"),
+            ("-----------------------", "-", "+"),
+            // Short text that grows, within the bound and past it.
+            ("a-b", "-", "--"),
+            ("a-b-c-d-e-f-g-h-i-j-k", "-", "<>"),
+            // Long text that shrinks to a short one.
+            ("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxab", "x", ""),
         ];
         for (text, old, new) in cases {
             let (from, o, n) = (into_ptr(s(text)), into_ptr(s(old)), into_ptr(s(new)));
@@ -1527,6 +1798,13 @@ mod tests {
             (Some(-3), None, 1),
             (Some(0), Some(99), 1),
             (Some(30), None, 1),
+            (Some(31), Some(40), 1),
+            (Some(3), Some(3), 1),
+            (Some(-99), Some(-1), 1),
+            (None, Some(-40), 1),
+            (Some(i64::MIN), Some(i64::MAX), 1),
+            (Some(i64::MAX), Some(i64::MIN), 1),
+            (Some(4), Some(-2), 1),
             (None, None, -1),
             (None, None, 7),
             (Some(-1), Some(3), -4),

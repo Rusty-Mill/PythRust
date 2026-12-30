@@ -4,7 +4,7 @@
 //! CPython's iterators do, so `zip` stops at the first one exhausted and
 //! a list that grows in the loop body is read to its new end.
 
-use crate::ast::{Arg, Expr, ExprKind};
+use crate::ast::{Arg, Expr, ExprKind, Target, TargetKind};
 use crate::diag::Result;
 use crate::exc::ExcKind;
 use crate::ir::{BlockId, CmpOp, Inst, IntOp, LocalId, Operand, Rvalue, Term, Ty, View};
@@ -285,8 +285,8 @@ impl FnBuilder<'_, '_> {
             Some(targets) => {
                 let bind = |b: &mut Self| {
                     b.pooled_stmt(|b| {
-                        let parts = b.zip_parts(z, cur, other)?;
-                        (targets.iter().zip(parts)).try_for_each(|(t, v)| b.bind(t, v))
+                        let reads = b.zip_reads(z, targets, cur, other)?;
+                        reads.into_iter().try_for_each(|(t, v)| b.bind(t, v))
                     })
                 };
                 self.iteration_bound(l, bind, latch, end)?;
@@ -383,6 +383,63 @@ impl FnBuilder<'_, '_> {
             fitted.push(self.expect(x, field, z.span)?);
         }
         Ok(fitted)
+    }
+
+    /// What each of `targets`, one for each field of the next item of
+    /// `z`, is to be bound to, in the targets' order. A nested
+    /// `enumerate` or `zip` whose own target unpacks it as well, as in
+    /// `for i, (x, y) in enumerate(zip(xs, ys))`, is read part by part,
+    /// so its tuple is never built either. The sources are read in order
+    /// and the way out to `other` is as [`FnBuilder::zip_step`]'s.
+    fn zip_reads<'t>(
+        &mut self,
+        z: &Zip,
+        targets: &'t [Target],
+        cur: Operand,
+        other: BlockId,
+    ) -> Result<Vec<(&'t Target, Operand)>> {
+        if z.sources.is_empty() {
+            self.leave_step(other);
+        }
+        let fields: Vec<Ty> = self
+            .cx
+            .seqs
+            .fields(z.item)
+            .map(<[Ty]>::to_vec)
+            .unwrap_or_default();
+        let skip = usize::from(z.start.is_some());
+        let slots = targets.iter().zip(&fields).skip(skip);
+        let mut reads = Vec::new();
+        for (source, (target, field)) in z.sources.iter().zip(slots) {
+            if let Some((inner, parts)) = self.unpacked(source, target, *field) {
+                reads.extend(self.zip_reads(inner, parts, cur, other)?);
+                continue;
+            }
+            let x = self.source_next(source, cur, other)?;
+            reads.push((target, self.expect(x, *field, z.span)?));
+        }
+        if let (Some(start), Some(first), Some(field)) = (z.start, targets.first(), fields.first())
+        {
+            // As CPython's, the index comes after the item it numbers.
+            let index = self.temp(Ty::Int, Rvalue::Int(IntOp::Add, start, cur), z.span);
+            reads.insert(0, (first, self.expect(index, *field, z.span)?));
+        }
+        Ok(reads)
+    }
+
+    /// `source` as a nested `enumerate` or `zip` whose items, of type
+    /// `field`, `target` unpacks into one target each, with those targets.
+    fn unpacked<'z, 't>(
+        &self,
+        source: &'z Source,
+        target: &'t Target,
+        field: Ty,
+    ) -> Option<(&'z Zip, &'t [Target])> {
+        let (Source::Zip(inner), TargetKind::Tuple(parts)) = (source, &target.kind) else {
+            return None;
+        };
+        let n = self.cx.seqs.fields(inner.item)?.len();
+        (inner.item == field && n == parts.len()).then_some((inner.as_ref(), parts.as_slice()))
     }
 
     /// The item of `source` at step `cur`, or the way out to `other`.

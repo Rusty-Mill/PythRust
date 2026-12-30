@@ -174,7 +174,7 @@ sits in the object itself and needs the object alone, which a thread takes from
 its pool of freed string objects when one is there, allocating nothing.
 Each thread keeps up to 65,536 freed string objects and as many freed list
 and tuple objects (with buffers of at most 16 slots) for reuse, about 17 MB
-at most, held until the thread ends (D318, D319).
+at most, held until the thread ends (D318, D319). `s += t` and `s = s + t` append to `s` itself when nothing else holds it, is on another thread, or it is a literal (`pt_str_append`, D320): a loop of appends copies each piece once, and a string built that way may hold up to about twice its text while it lives.
 A failed size uses std's fatal capacity-overflow path; allocation failure uses
 std's fatal allocator path, as binary concat does. Neither becomes pending or
 catchable. Eliminating allocations changes exhaustion thresholds and requested

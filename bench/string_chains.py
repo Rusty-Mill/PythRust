@@ -78,6 +78,8 @@ def main():
         'fallback_right': (head+'    return a + (b + c)\n'+loop, (200,0,13400), (200,0,13400)),
         'empty': (head+'    return a + b + c\n'+loop.replace(operands,'"", "", ""'), (200,0,0), (100,100,0)),
         'mixed_empty': (head+'    return a + b + c\n'+loop.replace(operands,'"", "%s", ""' % B), (200,0,5400), (100,100,2700)),
+        # A literal tail (D321): fetched before the one fused allocation.
+        'literal_tail': ('def chain(a: str, b: str) -> str:\n    return a + b + "%s"\n' % C + loop.replace(operands, '"%s", "%s"' % (A, B)), (200,0,13000), (100,100,7900)),
         'startup': ('pass\n', (0,0,0), (0,0,0)),
     }
     if not args.verify_only:
@@ -135,6 +137,7 @@ def main():
             for kind,source in {
                 # Long operands: the refused allocation is the prefix's buffer.
                 'fallback_prefix': 'def later() -> str:\n    return "LATER"\ndef f(a: str, b: str) -> str:\n    return a + b + later()\ntry:\n    print(f("%s", "%s"))\nexcept Exception:\n    print("caught")\n' % (A, B),
+                'fused_literal': 'def f(a: str, b: str) -> str:\n    return a + b + "%s"\ntry:\n    print(f("%s", "%s"))\nexcept Exception:\n    print("caught")\n' % (C, A, B),
                 'fused': head+'    return a + b + c\ntry:\n    print(chain('+operands+'))\nexcept Exception:\n    print("caught")\n',
             }.items():
                 src=tmp/(version+'-'+kind+'.pyr')
