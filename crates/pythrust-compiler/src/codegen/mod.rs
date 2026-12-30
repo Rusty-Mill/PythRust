@@ -36,6 +36,7 @@ mod concat;
 mod constarg;
 mod dictread;
 mod exc;
+mod fieldkey;
 mod leaf;
 mod lit;
 mod num;
@@ -219,8 +220,10 @@ enum Rt {
     Uncaught,
     DictSet,
     DictGet,
+    DictGetFields,
     SetAdd,
     TableContains,
+    TableContainsFields,
     TableEntry,
     ViewNew,
     ListOf,
@@ -302,7 +305,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 165] = [
+    const ALL: [Rt; 167] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -388,8 +391,10 @@ impl Rt {
         Rt::Uncaught,
         Rt::DictSet,
         Rt::DictGet,
+        Rt::DictGetFields,
         Rt::SetAdd,
         Rt::TableContains,
+        Rt::TableContainsFields,
         Rt::TableEntry,
         Rt::ViewNew,
         Rt::ListOf,
@@ -557,8 +562,10 @@ impl Rt {
             Rt::Uncaught => "pt_uncaught",
             Rt::DictSet => "pt_dict_set",
             Rt::DictGet => "pt_dict_get",
+            Rt::DictGetFields => "pt_dict_get_fields",
             Rt::SetAdd => "pt_set_add",
             Rt::TableContains => "pt_table_contains",
+            Rt::TableContainsFields => "pt_table_contains_fields",
             Rt::TableEntry => "pt_table_entry",
             Rt::ViewNew => "pt_view_new",
             Rt::ListOf => "pt_list_of",
@@ -706,8 +713,10 @@ impl Rt {
             Rt::Uncaught => (vec![], None),
             Rt::DictSet => (vec![ptr, I64, I64], None),
             Rt::DictGet => (vec![ptr, I64, ptr], Some(I64)),
+            Rt::DictGetFields => (vec![ptr, ptr, ptr, ptr], Some(I64)),
             Rt::SetAdd => (vec![ptr, I64], None),
             Rt::TableContains => (vec![ptr, I64], Some(I8)),
+            Rt::TableContainsFields => (vec![ptr, ptr, ptr], Some(I8)),
             Rt::TableEntry => (vec![ptr, I64, I64], Some(I64)),
             Rt::ViewNew | Rt::ListOf => (vec![ptr, ptr, ptr], Some(ptr)),
             Rt::ListSort => (vec![ptr, I8], None),
@@ -1069,6 +1078,8 @@ struct FnGen<'b, 'c, 'r> {
     /// ([`select`]): whether that arm is the one taken, which every
     /// failure test is masked by.
     fail_mask: Option<Value>,
+    /// The searches made by a tuple key's fields, without the tuple.
+    field_keys: fieldkey::FieldKeys,
 }
 
 impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
@@ -1134,6 +1145,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             raise_to: None,
             bound,
             fail_mask: None,
+            field_keys: fieldkey::FieldKeys::default(),
         };
         if registers {
             g.register_reprs()?;
@@ -1146,12 +1158,20 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
         // one search, and is not made again where it stood.
         let reads = dictread::reads(func, |b| merged.contains(&b) || diamonds.contains_key(&b));
         let read_at: std::collections::BTreeSet<BlockId> = reads.values().map(|r| r.ok).collect();
+        // A tuple key made only to be searched for is searched by its
+        // fields, and made only where a miss needs it.
+        g.field_keys = fieldkey::plan(func, types, &reads, |b| {
+            merged.contains(&b) || diamonds.contains_key(&b)
+        });
         for (i, block) in func.blocks.iter().enumerate() {
             if merged.contains(&BlockId(i)) {
                 continue;
             }
             if i > 0 {
                 g.b.switch_to_block(g.blocks[i]);
+            }
+            if let Some(make) = g.field_keys.makes.get(&BlockId(i)).cloned() {
+                g.inst(&make)?;
             }
             let rest;
             let block = match read_at.contains(&BlockId(i)) {
@@ -1173,7 +1193,10 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
                     g.concat_insts(&block.insts)?;
                     g.select_arms(*cond, *d)?;
                 }
-                (_, _, Some(read)) => g.read_head(block, read)?,
+                (_, _, Some(read)) => match g.field_keys.reads.get(&BlockId(i)).cloned() {
+                    Some(keyed) => g.field_read_head(block, read, &keyed)?,
+                    None => g.read_head(block, read)?,
+                },
                 _ => g.body(block)?,
             }
         }

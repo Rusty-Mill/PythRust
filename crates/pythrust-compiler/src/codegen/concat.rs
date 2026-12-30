@@ -178,7 +178,9 @@ impl FnGen<'_, '_, '_> {
     pub(super) fn concat_insts(&mut self, insts: &[Inst]) -> Result<()> {
         let mut i = 0;
         while i < insts.len() {
-            if let Some((prefix, dest, args)) = candidate(self.func, &insts[i..]) {
+            if self.field_test(&insts[i..])? {
+                i += 2;
+            } else if let Some((prefix, dest, args)) = candidate(self.func, &insts[i..]) {
                 let value = self.rt_on(Rt::StrConcat3, &args)?;
                 self.forget(prefix);
                 self.b.def_var(self.vars[dest.0], value);
