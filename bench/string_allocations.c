@@ -2,6 +2,8 @@
  * Counts successful linked allocator calls (not libc's internal calls).
  * Scoped memcpy/memmove measures actual runtime concat copy traffic, not
  * a size-derived estimate. PtStr layout is deliberately not inspected.
+ * A concat's text may fill a buffer a freed string left (the runtime keeps
+ * those), so a copy counts into any live heap block, whenever allocated.
  */
 #include <inttypes.h>
 #include <stddef.h>
@@ -15,29 +17,42 @@ __attribute__((constructor)) static void configure(void) {
     fail_allocation = getenv("PYTHRUST_807_FAIL_ALLOC") != NULL;
 }
 static _Thread_local int inside;
-struct allocation { void *ptr; size_t size; uint64_t copied; };
+/* Every live heap block of the (single-threaded) probed program. */
+struct block { void *ptr; size_t size; };
+#define LIVE_MAX 4096
+static struct block live[LIVE_MAX];
+static size_t live_used;
+/* The blocks one concat copied into, and how much. */
+struct allocation { void *ptr; uint64_t copied; };
 static _Thread_local struct allocation active[8];
 static _Thread_local size_t used;
 static uint64_t probe_overflow;
 static void remember(void *p,size_t n) {
-    if(!inside || !p) return;
-    if(used == 8) { probe_overflow++; return; }
-    active[used++] = (struct allocation){p,n,0};
+    if(!p) return;
+    if(live_used == LIVE_MAX) { probe_overflow++; return; }
+    live[live_used++] = (struct block){p,n};
+}
+static void forget(void *p) {
+    for(size_t i=0;i<live_used;i++)
+        if(live[i].ptr == p) { live[i]=live[--live_used]; return; }
 }
 static void copying(void *d,size_t n) {
     if(!inside) return;
     uintptr_t addr=(uintptr_t)d;
-    for(size_t i=0;i<used;i++) {
-        uintptr_t base=(uintptr_t)active[i].ptr;
-        if(addr>=base && addr-base<=active[i].size && n<=active[i].size-(addr-base)) {
-            active[i].copied+=n;
-            return;
-        }
+    void *into=NULL;
+    for(size_t i=0;i<live_used && !into;i++) {
+        uintptr_t base=(uintptr_t)live[i].ptr;
+        if(addr>=base && addr-base<=live[i].size && n<=live[i].size-(addr-base)) into=live[i].ptr;
     }
+    if(!into) return;
+    for(size_t i=0;i<used;i++)
+        if(active[i].ptr == into) { active[i].copied+=n; return; }
+    if(used == 8) { probe_overflow++; return; }
+    active[used++] = (struct allocation){into,n};
 }
 static void finish(void *object) {
     /* Exclude stack traffic and the returned object's construction;
-     * count actual copies into the separately allocated text buffers. */
+     * count actual copies into the separate text buffers. */
     for(size_t i=0;i<used;i++)
         if(active[i].ptr != object) copied+=active[i].copied;
     used=0;
@@ -45,6 +60,7 @@ static void finish(void *object) {
 extern void *__real_malloc(size_t);
 extern void *__real_calloc(size_t,size_t);
 extern void *__real_realloc(void *,size_t);
+extern void __real_free(void *);
 extern void *__real_memcpy(void *,const void *,size_t);
 extern void *__real_memmove(void *,const void *,size_t);
 void *__wrap_malloc(size_t n) {
@@ -62,8 +78,12 @@ void *__wrap_calloc(size_t n,size_t s) {
 }
 void *__wrap_realloc(void *p,size_t n) {
     void *r=__real_realloc(p,n);
-    if(r) { reallocs++; if(inside) concat_reallocs++; }
+    if(r) { reallocs++; if(inside) concat_reallocs++; forget(p); remember(r,n); }
     return r;
+}
+void __wrap_free(void *p) {
+    forget(p);
+    __real_free(p);
 }
 void *__wrap_memcpy(void *d,const void *s,size_t n) {
     copying(d,n);
