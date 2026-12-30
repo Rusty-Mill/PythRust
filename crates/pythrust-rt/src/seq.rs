@@ -740,6 +740,10 @@ pub unsafe extern "C" fn pt_mark(desc: *const u8, len: usize, v: u64) {
 /// [`repr`], so values nested to [`MAX_NESTING`] compare on any thread's
 /// stack; past it, or around a cycle, the program stops (D177).
 pub(crate) fn eq(desc: &[u8], a: u64, b: u64) -> bool {
+    if let Some(types) = flat(desc) {
+        // SAFETY: slots of a list or tuple type hold live sequences.
+        return a == b || unsafe { flat_eq(types, seq(a), seq(b)) };
+    }
     // What is left to compare. A pair stays reachable from its parents,
     // whose borrows `held` keeps until the walk ends.
     // Empty until a container queues the pairs inside it: two numbers or
@@ -906,9 +910,74 @@ pub(crate) fn cmp(desc: &[u8], a: u64, b: u64) -> Option<Ordering> {
     }
 }
 
+/// Whether [`flat`] sequences `a` and `b` of slot `types` are equal:
+/// what [`eq`] finds, with no work list, since nothing in them nests.
+fn flat_eq(types: &[u8], a: &PtSeq, b: &PtSeq) -> bool {
+    let (x, y) = (a.items.borrow(), b.items.borrow());
+    if x.len() != y.len() {
+        return false;
+    }
+    // A list's one type is every item's; a tuple's are a field each.
+    let tuple = kind(a.desc) == Kind::Tuple;
+    if !tuple && !matches!(types.first(), Some(b'f' | b's')) {
+        // Ints, bools and `None`s are equal exactly when their slots are.
+        return *x == *y;
+    }
+    for (k, (p, q)) in x.iter().zip(y.iter()).enumerate() {
+        if !leaf_eq(types.get(if tuple { k } else { 0 }), *p, *q) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether slots `p` and `q` of leaf type `ty` (a number, bool, `None`
+/// or string) are equal.
+fn leaf_eq(ty: Option<&u8>, p: u64, q: u64) -> bool {
+    match ty {
+        Some(b'f') => f64::from_bits(p) == f64::from_bits(q),
+        // SAFETY: string slots hold live strings.
+        Some(b's') => {
+            p == q
+                || unsafe {
+                    pstr::borrow(p as *const PtStr).bytes()
+                        == pstr::borrow(q as *const PtStr).bytes()
+                }
+        }
+        _ => p == q,
+    }
+}
+
+/// Orders slots `p` and `q` of leaf type `ty`, as [`cmp`] does.
+fn leaf_cmp(ty: Option<&u8>, p: u64, q: u64) -> Option<Ordering> {
+    match ty {
+        Some(b'f') => f64::from_bits(p).partial_cmp(&f64::from_bits(q)),
+        // SAFETY: string slots hold live strings.
+        Some(b's') => unsafe {
+            Some(
+                pstr::borrow(p as *const PtStr)
+                    .bytes()
+                    .cmp(pstr::borrow(q as *const PtStr).bytes()),
+            )
+        },
+        Some(b'i') => Some((p as i64).cmp(&(q as i64))),
+        _ => Some(p.cmp(&q)),
+    }
+}
+
 /// Lexicographic, as Python: the first unequal pair decides, else length.
 fn seq_cmp(a: &PtSeq, b: &PtSeq) -> Option<Ordering> {
     let (x, y) = (a.items.borrow(), b.items.borrow());
+    if let Some(types) = flat(a.desc) {
+        let tuple = kind(a.desc) == Kind::Tuple;
+        for (k, (p, q)) in x.iter().zip(y.iter()).enumerate() {
+            let ty = types.get(if tuple { k } else { 0 });
+            if !leaf_eq(ty, *p, *q) {
+                return leaf_cmp(ty, *p, *q);
+            }
+        }
+        return Some(x.len().cmp(&y.len()));
+    }
     for (k, (p, q)) in x.iter().zip(y.iter()).enumerate() {
         let desc = slot(a.desc, k);
         if !eq(desc, *p, *q) {
@@ -982,7 +1051,7 @@ pub(crate) fn repr(desc: &'static [u8], v: u64, out: &mut String) -> Result<(), 
 /// `None` and strings, each one byte of `desc`: one type for a list, one
 /// a field for a tuple. Showing such a sequence nests nothing, closes no
 /// cycle and runs no program code, so it needs no walk.
-fn flat(desc: &'static [u8]) -> Option<&'static [u8]> {
+fn flat(desc: &[u8]) -> Option<&[u8]> {
     let leaf = |ty: &u8| matches!(ty, b'i' | b'f' | b'b' | b'n' | b's');
     let types = match desc {
         [b'l', _] => desc.get(1..)?,
@@ -2740,6 +2809,7 @@ unsafe fn equal_to(desc: &'static [u8], v: u64) -> impl Fn(&u64) -> bool {
     };
     move |x| match kind {
         Kind::Int | Kind::Bool => *x == v,
+        Kind::Float => f64::from_bits(*x) == f64::from_bits(v),
         // SAFETY: as above; one object is one text.
         Kind::Str => *x == v || unsafe { pstr::borrow(*x as *const PtStr) }.bytes() == wanted,
         _ => eq(desc, *x, v),
@@ -3186,6 +3256,114 @@ mod tests {
                 made.iter()
                     .for_each(|t| unsafe { pt_seq_dec(*t as *mut PtSeq) });
             }
+        }
+    }
+
+    #[test]
+    fn flat_sequences_compare_as_the_walk_compares_them() {
+        let word = |w: &str| pstr::into_ptr(PtStr::copied(w)) as u64;
+        let f = |x: f64| x.to_bits();
+        let (w1, w2, w3) = (word("pear"), word("pear"), word("peas"));
+        // Each row: a type and sequences of it, compared every way round.
+        let rows: Vec<(&'static [u8], Vec<Vec<u64>>)> = vec![
+            (
+                b"li",
+                vec![
+                    vec![],
+                    vec![1],
+                    vec![1, 2],
+                    vec![1, 3],
+                    vec![(-1i64) as u64, 9],
+                    vec![1, 2],
+                ],
+            ),
+            (
+                b"lf",
+                vec![
+                    vec![f(0.0)],
+                    vec![f(-0.0)],
+                    vec![f(1.5), f(2.0)],
+                    vec![f(f64::NAN)],
+                    vec![f(1.5), f(f64::NAN)],
+                    vec![f(-3.0)],
+                ],
+            ),
+            (
+                b"ls",
+                vec![vec![w1], vec![w2], vec![w3], vec![w1, w3], vec![]],
+            ),
+            (b"lb", vec![vec![0], vec![1], vec![1, 0]]),
+            (
+                b"t\x02ii",
+                vec![
+                    vec![1, 2],
+                    vec![1, 2],
+                    vec![1, 3],
+                    vec![(-5i64) as u64, 0],
+                    vec![2, 0],
+                ],
+            ),
+            (
+                b"t\x03sfi",
+                vec![
+                    vec![w1, f(1.0), 2],
+                    vec![w2, f(1.0), 2],
+                    vec![w3, f(0.0), 1],
+                    vec![w1, f(f64::NAN), 2],
+                    vec![w1, f(-0.0), 7],
+                    vec![w2, f(0.0), 7],
+                ],
+            ),
+            (b"t\x02nb", vec![vec![0, 1], vec![0, 0]]),
+        ];
+        // Checked against the definition, pair by pair on the leaf types.
+        for (desc, lists) in rows {
+            assert!(flat(desc).is_some());
+            let made: Vec<*mut PtSeq> = lists.iter().map(|items| make(desc, items)).collect();
+            for a in &made {
+                for b in &made {
+                    // SAFETY: both are live sequences of type `desc`.
+                    let (x, y) = unsafe { (seq(*a as u64), seq(*b as u64)) };
+                    let types = flat(desc).unwrap();
+                    let tuple = kind(desc) == Kind::Tuple;
+                    let (p, q) = (x.items.borrow(), y.items.borrow());
+                    // What the definition says, pair by pair.
+                    let pairs = || p.iter().zip(q.iter()).enumerate();
+                    let ty = |k: usize| slot(desc, if tuple { k } else { 0 });
+                    let same = p.len() == q.len() && pairs().all(|(k, (v, w))| eq(ty(k), *v, *w));
+                    let order = pairs()
+                        .find(|(k, (v, w))| !eq(ty(*k), **v, **w))
+                        .map_or(Some(p.len().cmp(&q.len())), |(k, (v, w))| {
+                            cmp(ty(k), *v, *w)
+                        });
+                    assert_eq!(flat_eq(types, x, y), same, "{desc:?}");
+                    assert_eq!(eq(desc, *a as u64, *b as u64), same || a == b, "{desc:?}");
+                    assert_eq!(seq_cmp(x, y), order, "{desc:?}");
+                }
+            }
+            // SAFETY: made above, dropped once.
+            made.iter().for_each(|s| unsafe { pt_seq_dec(*s) });
+        }
+        // SAFETY: made above, dropped once.
+        [w1, w2, w3]
+            .iter()
+            .for_each(|w| unsafe { pstr::pt_str_dec(*w as *mut PtStr) });
+    }
+
+    #[test]
+    fn a_float_is_found_in_a_list_by_its_value() {
+        let f = |x: f64| x.to_bits();
+        let xs = make(b"lf", &[f(1.5), f(-0.0), f(f64::NAN), f(1.5)]);
+        let none = std::ptr::null();
+        // SAFETY: `xs` is live until dropped below.
+        unsafe {
+            assert_eq!(pt_list_contains(xs, f(1.5)), 1);
+            assert_eq!(pt_list_contains(xs, f(0.0)), 1);
+            assert_eq!(pt_list_contains(xs, f(f64::NAN)), 0);
+            assert_eq!(pt_list_contains(xs, f(2.5)), 0);
+            assert_eq!(pt_list_index(xs, f(0.0), 0, none, 0, none, 0), 1);
+            assert_eq!(pt_list_count(xs, f(1.5)), 2);
+            pt_seq_dec(xs);
         }
     }
 
