@@ -15,16 +15,73 @@ use crate::str::{into_ptr, PtStr};
 /// Python's `repr` of a float: shortest round-trip digits, positional
 /// for exponents in `-4..16`, scientific otherwise.
 pub fn repr(f: f64) -> String {
+    shown(f).as_str().to_string()
+}
+
+/// The longest `repr` of a float is 24 bytes (`-2.2250738585072014e-308`),
+/// and its `{:e}` form no longer.
+const SHOWN: usize = 32;
+
+/// A float's text, built in place with no allocation.
+pub(crate) struct Shown {
+    len: usize,
+    bytes: [u8; SHOWN],
+}
+
+impl Shown {
+    fn new() -> Shown {
+        Shown {
+            len: 0,
+            bytes: [0; SHOWN],
+        }
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        // Only whole ASCII strings are pushed, so this never fails.
+        std::str::from_utf8(&self.bytes[..self.len]).unwrap_or_default()
+    }
+
+    /// Appends `text`; what would not fit, which no float's text is, is
+    /// left out.
+    fn push_str(&mut self, text: &str) {
+        let Some(room) = self.bytes.get_mut(self.len..self.len + text.len()) else {
+            return;
+        };
+        room.copy_from_slice(text.as_bytes());
+        self.len += text.len();
+    }
+
+    fn push(&mut self, c: char) {
+        self.push_str(c.encode_utf8(&mut [0; 4]));
+    }
+}
+
+impl std::fmt::Write for Shown {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        self.push_str(text);
+        Ok(())
+    }
+}
+
+/// [`repr`], built in place.
+pub(crate) fn shown(f: f64) -> Shown {
+    use std::fmt::Write;
+    let mut out = Shown::new();
     if f.is_nan() {
-        return "nan".to_string();
+        out.push_str("nan");
+        return out;
     }
     if f.is_infinite() {
-        return if f > 0.0 { "inf" } else { "-inf" }.to_string();
+        out.push_str(if f > 0.0 { "inf" } else { "-inf" });
+        return out;
     }
     // `{:e}` always yields shortest round-trip digits and an exponent,
     // e.g. "-1.25e-7", so the fallbacks below are unreachable.
-    let sci = format!("{f:e}");
-    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let mut sci = Shown::new();
+    // Writing to a `Shown` never fails.
+    let _ = write!(sci, "{f:e}");
+    let sci = sci.as_str();
+    let (mantissa, exp) = sci.split_once('e').unwrap_or((sci, "0"));
     let exp: i32 = exp.parse().unwrap_or(0);
     let (sign, mantissa) = match mantissa.strip_prefix('-') {
         Some(m) => ("-", m),
@@ -33,7 +90,6 @@ pub fn repr(f: f64) -> String {
     // The mantissa is "d" or "d.ddd": its digits are the first byte and
     // what follows the point. The result is built once, in one buffer.
     let (lead, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    let mut out = String::with_capacity(sci.len() + 24);
     out.push_str(sign);
     if (-4..16).contains(&exp) {
         positional(&mut out, lead, frac, exp);
@@ -49,14 +105,14 @@ pub fn repr(f: f64) -> String {
     if exp.abs() < 10 {
         out.push('0');
     }
-    out.push_str(&exp.abs().to_string());
+    let _ = write!(out, "{}", exp.abs());
     out
 }
 
 /// Appends `lead` and `frac`, the digits of d.ddd times 10**exp, to
 /// `out` with the decimal point in its place.
-fn positional(out: &mut String, lead: &str, frac: &str, exp: i32) {
-    let zeros = |out: &mut String, n: usize| (0..n).for_each(|_| out.push('0'));
+fn positional(out: &mut Shown, lead: &str, frac: &str, exp: i32) {
+    let zeros = |out: &mut Shown, n: usize| (0..n).for_each(|_| out.push('0'));
     if exp < 0 {
         out.push_str("0.");
         zeros(out, (-exp - 1) as usize);
@@ -222,14 +278,14 @@ unsafe fn report(status: *mut u8, code: u8) {
 /// Writes `f` as Python's `repr` does.
 #[unsafe(no_mangle)]
 pub extern "C" fn pt_write_float(f: f64) {
-    crate::write(repr(f).as_bytes());
+    crate::write(shown(f).as_str().as_bytes());
 }
 
 /// `str(f)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn pt_str_from_float(f: f64) -> *mut PtStr {
     // Copied: short text sits in the string itself, with no buffer.
-    into_ptr(PtStr::copied(&repr(f)))
+    into_ptr(PtStr::copied(shown(f).as_str()))
 }
 
 /// `a // b` on floats; `b` is nonzero (generated code checks).
@@ -360,6 +416,26 @@ pub unsafe extern "C" fn pt_int_parse(s: *const PtStr, status: *mut u8) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_longest_float_texts_fit_where_they_are_built() {
+        // Seventeen digits with a sign and a three-digit exponent, with
+        // leading zeros, and with the point at the far end.
+        for (f, want) in [
+            (-2.2250738585072014e-308, "-2.2250738585072014e-308"),
+            (-1.7976931348623157e308, "-1.7976931348623157e+308"),
+            (-0.00012345678901234567, "-0.00012345678901234567"),
+            (-1234567890123456.8, "-1234567890123456.8"),
+            (-9007199254740993.0, "-9007199254740992.0"),
+            (5e-324, "5e-324"),
+            (f64::NEG_INFINITY, "-inf"),
+        ] {
+            assert_eq!(shown(f).as_str(), want);
+            assert_eq!(repr(f), want);
+            assert!(want.len() <= SHOWN);
+        }
+        assert_eq!(shown(f64::NAN).as_str(), "nan");
+    }
 
     #[test]
     fn repr_matches_python() {

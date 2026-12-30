@@ -1068,7 +1068,7 @@ fn show(
 ) -> Result<(), TooDeep> {
     match kind(desc) {
         Kind::Int => out.push_str(&(v as i64).to_string()),
-        Kind::Float => out.push_str(&crate::num::repr(f64::from_bits(v))),
+        Kind::Float => out.push_str(crate::num::shown(f64::from_bits(v)).as_str()),
         Kind::Bool => out.push_str(if v != 0 { "True" } else { "False" }),
         Kind::None => out.push_str("None"),
         // SAFETY: a string slot holds a live string.
