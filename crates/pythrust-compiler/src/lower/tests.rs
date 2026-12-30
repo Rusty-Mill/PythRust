@@ -1412,3 +1412,46 @@ fn a_name_that_may_be_unbound_or_a_class_value_is_not_quiet() {
     // runs, then that with the rest.
     assert_eq!(joins(class), (vec![2, 4], 0));
 }
+
+/// How many list copies `src` has.
+fn copies(src: &str) -> usize {
+    let program = lowered(src);
+    let insts = program
+        .funcs
+        .iter()
+        .flat_map(|f| &f.blocks)
+        .flat_map(|b| &b.insts);
+    insts
+        .filter(|inst| {
+            matches!(
+                inst,
+                Inst::Assign {
+                    value: Rvalue::CopyList(_),
+                    ..
+                }
+            )
+        })
+        .count()
+}
+
+#[test]
+fn a_comprehension_of_a_lists_own_items_is_a_copy() {
+    let f = |body: &str| {
+        format!("def f(xs: list[int], ws: list[str], d: dict[int, int]) -> int:\n    ys = {body}\n    return len(ys)\nprint(f([1], ['a'], {{1: 2}}))\n")
+    };
+    assert_eq!(copies(&f("[x for x in xs]")), 1);
+    assert_eq!(copies(&f("[w for w in ws]")), 1);
+    assert_eq!(copies(&f("[x for x in [y for y in xs]]")), 2);
+    // A filter, another item, another source or two loops stay loops.
+    for body in [
+        "[x for x in xs if x > 0]",
+        "[x + 1 for x in xs]",
+        "[x for x in d]",
+        "[x for x in range(3)]",
+        "[x for x in xs for w in ws]",
+        "[w for x in xs for w in ws]",
+        "{x for x in xs}",
+    ] {
+        assert_eq!(copies(&f(body)), 0, "{body}");
+    }
+}
