@@ -123,9 +123,9 @@ void *__wrap_pt_str_concat3(const void *a,const void *b,const void *c) {
 /* A run of `+` joined in one allocation (D332): inside it an allocation
  * can be refused, and its copies are no concat's. Weak so the same probe
  * also links against an archive without it. */
-extern void *__real_pt_str_chain(const void *,size_t) __attribute__((weak));
-void *__wrap_pt_str_chain(const void *parts,size_t n) {
-    inside++; void *p=__real_pt_str_chain(parts,n); inside--; used=0; return p;
+extern void *__real_pt_str_chain(const void *,size_t,uint64_t) __attribute__((weak));
+void *__wrap_pt_str_chain(const void *parts,size_t n,uint64_t ints) {
+    inside++; void *p=__real_pt_str_chain(parts,n,ints); inside--; used=0; return p;
 }
 __attribute__((destructor)) static void report(void) {
     fprintf(stderr,"concat_objects=%"PRIu64"\nfused_calls=%"PRIu64"\nheap_allocations=%"PRIu64"\nheap_reallocations=%"PRIu64"\nconcat_allocations=%"PRIu64"\nconcat_reallocations=%"PRIu64"\nconcat_copied_bytes=%"PRIu64"\nprobe_overflow=%"PRIu64"\n",

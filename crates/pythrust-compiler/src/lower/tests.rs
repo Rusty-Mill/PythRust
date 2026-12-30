@@ -1343,7 +1343,11 @@ fn a_run_of_string_plus_is_one_join() {
     );
     assert_eq!(joins(&f("'a' + s + 'b' + str(i)")), (vec![4], 0));
     // Two strings are a concat, as they were.
-    assert_eq!(joins(&f("f'{i}|'")), (vec![], 1));
+    assert_eq!(joins(&f("f'{s:>3}|'")), (vec![], 1));
+    // With an int shown as it stands, they are a join: no string for it.
+    assert_eq!(joins(&f("f'{i}|'")), (vec![2], 0));
+    assert_eq!(joins(&f("f'{i}{i}'")), (vec![2], 0));
+    assert_eq!(joins(&f("f'|{s}'")), (vec![], 1));
     assert_eq!(joins(&f("'a' + s")), (vec![], 1));
     // A chain that starts with a name keeps its concats (D320).
     assert_eq!(joins(&f("s + 'a' + s + 'b'")), (vec![], 3));
@@ -1364,8 +1368,9 @@ fn an_operand_that_is_not_quiet_ends_the_run_before_it() {
     // After a run of three: a join, then a concat with the call's string.
     assert_eq!(joins(&f("'a' + s + 'b' + g(s)")), (vec![3], 1));
     // An index can fail, and arithmetic can overflow: neither is quiet.
+    // The sum joins as an int: its digits are written by the join.
     assert_eq!(joins(&f("'a' + s + xs[i] + 'b' + s")), (vec![4], 1));
-    assert_eq!(joins(&f("f'{i}|{s}|{i + 1}'")), (vec![4], 1));
+    assert_eq!(joins(&f("f'{i}|{s}|{i + 1}'")), (vec![4, 2], 0));
 }
 
 #[test]
@@ -1373,6 +1378,7 @@ fn a_name_that_may_be_unbound_or_a_class_value_is_not_quiet() {
     let unbound = "def f(i: int, s: str) -> str:\n    if i > 0:\n        t = 'x'\n    return 'a' + s + t + 'b' + s\nprint(f(1, 'a'))\n";
     assert_eq!(joins(unbound), (vec![4], 1));
     let class = "class P:\n    def __init__(self, n: int) -> None:\n        self.n = n\n    def __str__(self) -> str:\n        print('str')\n        return 'P'\ndef f(n: int, s: str, p: P) -> str:\n    return f'{n}|{p}|{s}'\nprint(f(1, 'a', P(1)))\n";
-    // A concat of two before the object's `__str__` runs, then a join.
-    assert_eq!(joins(class), (vec![4], 1));
+    // The int and the bar are joined before the object's `__str__`
+    // runs, then that with the rest.
+    assert_eq!(joins(class), (vec![2, 4], 0));
 }

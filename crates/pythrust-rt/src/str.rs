@@ -613,47 +613,126 @@ pub unsafe extern "C" fn pt_str_concat(a: *const PtStr, b: *const PtStr) -> *mut
     concat_ptr(a, b)
 }
 
-/// The `n` strings at `parts` joined in order, as their `+` chain joins
-/// them, in one allocation (D332). Too long a result fails as a concat's
-/// does ([`concat3_capacity`]).
+/// The `n` pieces at `parts` joined in order, as their `+` chain joins
+/// them, in one allocation (D332). Piece `k` is an int, shown as `str`
+/// shows it, when bit `k` of `ints` is set, and a string otherwise. Too
+/// long a result fails as a concat's does ([`concat3_capacity`]).
 ///
 /// # Safety
 ///
-/// `parts` points to `n` live strings.
+/// `parts` points to `n` slots, at most 64 when `ints` is not 0: an
+/// `i64` where its bit of `ints` is set, else a live string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pt_str_chain(parts: *const *const PtStr, n: usize) -> *mut PtStr {
+pub unsafe extern "C" fn pt_str_chain(parts: *const u64, n: usize, ints: u64) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
     let parts = unsafe { std::slice::from_raw_parts(parts, n) };
-    // SAFETY: each is a live string, by the caller's guarantee.
-    let each = || parts.iter().map(|part| unsafe { borrow(*part) });
-    let chars = each().map(|part| part.chars).sum();
+    let each = || {
+        parts
+            .iter()
+            .enumerate()
+            .map(|(k, part)| match ints >> (k % 64) & 1 {
+                1 => Piece::Int(*part as i64),
+                // SAFETY: a live string, by the caller's guarantee.
+                _ => Piece::Text(unsafe { borrow(*part as *const PtStr) }),
+            })
+    };
+    let chars = each().map(|piece| piece.chars()).sum();
     let len = each()
-        .try_fold(0_usize, |len, part| len.checked_add(part.text.len()))
+        .try_fold(0_usize, |len, piece| len.checked_add(piece.len()))
         .filter(|len| *len <= isize::MAX as usize)
         .unwrap_or(usize::MAX);
-    let written = short_with(chars, len, |room| {
+    let fill = |room: &mut [u8]| {
         let mut rest = room;
-        for part in each() {
-            // The parts are `len` bytes together, so each has its room.
-            let Some((to, after)) = rest.split_at_mut_checked(part.text.len()) else {
+        for piece in each() {
+            // The pieces are `len` bytes together, so each has its room.
+            let Some((to, after)) = rest.split_at_mut_checked(piece.len()) else {
                 return;
             };
-            to.copy_from_slice(part.bytes());
+            piece.write(to);
             rest = after;
         }
-    });
-    written.unwrap_or_else(|| {
+    };
+    short_with(chars, len, fill).unwrap_or_else(|| {
         let text = match len > INLINE {
             true => {
                 let mut text = spare(len);
-                each().for_each(|part| text.push_str(part.text()));
+                each().for_each(|piece| piece.push(&mut text));
                 Text::Heap(text.into_boxed_str())
             }
-            false => Text::inline(each().map(|part| part.bytes())),
+            false => {
+                let mut bytes = [0; INLINE];
+                fill(&mut bytes[..len]);
+                Text::Inline {
+                    len: len as u8,
+                    bytes,
+                }
+            }
         };
         let rc = crate::sync::Count::new();
         into_ptr(PtStr { rc, chars, text })
     })
+}
+
+/// One piece of a join ([`pt_str_chain`]).
+#[derive(Clone, Copy)]
+enum Piece<'a> {
+    Text(&'a PtStr),
+    Int(i64),
+}
+
+impl Piece<'_> {
+    /// How many bytes the piece is: an int's sign and digits.
+    fn len(self) -> usize {
+        match self {
+            Piece::Text(s) => s.text.len(),
+            Piece::Int(n) => {
+                let digits = n
+                    .unsigned_abs()
+                    .checked_ilog10()
+                    .map_or(1, |d| d as usize + 1);
+                digits + usize::from(n < 0)
+            }
+        }
+    }
+
+    /// How many characters: an int's are its bytes.
+    fn chars(self) -> usize {
+        match self {
+            Piece::Text(s) => s.chars,
+            Piece::Int(_) => self.len(),
+        }
+    }
+
+    /// Writes the piece over `room`, which is [`Self::len`] bytes.
+    fn write(self, room: &mut [u8]) {
+        let n = match self {
+            Piece::Text(s) => return room.copy_from_slice(s.bytes()),
+            Piece::Int(n) => n,
+        };
+        let mut rest = n.unsigned_abs();
+        for byte in room.iter_mut().rev() {
+            *byte = b'0' + (rest % 10) as u8;
+            rest /= 10;
+        }
+        // The sign's place was written as a leading zero.
+        if let (true, Some(sign)) = (n < 0, room.first_mut()) {
+            *sign = b'-';
+        }
+    }
+
+    /// Adds the piece to the end of `text`.
+    fn push(self, text: &mut String) {
+        match self {
+            Piece::Text(s) => text.push_str(s.text()),
+            Piece::Int(n) => {
+                let mut digits = [0; 20];
+                let room = &mut digits[..self.len()];
+                Piece::Int(n).write(room);
+                // ASCII digits and a sign: the lossy path is never taken.
+                text.push_str(&String::from_utf8_lossy(room));
+            }
+        }
+    }
 }
 
 /// `a + b` where the caller drops its reference to `a` at once, as
@@ -1732,6 +1811,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_int_in_a_chain_is_written_as_str_shows_it() {
+        let ints = [
+            0,
+            7,
+            -7,
+            10,
+            -10,
+            99,
+            100,
+            12345,
+            i64::MAX,
+            i64::MIN,
+            i64::MIN + 1,
+        ];
+        for n in ints {
+            for (head, tail) in [("", ""), ("a", "b"), ("0123456789012345", "é")] {
+                let (first, last) = (into_ptr(s(head)), into_ptr(s(tail)));
+                let parts = [first as u64, n as u64, last as u64, n as u64];
+                // SAFETY: four slots, the second and fourth ints.
+                let made = unsafe { pt_str_chain(parts.as_ptr(), 4, 0b1010) };
+                let want = format!("{head}{n}{tail}{n}");
+                // SAFETY: a live string, freed below with its parts.
+                let got = unsafe { borrow(made) };
+                assert_eq!(
+                    (got.text(), got.chars),
+                    (want.as_str(), want.chars().count())
+                );
+                unsafe {
+                    pt_str_dec(made);
+                    pt_str_dec(first);
+                    pt_str_dec(last);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_chain_of_strings_is_their_concats() {
         let long = "0123456789".repeat(3);
         let sets: [&[&str]; 6] = [
@@ -1749,9 +1865,9 @@ mod tests {
                 // SAFETY: each is this test's own live string.
                 spare.iter().for_each(|k| unsafe { pt_str_dec(*k) });
                 let parts: Vec<*mut PtStr> = texts.iter().map(|t| into_ptr(s(t))).collect();
-                let read: Vec<*const PtStr> = parts.iter().map(|p| p.cast_const()).collect();
+                let read: Vec<u64> = parts.iter().map(|p| *p as u64).collect();
                 // SAFETY: `read` holds that many live strings.
-                let made = unsafe { pt_str_chain(read.as_ptr(), read.len()) };
+                let made = unsafe { pt_str_chain(read.as_ptr(), read.len(), 0) };
                 let want = texts.concat();
                 // SAFETY: a live string, freed below with its parts.
                 let got = unsafe { borrow(made) };

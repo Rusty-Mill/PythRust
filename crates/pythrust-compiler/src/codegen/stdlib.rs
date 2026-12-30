@@ -21,9 +21,10 @@ use crate::stdlib::StdFn;
 const ORD_HEAD: &str = "TypeError: ord() expected a character, but string of length ";
 
 impl FnGen<'_, '_, '_> {
-    /// The strings `parts` joined in order by the runtime, which reads
-    /// their addresses off the stack (D332).
-    fn chain(&mut self, parts: &[Value]) -> Result<Value> {
+    /// The strings and ints `parts` joined in order by the runtime,
+    /// which reads them off the stack (D332); bit `k` of `ints` says
+    /// part `k` is an int, whose digits it writes.
+    fn chain(&mut self, parts: &[Value], ints: u64) -> Result<Value> {
         let size = 8 * parts.len() as u32;
         let data = StackSlotData::new(StackSlotKind::ExplicitSlot, size, 3);
         let slot = self.b.create_sized_stack_slot(data);
@@ -34,7 +35,8 @@ impl FnGen<'_, '_, '_> {
         }
         let addr = self.b.ins().stack_addr(self.cg.ptr, slot, 0);
         let count = self.b.ins().iconst(self.cg.ptr, parts.len() as i64);
-        self.call_rt_value(Rt::StrChain, &[addr, count])
+        let ints = self.b.ins().iconst(types::I64, ints as i64);
+        self.call_rt_value(Rt::StrChain, &[addr, count, ints])
     }
 
     /// `xs.index(x)`, raising its `ValueError` at `span`'s site, the
@@ -66,7 +68,15 @@ impl FnGen<'_, '_, '_> {
         let operands = args;
         let args: Vec<Value> = args.iter().map(|a| self.operand(*a)).collect();
         if f == StdFn::Chain {
-            return self.chain(&args);
+            // Lowering joins at most 64 pieces (`lower::chain`).
+            let int =
+                |(k, v): (usize, &Operand)| u64::from(self.func.ty(*v) == Ty::Int) << (k % 64);
+            let ints = operands
+                .iter()
+                .enumerate()
+                .map(int)
+                .fold(0, |all, bit| all | bit);
+            return self.chain(&args, ints);
         }
         match (f, args.as_slice()) {
             (StdFn::Argv, []) => {

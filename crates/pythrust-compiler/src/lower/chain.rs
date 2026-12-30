@@ -1,6 +1,8 @@
 //! A run of string `+`, as an f-string is rewritten into, joined in one
 //! allocation (D332): `a + b + c + d` is `Chain(a, b, c, d)`, where a
-//! concat for each `+` made and dropped a string between every two.
+//! concat for each `+` made and dropped a string between every two. An
+//! int a field shows as it stands joins as the int: the join writes its
+//! digits, and no string is made for them.
 //!
 //! The operands are evaluated left to right, as before. What moves is
 //! the allocation, to after the last operand of the run, so a third or
@@ -53,25 +55,28 @@ fn leaves<'e>(e: &'e Expr, plus: Span, out: &mut Vec<(&'e Expr, Span)>) {
     }
 }
 
-/// Whether `e` is an f-string's field of a variable, as it stands: the
-/// variable itself when that is a string.
-fn field_of_a_variable(e: &Expr) -> bool {
+/// The value of an f-string's field that shows it as it stands, with
+/// no conversion and no layout.
+fn shown(e: &Expr) -> Option<&Expr> {
     let ExprKind::Call { func, args } = &e.kind else {
-        return false;
+        return None;
     };
     let empty = |a: &Arg| matches!(&a.value.kind, ExprKind::Str(s) if s.is_empty());
     match args.as_slice() {
         [value, conv, spec] if empty(conv) && empty(spec) => {
-            matches!(&func.kind, ExprKind::Name(n) if n == FORMAT)
-                && matches!(value.value.kind, ExprKind::Name(_))
+            matches!(&func.kind, ExprKind::Name(n) if n == FORMAT).then_some(&value.value)
         }
-        _ => false,
+        _ => None,
     }
 }
 
+/// The most operands of one join: its ints are marked in a word.
+const RUN_MAX: usize = 64;
+
 impl FnBuilder<'_, '_> {
-    /// `left + right`, the last `+` of three or more strings, joined a
-    /// run at a time; `None`, having lowered nothing, for a `+` of two
+    /// `left + right`, the last `+` of three or more strings, or of two
+    /// with an f-string's field among them, joined a run at a time;
+    /// `None`, having lowered nothing, for any other `+` of two
     /// operands, or when the first is a variable, which keeps its
     /// concats: the first may append to that variable's own text (D320).
     /// Anything but strings is added a `+` at a time.
@@ -92,27 +97,33 @@ impl FnBuilder<'_, '_> {
         let Some(((first, _), rest)) = all.split_first() else {
             return Ok(None);
         };
-        if rest.len() < 2 || matches!(first.kind, ExprKind::Name(_)) {
+        // Two operands are a concat, unless a field may join as an int.
+        let fields = all.iter().any(|(e, _)| shown(e).is_some());
+        if (rest.len() < 2 && !fields) || matches!(first.kind, ExprKind::Name(_)) {
             return Ok(None);
         }
         let start = self.mark();
-        let mut run = vec![self.expr(first)?];
+        let (head, text) = self.piece(first)?;
+        let mut run = vec![head];
         // A string variable, shown as it is: the first `+` may append
         // to its own text (D320), so each `+` stays a concat.
-        let appends = field_of_a_variable(first) && !self.made_text_since(start);
+        let names = shown(first).is_some_and(|v| matches!(v.kind, ExprKind::Name(_)));
+        let appends = names && self.ty(head) == Ty::Str && !self.made_text_since(start);
+        // Numbers, or lists: each `+` as it always was. A string plus a
+        // string is a string, so a chain is strings throughout.
+        let plain = appends || !text;
         let mut made = span;
         for (operand, plus) in rest {
             let mark = self.mark();
-            let v = self.expr(operand)?;
-            // Numbers, or lists: each `+` as it always was. A string
-            // plus a string is a string, so a chain is strings throughout.
-            if appends || self.ty(run[0]) != Ty::Str || self.ty(v) != Ty::Str {
+            if plain {
+                let v = self.expr(operand)?;
                 run = vec![self.arith(BinOp::Add, run[0], v, *plus)?];
                 continue;
             }
+            let (v, _) = self.piece(operand)?;
             // The second of a run is evaluated before its first `+`
             // allocates, as it always was.
-            if run.len() >= 2 && !self.quiet_since(mark) {
+            if run.len() >= 2 && (run.len() == RUN_MAX || !self.quiet_since(mark)) {
                 run = vec![self.joined_at(mark, &run, made)];
             }
             run.push(v);
@@ -120,7 +131,38 @@ impl FnBuilder<'_, '_> {
         }
         match run.as_slice() {
             [whole] => Ok(Some(*whole)),
-            _ => Ok(Some(self.temp(Ty::Str, joined(&run), span))),
+            _ => {
+                let whole = self.joined(&run);
+                Ok(Some(self.temp(Ty::Str, whole, span)))
+            }
+        }
+    }
+
+    /// Operand `e` of a chain, and whether it is text: a string, or the
+    /// int of a field that shows one as it stands, whose digits the
+    /// join writes itself, with no string made for them between.
+    fn piece(&mut self, e: &Expr) -> Result<(Operand, bool)> {
+        let ExprKind::Call { args, .. } = &e.kind else {
+            let v = self.expr(e)?;
+            return Ok((v, self.ty(v) == Ty::Str));
+        };
+        let Some(value) = shown(e) else {
+            let v = self.expr(e)?;
+            return Ok((v, self.ty(v) == Ty::Str));
+        };
+        let v = self.expr(value)?;
+        if self.ty(v) == Ty::Int {
+            return Ok((v, true));
+        }
+        Ok((self.format_field(args, &[v], e.span)?, true))
+    }
+
+    /// `run`, two or more pieces, as one string: a concat of two
+    /// strings, a join of anything else.
+    fn joined(&self, run: &[Operand]) -> Rvalue {
+        match run {
+            [a, b] if self.ty(*a) == Ty::Str && self.ty(*b) == Ty::Str => Rvalue::Concat(*a, *b),
+            _ => Rvalue::Std(StdFn::Chain, run.to_vec()),
         }
     }
 
@@ -181,18 +223,10 @@ impl FnBuilder<'_, '_> {
         let dest = self.pooled(Ty::Str);
         let made = Inst::Assign {
             dest,
-            value: joined(run),
+            value: self.joined(run),
             span,
         };
         self.blocks[mark.block.0].insts.insert(mark.insts, made);
         Operand::Local(dest)
-    }
-}
-
-/// `run`, two or more strings, as one: a concat of two, a join of more.
-fn joined(run: &[Operand]) -> Rvalue {
-    match run {
-        [a, b] => Rvalue::Concat(*a, *b),
-        _ => Rvalue::Std(StdFn::Chain, run.to_vec()),
     }
 }

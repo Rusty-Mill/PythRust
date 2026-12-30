@@ -795,7 +795,7 @@ impl Rt {
             Rt::StrChr => (vec![I64, ptr, ptr, ptr, ptr], Some(ptr)),
             Rt::SeqFsum => (vec![ptr, F64], Some(F64)),
             Rt::SeqIsum => (vec![ptr, I64, ptr], Some(I64)),
-            Rt::StrChain => (vec![ptr, ptr], Some(ptr)),
+            Rt::StrChain => (vec![ptr, ptr, I64], Some(ptr)),
             Rt::SeqImin | Rt::SeqImax => (vec![ptr], Some(I64)),
         }
     }

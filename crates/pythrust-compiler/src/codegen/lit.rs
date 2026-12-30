@@ -86,11 +86,15 @@ mod tests {
 
     #[test]
     fn an_f_strings_pieces_are_literals_and_its_empty_specs_unread() {
-        // `"item "`, `": "` and `"!"` are read by the concats; each
-        // field's empty conversion and spec is read by nothing.
+        // `"item "`, `": "` and `"!"` are read by the join. A field shown
+        // as it stands has no conversion or spec to fetch (D332); one
+        // with a layout has, and its empty conversion is read by nothing.
         let src =
             "def f(i: int, s: str) -> str:\n    return f\"item {i}: {s}!\"\nprint(f(1, \"x\"))\n";
-        assert_eq!(found(src)[1], (7, 4));
+        assert_eq!(found(src)[1], (3, 0));
+        let src =
+            "def f(i: int, s: str) -> str:\n    return f\"item {i:>3}: {s}!\"\nprint(f(1, \"x\"))\n";
+        assert_eq!(found(src)[1], (6, 2));
     }
 
     #[test]
