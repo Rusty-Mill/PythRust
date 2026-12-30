@@ -271,8 +271,11 @@ pub(crate) fn repr(s: &str) -> String {
     text::repr(s)
 }
 
-/// The most freed string objects a thread keeps to reuse.
-const POOL_MAX: usize = 1024;
+/// The most freed string objects a thread keeps to reuse (D319): enough
+/// for a list of tens of thousands of short strings dropped and built
+/// again. A kept object holds no heap text, so this is at most about
+/// 3 MB a thread, held until it ends.
+const POOL_MAX: usize = 65536;
 
 thread_local! {
     /// This thread's freed string objects, each holding no heap text, which

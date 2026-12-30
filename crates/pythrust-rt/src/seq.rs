@@ -451,8 +451,12 @@ fn plain_only(desc: &[u8]) -> bool {
     }
 }
 
-/// The most freed sequence objects a thread keeps for reuse.
-const POOL_MAX: usize = 1024;
+/// The most freed sequence objects a thread keeps for reuse (D318).
+/// Enough for a list of tens of thousands of small tuples dropped and
+/// built again, as a `key=` sort does: past the pool each one is two
+/// allocations and two frees. At most about 14 MB a thread, held until
+/// it ends.
+const POOL_MAX: usize = 65536;
 /// The most slots a kept object's buffer may have room for, so the pool
 /// holds little memory.
 const POOL_SLOTS: usize = 16;
