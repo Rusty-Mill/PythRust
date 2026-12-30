@@ -626,6 +626,15 @@ pub unsafe extern "C" fn pt_str_repeat(s: *const PtStr, n: i64) -> *mut PtStr {
 pub unsafe extern "C" fn pt_str_index(s: *const PtStr, i: i64) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
     let s = unsafe { borrow(s) };
+    if s.is_ascii() {
+        // A character of ASCII text is a byte of it, and its string the
+        // one shared for that byte: the text is not read as a `str`,
+        // which checks a short one whole each time.
+        let byte = crate::seq::position(i, s.chars).and_then(|at| s.bytes().get(at));
+        return byte
+            .and_then(|byte| one_char(*byte))
+            .unwrap_or(std::ptr::null_mut());
+    }
     let Some(ch) = index(s, i) else {
         return std::ptr::null_mut();
     };
@@ -1720,6 +1729,31 @@ mod tests {
                 }
             });
         });
+    }
+
+    #[test]
+    fn indexing_ascii_text_gives_each_bytes_shared_string() {
+        // SAFETY: live strings of ours; a shared character is not counted.
+        unsafe {
+            let word = copied_ptr("index");
+            for (i, want) in [(0, "i"), (4, "x"), (-1, "x"), (-5, "i"), (2, "d")] {
+                let ch = pt_str_index(word, i);
+                assert_eq!(borrow(ch).text(), want, "index[{i}]");
+                assert_eq!(ch, pt_str_index(word, i), "one string a character");
+            }
+            for i in [5, -6, i64::MAX, i64::MIN] {
+                assert!(pt_str_index(word, i).is_null(), "index[{i}]");
+            }
+            let accented = copied_ptr("añb");
+            for (i, want) in [(0, "a"), (1, "ñ"), (-1, "b")] {
+                let ch = pt_str_index(accented, i);
+                assert_eq!(borrow(ch).text(), want);
+                pt_str_dec(ch);
+            }
+            assert!(pt_str_index(accented, 3).is_null());
+            pt_str_dec(word);
+            pt_str_dec(accented);
+        }
     }
 
     #[test]
