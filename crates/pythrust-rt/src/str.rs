@@ -1461,6 +1461,14 @@ mod tests {
         assert!(made.iter().all(|p| *p == made[0]));
         // SAFETY: the object is never freed.
         assert_eq!(unsafe { borrow(made[0] as *const PtStr) }.text(), TEXT);
+        // A literal lives as long as its program. The test frees this
+        // one, which nothing uses any more, so that Miri's leak check,
+        // which cannot follow the address kept in the cell, stays on for
+        // the losers' copies, the ones that must be freed.
+        CELL.store(0, std::sync::atomic::Ordering::Release);
+        // SAFETY: made by `Box::into_raw` in `pt_static_str`; the racers
+        // are joined and the cell no longer holds it.
+        drop(unsafe { Box::from_raw(made[0] as *mut PtStr) });
     }
 
     #[test]
