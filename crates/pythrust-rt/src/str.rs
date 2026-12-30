@@ -154,12 +154,25 @@ impl PtStr {
         self.text.as_str()
     }
 
-    /// `self` in upper or lower case when it is short ASCII text, whose
-    /// case changes byte by byte and stays inline; `None` for any other.
+    /// `self` in upper or lower case when it is ASCII text, whose case
+    /// changes byte by byte, so it keeps its length and character count
+    /// and a short one stays inline; `None` for any other.
     fn ascii_case(&self, upper: bool) -> Option<PtStr> {
         let source = self.bytes();
-        if !self.is_ascii() || source.len() > INLINE {
+        if !self.is_ascii() {
             return None;
+        }
+        if source.len() > INLINE {
+            let mut text = String::from(self.text());
+            match upper {
+                true => text.make_ascii_uppercase(),
+                false => text.make_ascii_lowercase(),
+            }
+            return Some(PtStr {
+                rc: crate::sync::Count::new(),
+                chars: self.chars,
+                text: Text::owned(text),
+            });
         }
         let mut bytes = [0; INLINE];
         let cased = &mut bytes[..source.len()];
@@ -1472,7 +1485,7 @@ mod tests {
     }
 
     #[test]
-    fn case_changes_short_ascii_inline_and_other_text_as_unicode_does() {
+    fn case_changes_ascii_by_bytes_and_other_text_as_unicode_does() {
         let cased = |text: &str, upper: u8| {
             let source = into_ptr(s(text));
             // SAFETY: `source` and the result are live and ours.
@@ -1493,6 +1506,15 @@ mod tests {
         assert_eq!(cased(&edge, 1), ("A".repeat(INLINE), INLINE));
         let long = "b".repeat(INLINE + 1);
         assert_eq!(cased(&long, 1), ("B".repeat(INLINE + 1), INLINE + 1));
+        // Long text: ASCII byte by byte, any other as Unicode has it.
+        let mixed = "Word 7 and Some More Text_".repeat(2);
+        assert_eq!(cased(&mixed, 0), (mixed.to_lowercase(), mixed.len()));
+        assert_eq!(cased(&mixed, 1), (mixed.to_uppercase(), mixed.len()));
+        let sharp = format!("{mixed}ß");
+        assert_eq!(
+            cased(&sharp, 1),
+            (format!("{}SS", mixed.to_uppercase()), mixed.len() + 2)
+        );
     }
 
     #[test]
