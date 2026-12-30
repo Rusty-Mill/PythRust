@@ -9,7 +9,9 @@
 //! A string object is one of a block of 256 that is allocated at once
 //! and never given back to the system (D336): a freed string's object
 //! goes to its thread's free objects, and an ending thread's to a list
-//! any thread refills from. A process keeps the most string objects it
+//! any thread refills from (a string made by a thread whose locals are
+//! already gone gets an object of its own, kept the same way). A
+//! process keeps the most string objects it
 //! had at one time, 40 bytes each, until it exits; text too long for the
 //! object is its own allocation, freed with the string.
 //!
