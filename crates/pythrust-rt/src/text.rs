@@ -283,28 +283,35 @@ pub const FILL_MESSAGE: &str = "TypeError: The fill character must be exactly on
 /// The fault for a field past [`MAX_FILL`].
 pub const MEMORY_MESSAGE: &str = "MemoryError";
 
-/// `s.ljust(width, fill)`, `s.rjust` or `s.center`: `s` in a field of
-/// `width` code points, as is when it fills it. `center` puts the odd
-/// fill on the left when `width` is odd, as CPython does. `None` when
-/// the fill would pass [`MAX_FILL`].
-pub fn pad(s: &str, width: i64, fill: char, align: Align) -> Option<String> {
-    let len = s.chars().count();
-    let Some(gap) = usize::try_from(width).ok().and_then(|w| w.checked_sub(len)) else {
-        return Some(s.to_string());
-    };
-    if gap > MAX_FILL {
-        return None;
-    }
+/// The fill on the left and on the right of a text of `len` code points
+/// padded to `width`; `None` when it is that wide already.
+pub fn margins(len: usize, width: i64, align: Align) -> Option<(usize, usize)> {
+    let gap = usize::try_from(width).ok()?.checked_sub(len)?;
     let left = match align {
         Align::Left => 0,
         Align::Right => gap,
         Align::Center => gap / 2 + (gap & (width as usize) & 1),
     };
+    Some((left, gap - left))
+}
+
+/// `s.ljust(width, fill)`, `s.rjust` or `s.center`: `s` in a field of
+/// `width` code points, as is when it fills it. `center` puts the odd
+/// fill on the left when `width` is odd, as CPython does. `None` when
+/// the fill would pass [`MAX_FILL`].
+pub fn pad(s: &str, width: i64, fill: char, align: Align) -> Option<String> {
+    let Some((left, right)) = margins(s.chars().count(), width, align) else {
+        return Some(s.to_string());
+    };
+    let gap = left + right;
+    if gap > MAX_FILL {
+        return None;
+    }
     // Written once, into a buffer of the result's size.
     let mut out = String::with_capacity(s.len() + gap * fill.len_utf8());
     out.extend(std::iter::repeat_n(fill, left));
     out.push_str(s);
-    out.extend(std::iter::repeat_n(fill, gap - left));
+    out.extend(std::iter::repeat_n(fill, right));
     Some(out)
 }
 
