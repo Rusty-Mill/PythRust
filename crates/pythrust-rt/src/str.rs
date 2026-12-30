@@ -763,14 +763,34 @@ enum Replaced {
 /// `s.replace(old, new)` for a non-empty `old`, built in one buffer of
 /// the result's size, its length in characters known from the parts'.
 fn replaced(s: &PtStr, old: &PtStr, new: &PtStr) -> Replaced {
-    let (text, from, to) = (s.text(), old.text(), new.text());
-    if from.is_empty() {
+    let (hay, needle, to) = (s.bytes(), old.bytes(), new.bytes());
+    if needle.is_empty() {
         return Replaced::Other;
     }
-    let (hay, needle) = (text.as_bytes(), from.as_bytes());
     // The scan below compares up to the whole of `old` at each place.
     if needle.len() > text::SHORT_NEEDLE {
         return Replaced::Other;
+    }
+    let inline = |bytes: [u8; INLINE], len: usize, found: usize| {
+        Replaced::Made(PtStr {
+            rc: crate::sync::Count::new(),
+            chars: s.chars - found * old.chars + found * new.chars,
+            // At most `INLINE` bytes, so the length fits a byte.
+            text: Text::Inline {
+                len: len as u8,
+                bytes,
+            },
+        })
+    };
+    if hay.len() <= INLINE && to.len() <= needle.len() {
+        // A short text that gets no longer: built where it will sit, in
+        // the one pass that finds the matches.
+        let mut bytes = [0; INLINE];
+        let (len, found) = splice(hay, needle, to, &mut bytes);
+        return match found {
+            0 => Replaced::Unchanged,
+            _ => inline(bytes, len, found),
+        };
     }
     let mut found = 0;
     let mut at = 0;
@@ -781,22 +801,45 @@ fn replaced(s: &PtStr, old: &PtStr, new: &PtStr) -> Replaced {
     if found == 0 {
         return Replaced::Unchanged;
     }
-    let len = text.len() - found * from.len() + found * to.len();
-    let mut out = String::with_capacity(len);
-    let mut kept = 0;
-    while let Some(hit) = text::find_from(hay, needle, kept) {
-        // Both ends are where a whole match starts or ends, so they
-        // are character boundaries of `text`.
-        out.push_str(&text[kept..hit]);
-        out.push_str(to);
-        kept = hit + needle.len();
+    let len = hay.len() - found * needle.len() + found * to.len();
+    let chars = s.chars - found * old.chars + found * new.chars;
+    if len <= INLINE {
+        // Short enough to sit in the string itself: built there.
+        let mut bytes = [0; INLINE];
+        splice(hay, needle, to, &mut bytes[..len]);
+        return inline(bytes, len, found);
     }
-    out.push_str(&text[kept..]);
+    let mut out = vec![0; len];
+    splice(hay, needle, to, &mut out);
+    // Whole texts joined where whole matches start and end, so UTF-8;
+    // the check costs a pass and keeps this free of trust.
+    let Ok(out) = String::from_utf8(out) else {
+        return Replaced::Other;
+    };
     Replaced::Made(PtStr {
         rc: crate::sync::Count::new(),
-        chars: s.chars - found * old.chars + found * new.chars,
+        chars,
         text: Text::owned(out),
     })
+}
+
+/// Writes `hay` with every `needle` replaced by `to` into `out`, which
+/// has room for that text: how long it is, and how many were replaced.
+fn splice(hay: &[u8], needle: &[u8], to: &[u8], out: &mut [u8]) -> (usize, usize) {
+    let mut put = |part: &[u8], at: usize| {
+        if let Some(room) = out.get_mut(at..at + part.len()) {
+            room.copy_from_slice(part);
+        }
+        at + part.len()
+    };
+    let (mut kept, mut at, mut found) = (0, 0, 0);
+    while let Some(hit) = text::find_from(hay, needle, kept) {
+        at = put(&hay[kept..hit], at);
+        at = put(to, at);
+        kept = hit + needle.len();
+        found += 1;
+    }
+    (put(&hay[kept..], at), found)
 }
 
 /// `s.startswith(affix)` (`end` 0) or `s.endswith(affix)`: 1 or 0.
@@ -1707,7 +1750,7 @@ mod tests {
 
     #[test]
     fn replace_and_ascii_slices_match_the_general_paths() {
-        let cases = [
+        let cases: Vec<(&str, &str, &str)> = vec![
             ("the cat the", "the", "a"),
             ("aaa", "aa", "b"),
             ("héllo wörld", "ö", "oe"),
@@ -1717,6 +1760,18 @@ mod tests {
             ("", "x", "y"),
             ("abc", "", "-"),
             ("abc", "x", "y"),
+            // Short and no longer: one pass, at and around the bound.
+            ("a-b-c-17-d-e", "-", "_"),
+            ("a-b-c-17-d-e", "-", ""),
+            ("----------------------", "-", "+"),
+            ("----------------------", "--", "é"),
+            ("ééééééééééé", "é", "e"),
+            ("-----------------------", "-", "+"),
+            // Short text that grows, within the bound and past it.
+            ("a-b", "-", "--"),
+            ("a-b-c-d-e-f-g-h-i-j-k", "-", "<>"),
+            // Long text that shrinks to a short one.
+            ("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxab", "x", ""),
         ];
         for (text, old, new) in cases {
             let (from, o, n) = (into_ptr(s(text)), into_ptr(s(old)), into_ptr(s(new)));
