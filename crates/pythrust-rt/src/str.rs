@@ -695,6 +695,13 @@ pub unsafe extern "C" fn pt_str_cmp(a: *const PtStr, b: *const PtStr) -> i64 {
     compare(a, b)
 }
 
+/// Whether `needle` is short enough, and not empty, to be looked for by
+/// bytes ([`text::find_from`]): the matches of whole UTF-8 texts found
+/// by bytes are the ones found by characters.
+fn short_needle(needle: &PtStr) -> bool {
+    (1..=text::SHORT_NEEDLE).contains(&needle.text.len())
+}
+
 /// `needle in hay`: 1 or 0.
 ///
 /// # Safety
@@ -704,6 +711,10 @@ pub unsafe extern "C" fn pt_str_cmp(a: *const PtStr, b: *const PtStr) -> i64 {
 pub unsafe extern "C" fn pt_str_contains(hay: *const PtStr, needle: *const PtStr) -> u8 {
     // SAFETY: guaranteed by the caller.
     let (hay, needle) = unsafe { (borrow(hay), borrow(needle)) };
+    if short_needle(needle) {
+        // By bytes: reading a short string as a `str` checks it whole.
+        return u8::from(text::find_from(hay.bytes(), needle.bytes(), 0).is_some());
+    }
     u8::from(text::contains(hay.text(), needle.text()))
 }
 
@@ -780,12 +791,27 @@ pub unsafe extern "C" fn pt_str_strip(
     side: u8,
 ) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
-    let (text, chars) = unsafe { (borrow(s).text(), text_or_none(chars)) };
+    let (whole, chars) = unsafe { (borrow(s), text_or_none(chars)) };
     let side = match side {
         1 => text::Side::Left,
         2 => text::Side::Right,
         _ => text::Side::Both,
     };
+    if chars.is_none() && whole.is_ascii() {
+        // ASCII text's spaces are bytes, and so is what is kept.
+        let bytes = whole.bytes();
+        let (start, end) = text::strip_ascii(bytes, side);
+        if end - start == bytes.len() {
+            // SAFETY: `s` is live; the result is one more reference to it.
+            unsafe { pt_str_inc(s) };
+            return s.cast_mut();
+        }
+        let kept = bytes.get(start..end).unwrap_or_default();
+        if let Some(made) = short(kept.len(), kept.len(), &[kept]) {
+            return made;
+        }
+    }
+    let text = whole.text();
     let kept = text::strip(text, chars, side);
     // Nothing stripped: the result is the string itself, as `replace`
     // gives when it replaces nothing; a string never changes.
@@ -956,8 +982,13 @@ pub unsafe extern "C" fn pt_str_find(
     tail_len: usize,
 ) -> i64 {
     // SAFETY: guaranteed by the caller.
-    let (s, sub) = unsafe { (borrow(s).text(), borrow(sub).text()) };
-    if let Some(at) = text::find(s, sub, right != 0) {
+    let (s, sub) = unsafe { (borrow(s), borrow(sub)) };
+    // In ASCII text a byte offset is the character's: found by bytes.
+    let found = match right == 0 && s.is_ascii() && short_needle(sub) {
+        true => text::find_from(s.bytes(), sub.bytes(), 0),
+        false => text::find(s.text(), sub.text(), right != 0),
+    };
+    if let Some(at) = found {
         return as_int(at);
     }
     if raise != 0 {
@@ -976,8 +1007,11 @@ pub unsafe extern "C" fn pt_str_find(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pt_str_count(s: *const PtStr, sub: *const PtStr) -> i64 {
     // SAFETY: guaranteed by the caller.
-    let (s, sub) = unsafe { (borrow(s).text(), borrow(sub).text()) };
-    as_int(text::count(s, sub))
+    let (s, sub) = unsafe { (borrow(s), borrow(sub)) };
+    if short_needle(sub) {
+        return as_int(text::count_short(s.bytes(), sub.bytes()));
+    }
+    as_int(text::count(s.text(), sub.text()))
 }
 
 /// A code-point index or count as an `int`: a `str` holds fewer than
