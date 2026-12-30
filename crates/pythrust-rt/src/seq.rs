@@ -451,8 +451,12 @@ fn plain_only(desc: &[u8]) -> bool {
     }
 }
 
-/// The most freed sequence objects a thread keeps for reuse.
-const POOL_MAX: usize = 1024;
+/// The most freed sequence objects a thread keeps for reuse (D318).
+/// Enough for a list of tens of thousands of small tuples dropped and
+/// built again, as a `key=` sort does: past the pool each one is two
+/// allocations and two frees. At most about 14 MB a thread, held until
+/// it ends.
+const POOL_MAX: usize = 65536;
 /// The most slots a kept object's buffer may have room for, so the pool
 /// holds little memory.
 const POOL_SLOTS: usize = 16;
@@ -1448,13 +1452,13 @@ pub(crate) fn new_seq(desc: &'static [u8], items: Vec<u64>) -> *mut PtSeq {
     allocate(desc, items, 0, 0)
 }
 
-/// A new sequence of type `desc` (not a dict or set) holding `items`,
-/// whose references it takes, gathered straight into a freed sequence's
-/// buffer when this thread kept one.
-pub(crate) fn collected(desc: &'static [u8], items: impl Iterator<Item = u64>) -> *mut PtSeq {
+/// A new sequence of type `desc` (not a dict or set) whose slots `fill`
+/// pushes, with the references they take, straight into a freed
+/// sequence's buffer when this thread kept one.
+pub(crate) fn gathered(desc: &'static [u8], fill: impl FnOnce(&mut Vec<u64>)) -> *mut PtSeq {
     let made = allocate(desc, Vec::new(), 0, 0);
     // SAFETY: `made` was just made and is this call's alone.
-    unsafe { seq(made as u64) }.items.borrow_mut().extend(items);
+    fill(&mut unsafe { seq(made as u64) }.items.borrow_mut());
     made
 }
 
@@ -2219,9 +2223,13 @@ fn sort_total(desc: &'static [u8], items: &mut [u64], reverse: bool) -> bool {
                 keys.push(unsafe { whole_key(*t) });
                 places.push(place as u64);
             }
-            sort_through(&mut places, reverse, &|a, b| {
-                keys[a as usize].cmp(&keys[b as usize])
-            });
+            let fields = flat_fields(desc).map_or(0, <[u8]>::len);
+            match items.len() >= BY_BYTES_MIN {
+                true => sort_by_columns(&keys, fields, &mut places, reverse),
+                false => sort_through(&mut places, reverse, &|a, b| {
+                    keys[a as usize].cmp(&keys[b as usize])
+                }),
+            }
             for place in places.iter_mut() {
                 *place = items[*place as usize];
             }
@@ -2289,6 +2297,79 @@ fn sort_ints(items: &mut [u64], reverse: bool) {
     }
 }
 
+/// Sorts `places`, which index `keys`, by the first `fields` fields of
+/// their keys, the last field first, each field by its bytes and each
+/// pass keeping the order the one before left, so the first field
+/// decides and equal keys keep their order (the other way round when
+/// `reverse`, as [`sort_ints`] has it). A field already in order is
+/// left alone: in a keyed sort the last field is each item's place,
+/// which comes in order, so only the key itself is sorted.
+fn sort_by_columns(keys: &[[i64; WHOLE_MAX]], fields: usize, places: &mut [u64], reverse: bool) {
+    let flip = match reverse {
+        true => !(1 << 63),
+        false => 1 << 63,
+    };
+    let mut column = vec![0_u64; places.len()];
+    for field in (0..fields).rev() {
+        let mut rising = true;
+        let mut last = 0;
+        for (to, place) in column.iter_mut().zip(places.iter()) {
+            *to = keys[*place as usize][field] as u64 ^ flip;
+            rising &= last <= *to;
+            last = *to;
+        }
+        if !rising {
+            sort_pairs(&mut column, places);
+        }
+    }
+}
+
+/// Sorts `keys` by their bytes as [`sort_ints`] does, moving each slot
+/// of `with` along with its key.
+fn sort_pairs(keys: &mut [u64], with: &mut [u64]) {
+    let mut counts = [[0_usize; 256]; 8];
+    for v in keys.iter() {
+        for (byte, count) in counts.iter_mut().enumerate() {
+            count[byte_of(*v, byte)] += 1;
+        }
+    }
+    let (mut spare_keys, mut spare_with) = (vec![0_u64; keys.len()], vec![0_u64; keys.len()]);
+    let (mut from, mut to) = (
+        (&mut *keys, &mut *with),
+        (&mut spare_keys[..], &mut spare_with[..]),
+    );
+    let mut moved = false;
+    for (byte, count) in counts.iter().enumerate() {
+        if count.contains(&from.0.len()) {
+            continue;
+        }
+        let mut next = starts(count);
+        for (key, slot) in from.0.iter().zip(from.1.iter()) {
+            let at = &mut next[byte_of(*key, byte)];
+            to.0[*at] = *key;
+            to.1[*at] = *slot;
+            *at += 1;
+        }
+        (from, to) = (to, from);
+        moved = !moved;
+    }
+    if moved {
+        to.0.copy_from_slice(from.0);
+        to.1.copy_from_slice(from.1);
+    }
+}
+
+/// Where the slots with each byte value start, given how many have it.
+fn starts(count: &[usize; 256]) -> [usize; 256] {
+    let mut next = [0_usize; 256];
+    let mut total = 0;
+    for (at, n) in next.iter_mut().zip(count) {
+        *at = total;
+        total += n;
+    }
+    next
+}
+
 /// Byte `byte` of `v`, counted from the low end.
 fn byte_of(v: u64, byte: usize) -> usize {
     (v >> (8 * byte)) as usize & 0xff
@@ -2298,12 +2379,7 @@ fn byte_of(v: u64, byte: usize) -> usize {
 /// slots that share one keeping their order; `count` says how many
 /// slots have each value there.
 fn spread(from: &[u64], to: &mut [u64], byte: usize, count: &[usize; 256]) {
-    let mut next = [0_usize; 256];
-    let mut total = 0;
-    for (at, n) in next.iter_mut().zip(count) {
-        *at = total;
-        total += n;
-    }
+    let mut next = starts(count);
     for v in from {
         let at = &mut next[byte_of(*v, byte)];
         to[*at] = *v;
@@ -2958,6 +3034,35 @@ mod tests {
                 let mut sorted = items.clone();
                 assert!(sort_total(desc, &mut sorted, reverse));
                 assert_eq!(sorted, theirs, "{desc:?} reverse {reverse}");
+            }
+        }
+    }
+
+    #[test]
+    fn keys_sorted_by_columns_come_out_as_compared() {
+        let n = BY_BYTES_MIN * 3;
+        let raw = scrambled(n * 2);
+        // Few values in the first field, so the second decides often;
+        // negative ones too; the last field is each key's place.
+        let keys: Vec<[i64; WHOLE_MAX]> = (0..n)
+            .map(|at| {
+                [
+                    (raw[at] % 7) as i64 - 3,
+                    (raw[n + at] % 5) as i64,
+                    at as i64,
+                    0,
+                ]
+            })
+            .collect();
+        for fields in [1, 2, 3] {
+            for reverse in [false, true] {
+                let order =
+                    |a: u64, b: u64| keys[a as usize][..fields].cmp(&keys[b as usize][..fields]);
+                let mut theirs: Vec<u64> = (0..n as u64).collect();
+                sort_through(&mut theirs, reverse, &order);
+                let mut ours: Vec<u64> = (0..n as u64).collect();
+                sort_by_columns(&keys, fields, &mut ours, reverse);
+                assert_eq!(ours, theirs, "{fields} fields, reverse {reverse}");
             }
         }
     }

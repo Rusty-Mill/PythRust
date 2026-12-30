@@ -271,8 +271,11 @@ pub(crate) fn repr(s: &str) -> String {
     text::repr(s)
 }
 
-/// The most freed string objects a thread keeps to reuse.
-const POOL_MAX: usize = 1024;
+/// The most freed string objects a thread keeps to reuse (D319): enough
+/// for a list of tens of thousands of short strings dropped and built
+/// again. A kept object holds no heap text, so this is at most about
+/// 3 MB a thread, held until it ends.
+const POOL_MAX: usize = 65536;
 
 thread_local! {
     /// This thread's freed string objects, each holding no heap text, which
@@ -541,7 +544,7 @@ pub unsafe extern "C" fn pt_str_cmp(a: *const PtStr, b: *const PtStr) -> i64 {
 pub unsafe extern "C" fn pt_str_contains(hay: *const PtStr, needle: *const PtStr) -> u8 {
     // SAFETY: guaranteed by the caller.
     let (hay, needle) = unsafe { (borrow(hay), borrow(needle)) };
-    u8::from(hay.text().contains(needle.text()))
+    u8::from(text::contains(hay.text(), needle.text()))
 }
 
 /// The text of `p`, or `None` for null.
@@ -587,18 +590,21 @@ pub unsafe extern "C" fn pt_str_split(
             crate::os::site(head, head_len, tail, tail_len),
         )
     };
-    let parts = match sep {
-        None => text::split_space(s),
-        Some(sep) => match text::split(s, sep) {
-            Some(parts) => parts,
-            None => {
-                at.raise_text(crate::exc::VALUE_ERROR, text::EMPTY_SEPARATOR.to_string());
-                return std::ptr::null_mut();
+    if sep == Some("") {
+        at.raise_text(crate::exc::VALUE_ERROR, text::EMPTY_SEPARATOR.to_string());
+        return std::ptr::null_mut();
+    }
+    // Each part goes straight into the list, with no list of parts
+    // between.
+    crate::seq::gathered(desc, |items| {
+        let mut keep = |part: &str| items.push(into_ptr(PtStr::copied(part)) as u64);
+        match sep {
+            None => text::each_word(s, &mut keep),
+            Some(sep) => {
+                text::each_part(s, sep, &mut keep);
             }
-        },
-    };
-    let items = parts.into_iter().map(|p| into_ptr(PtStr::copied(p)) as u64);
-    crate::seq::collected(desc, items)
+        }
+    })
 }
 
 /// `s.strip(chars)`, `lstrip` or `rstrip` (`side` 0, 1 or 2): a new
@@ -614,13 +620,21 @@ pub unsafe extern "C" fn pt_str_strip(
     side: u8,
 ) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
-    let (s, chars) = unsafe { (borrow(s).text(), text_or_none(chars)) };
+    let (text, chars) = unsafe { (borrow(s).text(), text_or_none(chars)) };
     let side = match side {
         1 => text::Side::Left,
         2 => text::Side::Right,
         _ => text::Side::Both,
     };
-    into_ptr(PtStr::copied(text::strip(s, chars, side)))
+    let kept = text::strip(text, chars, side);
+    // Nothing stripped: the result is the string itself, as `replace`
+    // gives when it replaces nothing; a string never changes.
+    if kept.len() == text.len() {
+        // SAFETY: `s` is live; the result is one more reference to it.
+        unsafe { pt_str_inc(s) };
+        return s.cast_mut();
+    }
+    into_ptr(PtStr::copied(kept))
 }
 
 /// `s.replace(old, new)`: a new string.
@@ -667,18 +681,31 @@ fn replaced(s: &PtStr, old: &PtStr, new: &PtStr) -> Replaced {
     if from.is_empty() {
         return Replaced::Other;
     }
-    let found = text.matches(from).count();
+    let (hay, needle) = (text.as_bytes(), from.as_bytes());
+    // The scan below compares up to the whole of `old` at each place.
+    if needle.len() > text::SHORT_NEEDLE {
+        return Replaced::Other;
+    }
+    let mut found = 0;
+    let mut at = 0;
+    while let Some(hit) = text::find_from(hay, needle, at) {
+        found += 1;
+        at = hit + needle.len();
+    }
     if found == 0 {
         return Replaced::Unchanged;
     }
     let len = text.len() - found * from.len() + found * to.len();
     let mut out = String::with_capacity(len);
-    for (k, kept) in text.split(from).enumerate() {
-        if k > 0 {
-            out.push_str(to);
-        }
-        out.push_str(kept);
+    let mut kept = 0;
+    while let Some(hit) = text::find_from(hay, needle, kept) {
+        // Both ends are where a whole match starts or ends, so they
+        // are character boundaries of `text`.
+        out.push_str(&text[kept..hit]);
+        out.push_str(to);
+        kept = hit + needle.len();
     }
+    out.push_str(&text[kept..]);
     Replaced::Made(PtStr {
         rc: crate::sync::Count::new(),
         chars: s.chars - found * old.chars + found * new.chars,
@@ -884,13 +911,14 @@ pub unsafe extern "C" fn pt_str_pad(
     tail_len: usize,
 ) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
-    let (s, fill, site) = unsafe {
+    let (whole, fill, site) = unsafe {
         (
-            borrow(s).text(),
+            borrow(s),
             text_or_none(fill),
             crate::os::site(head, head_len, tail, tail_len),
         )
     };
+    let s = whole.text();
     let Some(fill) = fill.map_or(Some(' '), single) else {
         site.fail(text::FILL_MESSAGE)
     };
@@ -899,10 +927,50 @@ pub unsafe extern "C" fn pt_str_pad(
         1 => text::Align::Right,
         _ => text::Align::Center,
     };
+    if let Some(short) = padded_inline(whole, width, fill, align) {
+        return into_ptr(short);
+    }
     let Some(padded) = text::pad(s, width, fill, align) else {
         site.fail(text::MEMORY_MESSAGE)
     };
     into_ptr(PtStr::new(padded.into()))
+}
+
+/// `s` padded to `width` with `fill`, when `fill` is ASCII and the
+/// result is short enough to sit inline: written straight into the new
+/// string, where [`text::pad`] fills a buffer that is then copied and
+/// freed. `None` for every other case, [`text::pad`]'s to do.
+fn padded_inline(s: &PtStr, width: i64, fill: char, align: text::Align) -> Option<PtStr> {
+    let (left, right) = text::margins(s.chars, width, align)?;
+    let bytes = s.bytes();
+    let fits = bytes.len().saturating_add(left).saturating_add(right) <= INLINE;
+    if !fits || !fill.is_ascii() {
+        return None;
+    }
+    let fills = [fill as u8; INLINE];
+    Some(PtStr {
+        rc: crate::sync::Count::new(),
+        chars: s.chars + left + right,
+        text: Text::inline([&fills[..left], bytes, &fills[..right]].into_iter()),
+    })
+}
+
+/// `s.zfill(width)` when the result is short enough to sit inline, as
+/// [`padded_inline`]: the zeros go after a leading sign.
+fn zfilled_inline(s: &PtStr, width: i64) -> Option<PtStr> {
+    let (_, zeros) = text::margins(s.chars, width, text::Align::Left)?;
+    let bytes = s.bytes();
+    if bytes.len().saturating_add(zeros) > INLINE {
+        return None;
+    }
+    let signed = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
+    let (sign, rest) = bytes.split_at(signed);
+    let fills = [b'0'; INLINE];
+    Some(PtStr {
+        rc: crate::sync::Count::new(),
+        chars: s.chars + zeros,
+        text: Text::inline([sign, &fills[..zeros], rest].into_iter()),
+    })
 }
 
 /// The one code point of `s`, if it is exactly one.
@@ -927,13 +995,11 @@ pub unsafe extern "C" fn pt_str_zfill(
     tail_len: usize,
 ) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
-    let (s, site) = unsafe {
-        (
-            borrow(s).text(),
-            crate::os::site(head, head_len, tail, tail_len),
-        )
-    };
-    let Some(padded) = text::zfill(s, width) else {
+    let (whole, site) = unsafe { (borrow(s), crate::os::site(head, head_len, tail, tail_len)) };
+    if let Some(short) = zfilled_inline(whole, width) {
+        return into_ptr(short);
+    }
+    let Some(padded) = text::zfill(whole.text(), width) else {
         site.fail(text::MEMORY_MESSAGE)
     };
     into_ptr(PtStr::new(padded.into()))
@@ -1071,11 +1137,27 @@ pub unsafe extern "C" fn pt_str_repr(s: *const PtStr) -> *mut PtStr {
 
 /// A formatted value as a new string. The spec was checked at compile
 /// time for the value's type, so a refusal is a bug in generated code.
-fn formatted(result: Result<String, String>) -> *mut PtStr {
-    match result {
-        // Copied: short text sits in the string itself, and a long one
-        // is not shrunk in place.
-        Ok(text) => into_ptr(PtStr::copied(&text)),
+///
+/// `write` appends the text to this thread's one formatting buffer, which
+/// is kept from value to value: the text is copied out of it into the
+/// new string, so no buffer is made and freed for each value.
+fn formatted(write: impl FnOnce(&mut String) -> Result<(), String>) -> *mut PtStr {
+    thread_local! {
+        static BUFFER: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    }
+    /// A buffer that one long value grew past this is not kept.
+    const KEPT: usize = 1024;
+    let made = BUFFER.with(|buffer| {
+        let mut buffer = buffer.borrow_mut();
+        buffer.clear();
+        let made = write(&mut buffer).map(|()| PtStr::copied(&buffer));
+        if buffer.capacity() > KEPT {
+            *buffer = String::new();
+        }
+        made
+    });
+    match made {
+        Ok(text) => into_ptr(text),
         Err(why) => crate::internal(&format!("a format spec checked at compile time: {why}")),
     }
 }
@@ -1089,7 +1171,7 @@ fn formatted(result: Result<String, String>) -> *mut PtStr {
 pub unsafe extern "C" fn pt_fmt_int(n: i64, spec: *const PtStr) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
     let spec = unsafe { borrow(spec) };
-    formatted(crate::fmt::format_int(n, spec.text()))
+    formatted(|out| crate::fmt::format_int_into(n, spec.text(), out))
 }
 
 /// `format(x, spec)` of a `float` (D219): a new string.
@@ -1101,7 +1183,7 @@ pub unsafe extern "C" fn pt_fmt_int(n: i64, spec: *const PtStr) -> *mut PtStr {
 pub unsafe extern "C" fn pt_fmt_float(x: f64, spec: *const PtStr) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
     let spec = unsafe { borrow(spec) };
-    formatted(crate::fmt::format_float(x, spec.text()))
+    formatted(|out| crate::fmt::format_float_into(x, spec.text(), out))
 }
 
 /// `format(s, spec)` of a `str` (D219): a new string.
@@ -1113,7 +1195,7 @@ pub unsafe extern "C" fn pt_fmt_float(x: f64, spec: *const PtStr) -> *mut PtStr 
 pub unsafe extern "C" fn pt_fmt_str(s: *const PtStr, spec: *const PtStr) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
     let (s, spec) = unsafe { (borrow(s), borrow(spec)) };
-    formatted(crate::fmt::format_str(s.text(), spec.text()))
+    formatted(|out| crate::fmt::format_str_into(s.text(), spec.text(), out))
 }
 
 /// Writes `s` to stdout.
@@ -1333,6 +1415,78 @@ mod tests {
         }
         assert!(one_char(0x80).is_none());
         assert!(one_char(0).is_some());
+    }
+
+    #[test]
+    fn short_padding_built_inline_is_what_the_general_path_builds() {
+        let aligns = [text::Align::Left, text::Align::Right, text::Align::Center];
+        for word in [
+            "",
+            "7",
+            "-42",
+            "+x",
+            "héllo",
+            "日本",
+            "a long enough text here",
+        ] {
+            let whole = s(word);
+            for width in [-1, 0, 1, 4, 5, 9, 22, 23, 40] {
+                for (k, fill) in ['*', ' ', 'é'].into_iter().enumerate() {
+                    let align = aligns[k];
+                    let slow = text::pad(word, width, fill, align);
+                    if let Some(fast) = padded_inline(&whole, width, fill, align) {
+                        assert_eq!(Some(fast.text().to_string()), slow, "{word:?} {width}");
+                        assert_eq!(fast.chars, fast.text().chars().count());
+                        assert!(matches!(fast.text, Text::Inline { .. }));
+                    }
+                }
+                if let Some(fast) = zfilled_inline(&whole, width) {
+                    let slow = text::zfill(word, width);
+                    assert_eq!(Some(fast.text().to_string()), slow, "{word:?} {width}");
+                    assert_eq!(fast.chars, fast.text().chars().count());
+                }
+            }
+        }
+        // The short cases do take the inline path.
+        assert!(padded_inline(&s("7"), 6, ' ', text::Align::Right).is_some());
+        assert!(zfilled_inline(&s("-42"), 8).is_some());
+        assert!(padded_inline(&s("7"), 23, ' ', text::Align::Right).is_none());
+        assert!(padded_inline(&s("7"), 6, 'é', text::Align::Right).is_none());
+    }
+
+    #[test]
+    fn one_formatted_value_leaves_nothing_in_the_next() {
+        let text = |p: *mut PtStr| {
+            // SAFETY: `formatted` returns a live string, freed here.
+            let text = unsafe { borrow(p) }.text().to_string();
+            unsafe { pt_str_dec(p) };
+            text
+        };
+        let long = "x".repeat(5000);
+        let wide = formatted(|out| crate::fmt::format_str_into(&long, ">5001", out));
+        assert_eq!(text(wide), format!(" {long}"));
+        let short = formatted(|out| crate::fmt::format_int_into(7, "03d", out));
+        assert_eq!(text(short), "007");
+    }
+
+    #[test]
+    fn a_strip_that_strips_nothing_gives_the_string_itself() {
+        let s = into_ptr(PtStr::new("no edges".into()));
+        let padded = into_ptr(PtStr::new("  padded ".into()));
+        // SAFETY: the strings are live and ours; a null `chars` is none.
+        unsafe {
+            for side in [0, 1, 2] {
+                let same = pt_str_strip(s, std::ptr::null(), side);
+                assert_eq!(same, s);
+                pt_str_dec(same);
+            }
+            let cut = pt_str_strip(padded, std::ptr::null(), 0);
+            assert_ne!(cut, padded);
+            assert_eq!(borrow(cut).text(), "padded");
+            pt_str_dec(cut);
+            pt_str_dec(padded);
+            pt_str_dec(s);
+        }
     }
 
     #[test]

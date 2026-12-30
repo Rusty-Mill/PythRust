@@ -20,18 +20,151 @@ pub fn is_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
+/// The longest text [`find_from`] is asked to look for: its scan is
+/// the text's length times the needle's at worst, which this bounds.
+pub const SHORT_NEEDLE: usize = 16;
+
+/// The shortest text [`find_from`] scans eight bytes at a time.
+const BY_WORDS: usize = 32;
+
+/// Where non-empty `needle` first starts in `hay` at or after `from`:
+/// candidates by its first byte, then the rest compared. The standard
+/// searcher is prepared anew for every search, which costs more than a
+/// short text takes to scan. Matches of whole UTF-8 texts found by
+/// bytes are the ones found by characters.
+pub fn find_from(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    let (first, rest) = needle.split_first()?;
+    let last_start = hay.len().checked_sub(needle.len())?;
+    if hay.len() >= BY_WORDS {
+        return find_by_words(hay, (*first, rest), from, last_start);
+    }
+    // A few bytes are looked at one by one sooner than words are set up.
+    let mut at = from;
+    while at <= last_start {
+        if hay[at] == *first && hay[at + 1..at + needle.len()] == *rest {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// [`find_from`] for a longer text: the needle's first byte is looked
+/// for eight bytes at a time, among the starts up to `last_start`, which
+/// leave room for the whole needle. Kept out of line so that the short
+/// scan stays small where it is called.
+#[inline(never)]
+fn find_by_words(
+    hay: &[u8],
+    (first, rest): (u8, &[u8]),
+    from: usize,
+    last_start: usize,
+) -> Option<usize> {
+    let starts = hay.get(..=last_start)?;
+    let mut at = from;
+    while let Some(hit) = byte_from(starts, first, at) {
+        if hay[hit + 1..=hit + rest.len()] == *rest {
+            return Some(hit);
+        }
+        at = hit + 1;
+    }
+    None
+}
+
+/// Where byte `b` first is in `hay` at or after `from`. Eight bytes are
+/// tested at a time: a word XORed with `b` in every byte has a zero byte
+/// exactly where `hay` holds `b`, and the lowest such byte is found
+/// without looking at each one.
+fn byte_from(hay: &[u8], b: u8, from: usize) -> Option<usize> {
+    const LOW: u64 = 0x0101_0101_0101_0101;
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    let (words, tail) = hay.get(from..)?.as_chunks::<8>();
+    let every = LOW * u64::from(b);
+    for (k, word) in words.iter().enumerate() {
+        let x = u64::from_le_bytes(*word) ^ every;
+        // The lowest set bit marks the first zero byte of `x`; a borrow
+        // can only set bits above it.
+        let zero = x.wrapping_sub(LOW) & !x & HIGH;
+        if zero != 0 {
+            return Some(from + k * 8 + (zero.trailing_zeros() / 8) as usize);
+        }
+    }
+    let at = from + words.len() * 8;
+    tail.iter().position(|c| *c == b).map(|k| at + k)
+}
+
+/// Whether non-empty `sub` is short enough for [`find_from`].
+fn short(sub: &str) -> bool {
+    (1..=SHORT_NEEDLE).contains(&sub.len())
+}
+
+/// `sub in s`.
+pub fn contains(s: &str, sub: &str) -> bool {
+    match short(sub) {
+        true => find_from(s.as_bytes(), sub.as_bytes(), 0).is_some(),
+        false => s.contains(sub),
+    }
+}
+
+/// [`is_space`] for an ASCII byte.
+fn is_space_byte(b: u8) -> bool {
+    matches!(b, b' ' | b'\t'..=b'\r' | 0x1c..=0x1f)
+}
+
 /// `s.split()`: the runs of non-space, with no empty parts.
 pub fn split_space(s: &str) -> Vec<&str> {
-    s.split(is_space).filter(|p| !p.is_empty()).collect()
+    let mut parts = Vec::new();
+    each_word(s, &mut |part| parts.push(part));
+    parts
+}
+
+/// Gives `each` every part of `s.split()`, in order: [`split_space`]
+/// without the list of them.
+pub fn each_word<'s>(s: &'s str, each: &mut dyn FnMut(&'s str)) {
+    if !s.is_ascii() {
+        return s.split(is_space).filter(|p| !p.is_empty()).for_each(each);
+    }
+    // ASCII: a byte is a character, so the runs are found by bytes.
+    let bytes = s.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        if is_space_byte(bytes[at]) {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while at < bytes.len() && !is_space_byte(bytes[at]) {
+            at += 1;
+        }
+        each(&s[start..at]);
+    }
 }
 
 /// `s.split(sep)`: every part between two `sep`s, empty ones too;
 /// `None` for an empty `sep`, which CPython refuses with a `ValueError`.
 pub fn split<'s>(s: &'s str, sep: &str) -> Option<Vec<&'s str>> {
+    let mut parts = Vec::new();
+    each_part(s, sep, &mut |part| parts.push(part)).then_some(parts)
+}
+
+/// Gives `each` every part of `s.split(sep)`, in order: [`split`]
+/// without the list of them. False, and no part, for an empty `sep`.
+pub fn each_part<'s>(s: &'s str, sep: &str, each: &mut dyn FnMut(&'s str)) -> bool {
     if sep.is_empty() {
-        return None;
+        return false;
     }
-    Some(s.split(sep).collect())
+    if !short(sep) {
+        s.split(sep).for_each(each);
+        return true;
+    }
+    let mut kept = 0;
+    while let Some(hit) = find_from(s.as_bytes(), sep.as_bytes(), kept) {
+        // A whole match starts and ends on character boundaries.
+        each(&s[kept..hit]);
+        kept = hit + sep.len();
+    }
+    each(&s[kept..]);
+    true
 }
 
 /// `s.strip(chars)` at `side`: drops the code points in `chars` from
@@ -63,7 +196,11 @@ fn chars_before(s: &str, at: usize) -> usize {
 /// index of the first or last `sub`, or `None`. An empty `sub` is found
 /// at 0, or at the end from the right, as in CPython.
 pub fn find(s: &str, sub: &str, right: bool) -> Option<usize> {
-    let at = if right { s.rfind(sub) } else { s.find(sub) }?;
+    let at = match (right, short(sub)) {
+        (true, _) => s.rfind(sub),
+        (false, true) => find_from(s.as_bytes(), sub.as_bytes(), 0),
+        (false, false) => s.find(sub),
+    }?;
     Some(chars_before(s, at))
 }
 
@@ -85,7 +222,16 @@ pub fn count(s: &str, sub: &str) -> usize {
             .map(|part| usize::from(run(part)))
             .sum();
     }
-    s.matches(sub).count()
+    if !short(sub) {
+        return s.matches(sub).count();
+    }
+    let mut found = 0;
+    let mut at = 0;
+    while let Some(hit) = find_from(s.as_bytes(), sub.as_bytes(), at) {
+        found += 1;
+        at = hit + sub.len();
+    }
+    found
 }
 
 /// `s.upper()` (`upper` true) or `s.lower()`: Rust's full Unicode case
@@ -188,28 +334,35 @@ pub const FILL_MESSAGE: &str = "TypeError: The fill character must be exactly on
 /// The fault for a field past [`MAX_FILL`].
 pub const MEMORY_MESSAGE: &str = "MemoryError";
 
-/// `s.ljust(width, fill)`, `s.rjust` or `s.center`: `s` in a field of
-/// `width` code points, as is when it fills it. `center` puts the odd
-/// fill on the left when `width` is odd, as CPython does. `None` when
-/// the fill would pass [`MAX_FILL`].
-pub fn pad(s: &str, width: i64, fill: char, align: Align) -> Option<String> {
-    let len = s.chars().count();
-    let Some(gap) = usize::try_from(width).ok().and_then(|w| w.checked_sub(len)) else {
-        return Some(s.to_string());
-    };
-    if gap > MAX_FILL {
-        return None;
-    }
+/// The fill on the left and on the right of a text of `len` code points
+/// padded to `width`; `None` when it is that wide already.
+pub fn margins(len: usize, width: i64, align: Align) -> Option<(usize, usize)> {
+    let gap = usize::try_from(width).ok()?.checked_sub(len)?;
     let left = match align {
         Align::Left => 0,
         Align::Right => gap,
         Align::Center => gap / 2 + (gap & (width as usize) & 1),
     };
+    Some((left, gap - left))
+}
+
+/// `s.ljust(width, fill)`, `s.rjust` or `s.center`: `s` in a field of
+/// `width` code points, as is when it fills it. `center` puts the odd
+/// fill on the left when `width` is odd, as CPython does. `None` when
+/// the fill would pass [`MAX_FILL`].
+pub fn pad(s: &str, width: i64, fill: char, align: Align) -> Option<String> {
+    let Some((left, right)) = margins(s.chars().count(), width, align) else {
+        return Some(s.to_string());
+    };
+    let gap = left + right;
+    if gap > MAX_FILL {
+        return None;
+    }
     // Written once, into a buffer of the result's size.
     let mut out = String::with_capacity(s.len() + gap * fill.len_utf8());
     out.extend(std::iter::repeat_n(fill, left));
     out.push_str(s);
-    out.extend(std::iter::repeat_n(fill, gap - left));
+    out.extend(std::iter::repeat_n(fill, right));
     Some(out)
 }
 
@@ -436,6 +589,77 @@ pub const CHR_SURROGATE: &str = "chr() arg is a surrogate, which a str cannot ho
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_needles_are_found_as_the_standard_searcher_finds_them() {
+        let hays = [
+            "",
+            "a",
+            "aaaa",
+            "abcabcabc",
+            "the quick brown fox jumps over the lazy dog",
+            "é中🙂é中🙂",
+            "a,b,,c,",
+            ",",
+            "aab",
+        ];
+        let long = "x".repeat(SHORT_NEEDLE + 1);
+        let needles = [
+            "a", "aa", "ab", "abc", "the", ",", ",,", "é", "中🙂", "dog", "z", "aab", &long,
+        ];
+        for hay in hays {
+            for needle in needles {
+                let case = format!("{hay:?} {needle:?}");
+                assert_eq!(contains(hay, needle), hay.contains(needle), "{case}");
+                assert_eq!(count(hay, needle), hay.matches(needle).count(), "{case}");
+                let parts: Vec<&str> = hay.split(needle).collect();
+                assert_eq!(split(hay, needle), Some(parts), "{case}");
+                let at = hay.find(needle).map(|at| hay[..at].chars().count());
+                assert_eq!(find(hay, needle, false), at, "{case}");
+            }
+        }
+        let grown = format!("{long}{long}");
+        assert!(contains(&grown, &long));
+        // Every position of a byte, at every start, as a plain scan
+        // finds it: across word boundaries, in the tail, and with bytes
+        // one bit off the wanted one next to it.
+        let hay: Vec<u8> = (0..61_u8)
+            .map(|i| [b'a', b'`', 0xE1, b'b', 0x80][usize::from(i) % 5])
+            .collect();
+        for b in [b'a', b'b', b'`', 0x80, 0xE1, 0, 0xFF] {
+            for from in 0..=hay.len() + 1 {
+                let plain = hay
+                    .iter()
+                    .enumerate()
+                    .skip(from)
+                    .find(|(_, c)| **c == b)
+                    .map(|(k, _)| k);
+                assert_eq!(byte_from(&hay, b, from), plain, "{b} from {from}");
+            }
+        }
+        assert_eq!(find_from(b"abc", b"", 0), None);
+        assert_eq!(find_from(b"abcabc", b"bc", 2), Some(4));
+        assert_eq!(find_from(b"abc", b"bc", 3), None);
+    }
+
+    #[test]
+    fn ascii_whitespace_splits_as_the_character_path_does() {
+        let texts = [
+            "",
+            "   ",
+            "alpha beta   gamma\tdelta  epsilon",
+            " lead and trail ",
+            "a\x0bb\x0cc\rd\ne\x1cf\x1dg\x1eh\x1fi",
+            "one",
+            "a\x00b \x7fc",
+        ];
+        for text in texts {
+            assert!(text.is_ascii());
+            let slow: Vec<&str> = text.split(is_space).filter(|p| !p.is_empty()).collect();
+            assert_eq!(split_space(text), slow, "{text:?}");
+        }
+        assert_eq!(split_space("é\u{a0}中 x"), ["é", "中", "x"]);
+    }
 
     /// With places, the quotient of exact integers is what the written
     /// digits parse to, bit for bit, wherever it answers.

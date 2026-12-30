@@ -172,6 +172,9 @@ ordinary `PtStr`. Output longer than 22 bytes needs at most **two** allocations:
 one buffer and one object, rather than two of each. Output of at most 22 bytes
 sits in the object itself and needs the object alone, which a thread takes from
 its pool of freed string objects when one is there, allocating nothing.
+Each thread keeps up to 65,536 freed string objects and as many freed list
+and tuple objects (with buffers of at most 16 slots) for reuse, about 17 MB
+at most, held until the thread ends (D318, D319).
 A failed size uses std's fatal capacity-overflow path; allocation failure uses
 std's fatal allocator path, as binary concat does. Neither becomes pending or
 catchable. Eliminating allocations changes exhaustion thresholds and requested

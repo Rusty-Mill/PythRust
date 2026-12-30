@@ -266,21 +266,20 @@ fn parsed(kind: Kind, spec: &str) -> Result<Spec, String> {
 // ---- Layout ----
 
 /// `text` padded to the spec's width with `fill`, by `align`.
-fn pad(text: &str, width: usize, fill: char, align: Align) -> String {
+fn pad(text: &str, width: usize, fill: char, align: Align, out: &mut String) {
     let len = text.chars().count();
     let Some(extra) = width.checked_sub(len).filter(|n| *n > 0) else {
-        return text.to_string();
+        return out.push_str(text);
     };
     let (left, right) = match align {
         Align::Right | Align::Sign => (extra, 0),
         Align::Left => (0, extra),
         Align::Center => (extra / 2, extra - extra / 2),
     };
-    let mut out = String::with_capacity(text.len() + extra);
+    out.reserve(text.len() + extra);
     out.extend(std::iter::repeat_n(fill, left));
     out.push_str(text);
     out.extend(std::iter::repeat_n(fill, right));
-    out
 }
 
 /// `digits` with `sep` between groups of `size`, counted from the right.
@@ -387,7 +386,7 @@ struct Number {
 /// Lays `n` out by `s`: grouping, zero padding between sign and digits,
 /// then fill and alignment. Every width is counted first, so the result
 /// is written once, into one buffer.
-fn layout(n: &Number, s: &Spec, group_size: usize) -> String {
+fn layout(n: &Number, s: &Spec, group_size: usize, out: &mut String) {
     let fill = s.fill.unwrap_or(' ');
     let zero_pad = fill == '0' && s.align == Some(Align::Sign);
     let sep = s.group.filter(|_| s.ty != Some('n'));
@@ -414,11 +413,11 @@ fn layout(n: &Number, s: &Spec, group_size: usize) -> String {
         Align::Sign => (0, extra, 0),
     };
     let fills = |out: &mut String, times: usize| out.extend(std::iter::repeat_n(fill, times));
-    let mut out = String::with_capacity(s.width.max(head + grouped(count) + n.rest.len()) + 8);
-    fills(&mut out, left);
+    out.reserve(s.width.max(head + grouped(count) + n.rest.len()) + 8);
+    fills(out, left);
     out.push_str(n.sign);
     out.push_str(n.prefix);
-    fills(&mut out, inner);
+    fills(out, inner);
     let zeros = count - n.digits.len();
     match sep {
         None => {
@@ -433,8 +432,7 @@ fn layout(n: &Number, s: &Spec, group_size: usize) -> String {
         }
     }
     out.push_str(&n.rest);
-    fills(&mut out, right);
-    out
+    fills(out, right);
 }
 
 fn sign_of(negative: bool, s: &Spec) -> &'static str {
@@ -450,22 +448,41 @@ fn sign_of(negative: bool, s: &Spec) -> &'static str {
 
 /// `format(text, spec)` of a `str`.
 pub fn format_str(text: &str, spec: &str) -> Result<String, String> {
+    let mut out = String::new();
+    format_str_into(text, spec, &mut out)?;
+    Ok(out)
+}
+
+/// [`format_str`], appended to `out`: a caller that keeps one buffer
+/// formats without a buffer made and freed for each value.
+pub fn format_str_into(text: &str, spec: &str, out: &mut String) -> Result<(), String> {
     let s = parsed(Kind::Str, spec)?;
-    let clipped: String = match s.prec {
-        Some(p) => text.chars().take(p).collect(),
-        None => text.to_string(),
+    let clipped = match s.prec {
+        Some(p) => text
+            .char_indices()
+            .nth(p)
+            .map_or(text, |(at, _)| &text[..at]),
+        None => text,
     };
     let fill = s.fill.unwrap_or(' ');
-    Ok(pad(&clipped, s.width, fill, s.align.unwrap_or(Align::Left)))
+    pad(clipped, s.width, fill, s.align.unwrap_or(Align::Left), out);
+    Ok(())
 }
 
 // ---- int ----
 
 /// `format(n, spec)` of an `int`; `bool` formats through its int value.
 pub fn format_int(n: i64, spec: &str) -> Result<String, String> {
+    let mut out = String::new();
+    format_int_into(n, spec, &mut out)?;
+    Ok(out)
+}
+
+/// [`format_int`], appended to `out`, as [`format_str_into`].
+pub fn format_int_into(n: i64, spec: &str, out: &mut String) -> Result<(), String> {
     let s = parsed(Kind::Int, spec)?;
     if int_as_float(&s) {
-        return float_with(n as f64, &s);
+        return float_with(n as f64, &s, out);
     }
     let (radix, prefix, upper) = match s.ty {
         Some('b') => (2, "0b", false),
@@ -485,7 +502,8 @@ pub fn format_int(n: i64, spec: &str) -> Result<String, String> {
         rest: Piece::new(),
     };
     let size = if radix == 10 { 3 } else { 4 };
-    Ok(layout(&num, &s, size))
+    layout(&num, &s, size, out);
+    Ok(())
 }
 
 fn to_radix(mut n: u64, radix: u64) -> Piece {
@@ -508,10 +526,17 @@ fn to_radix(mut n: u64, radix: u64) -> Piece {
 
 /// `format(x, spec)` of a `float`.
 pub fn format_float(x: f64, spec: &str) -> Result<String, String> {
-    float_with(x, &parsed(Kind::Float, spec)?)
+    let mut out = String::new();
+    format_float_into(x, spec, &mut out)?;
+    Ok(out)
 }
 
-fn float_with(x: f64, s: &Spec) -> Result<String, String> {
+/// [`format_float`], appended to `out`, as [`format_str_into`].
+pub fn format_float_into(x: f64, spec: &str, out: &mut String) -> Result<(), String> {
+    float_with(x, &parsed(Kind::Float, spec)?, out)
+}
+
+fn float_with(x: f64, s: &Spec, out: &mut String) -> Result<(), String> {
     let upper = s.ty.is_some_and(char::is_uppercase);
     let scaled = if s.ty == Some('%') { x * 100.0 } else { x };
     let mut num = if scaled.is_finite() {
@@ -538,13 +563,14 @@ fn float_with(x: f64, s: &Spec) -> Result<String, String> {
             .chain(num.rest.bytes())
             .all(|b| !b.is_ascii_digit() || b == b'0');
     num.sign = sign_of(negative && !(s.zero_neg && zero), s);
-    Ok(layout_float(&num, s))
+    layout_float(&num, s, out);
+    Ok(())
 }
 
 /// An `inf` or `nan` is padded but never grouped.
-fn layout_float(n: &Number, s: &Spec) -> String {
+fn layout_float(n: &Number, s: &Spec, out: &mut String) {
     if n.digits.bytes().all(|b| b.is_ascii_digit()) {
-        return layout(n, s, 3);
+        return layout(n, s, 3, out);
     }
     layout(
         n,
@@ -553,6 +579,7 @@ fn layout_float(n: &Number, s: &Spec) -> String {
             ..s.clone()
         },
         3,
+        out,
     )
 }
 
@@ -749,6 +776,28 @@ fn shortest(x: f64) -> Parts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formatting_into_a_buffer_appends_what_formatting_returns() {
+        let mut out = String::from("kept|");
+        format_int_into(-42, "+08,d", &mut out).unwrap();
+        out.push('|');
+        format_float_into(2.5, ">9.3f", &mut out).unwrap();
+        out.push('|');
+        format_str_into("héllo wörld", "*^9.4", &mut out).unwrap();
+        let whole = [
+            "kept".to_string(),
+            format_int(-42, "+08,d").unwrap(),
+            format_float(2.5, ">9.3f").unwrap(),
+            format_str("héllo wörld", "*^9.4").unwrap(),
+        ];
+        assert_eq!(out, whole.join("|"));
+        assert_eq!(format_str("héllo", ".2").unwrap(), "hé");
+        assert_eq!(format_str("hé", ".9").unwrap(), "hé");
+        // A refused spec leaves the buffer as it was.
+        assert!(format_int_into(1, "q", &mut out).is_err());
+        assert_eq!(out, whole.join("|"));
+    }
 
     /// The integer path gives the general formatter's text, digit for
     /// digit, wherever it answers: ties, carries, subnormals, large values.

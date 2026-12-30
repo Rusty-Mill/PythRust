@@ -1,0 +1,36 @@
+# `sorted` of a list its own argument builds (a comprehension or a
+# display) sorts that list where it is; one a name holds is copied.
+xs = [3, 1, 2]
+print(sorted([x * 2 for x in xs]), xs)
+print(sorted([x for x in xs], reverse=True), xs)
+
+a = [2, 9]
+b = [1, 5]
+c = [2, 1]
+rows = sorted([a, b, c])
+print(rows, a, b, c)
+rows[0].append(7)
+print(b)
+
+words = ["pear", "fig", "apple", "kiwi"]
+print(sorted([w.upper() for w in words]), words)
+print(sorted(words, key=len), words)
+print(sorted(words, key=len, reverse=True))
+print(sorted([(len(w), w) for w in words]))
+print(sorted([1.5, 2.5, 0.5]))
+print(sorted([]), sorted([x for x in xs if x > 9]))
+
+
+def ranks(ws: list[str]) -> list[str]:
+    return sorted([w for w in ws if len(w) > 3])
+
+
+total = 0
+for r in range(3):
+    total += len(ranks(words)) + len(sorted([r, total, 1]))
+print(total, ranks(words))
+
+same = xs
+ys = sorted(same)
+ys.append(0)
+print(xs, ys)
