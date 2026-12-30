@@ -459,12 +459,26 @@ fn free_one(p: u64, todo: &mut Vec<u64>) {
     // Emptied where they are: the buffer stays in the object, so a kept
     // one is a pointer in the pool and nothing of it is copied.
     let items = owned.items.get_mut();
-    match plain_only(desc) {
+    match owns_nothing(desc) {
         // Numbers, bools and `None`: nothing to release.
         true => items.clear(),
         false => release(desc, items.drain(..), todo),
     }
     recycle(owned);
+}
+
+/// Whether a sequence of type `desc` owns no reference, so that freeing
+/// it walks neither its slots nor its descriptor: one of plain slots
+/// ([`plain_only`]), or a set or dict whose keys, and values, are
+/// numbers, bools or `None`s. A dict of a million ints is then freed as
+/// its two buffers, not an entry at a time.
+fn owns_nothing(desc: &[u8]) -> bool {
+    let plain = |ty: &u8| matches!(ty, b'i' | b'f' | b'b' | b'n');
+    match desc {
+        [b'e', key] => plain(key),
+        [b'd', key, value] => plain(key) && plain(value),
+        _ => plain_only(desc),
+    }
 }
 
 /// Whether `desc` is a list, tuple, record or object whose every slot
@@ -2266,7 +2280,7 @@ pub unsafe extern "C" fn pt_seq_dec(s: *mut PtSeq) {
         return;
     }
     // SAFETY: non-null, so live by the caller's guarantee.
-    let plain = plain_only(unsafe { seq(s as u64) }.desc);
+    let plain = owns_nothing(unsafe { seq(s as u64) }.desc);
     // Most drops are not the last: nothing to free, no work list.
     if !drop_ref(s as u64) {
         return;
@@ -3211,6 +3225,14 @@ mod tests {
         ];
         assert!(plain.iter().all(|desc| plain_only(desc)));
         assert!(!owning.iter().any(|desc| plain_only(desc)));
+        // Freeing also skips the walk for a set or dict of plain keys
+        // and values, and for nothing else that `plain_only` refuses.
+        let tables: [&[u8]; 5] = [b"dii", b"dif", b"dbn", b"ei", b"ef"];
+        assert!(tables.iter().chain(&plain).all(|desc| owns_nothing(desc)));
+        let held: [&[u8]; 6] = [b"dis", b"dsi", b"dili", b"es", b"et\x01i", b"d"];
+        assert!(!held.iter().any(|desc| owns_nothing(desc)));
+        let rest = owning.iter().filter(|desc| !tables.contains(desc));
+        assert!(!rest.clone().any(|desc| owns_nothing(desc)) && rest.count() == 12);
     }
 
     #[test]
