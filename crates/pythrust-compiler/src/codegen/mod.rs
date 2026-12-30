@@ -36,6 +36,7 @@ mod concat;
 mod constarg;
 mod exc;
 mod leaf;
+mod lit;
 mod num;
 mod opt;
 mod pair;
@@ -1051,6 +1052,8 @@ struct FnGen<'b, 'c, 'r> {
     vars: Vec<Variable>,
     /// Proven pair temporaries (and, in a clone, its return chain).
     pair_vars: HashMap<LocalId, [Variable; 2]>,
+    /// The locals that only hold string literals, which are not counted.
+    literals: lit::Literals,
     scalar_return: bool,
     blocks: Vec<cranelift_codegen::ir::Block>,
     /// The running thread's `PtCtx`, the hidden first parameter.
@@ -1123,6 +1126,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             types,
             vars,
             pair_vars,
+            literals: lit::literals(func),
             scalar_return,
             blocks,
             ctx: ctx_param,
@@ -1216,10 +1220,15 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             return Ok(());
         }
         match inst {
+            // A literal nothing reads is not fetched.
+            Inst::Assign { dest, .. } if self.literals.unread.contains(dest) => {}
             Inst::Assign { dest, value, span } => {
                 let v = self.rvalue(value, *dest, *span)?;
                 self.b.def_var(self.vars[dest.0], v);
             }
+            // A literal's references are not counted.
+            Inst::Retain(l) if self.literals.only.contains(l) => {}
+            Inst::Release(l) if self.literals.only.contains(l) => self.forget(*l),
             Inst::SetField {
                 obj, field, value, ..
             } => {
