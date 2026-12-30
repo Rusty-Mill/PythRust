@@ -2208,6 +2208,7 @@ fn sort_total(desc: &'static [u8], items: &mut [u64], reverse: bool) -> bool {
         // A bool slot is 0 or 1, which orders as an int does.
         Kind::Int | Kind::Bool if items.len() >= BY_BYTES_MIN => sort_ints(items, reverse),
         Kind::Int | Kind::Bool => sort_through(items, reverse, &|a, b| (a as i64).cmp(&(b as i64))),
+        Kind::Str if items.len() >= BY_HEADS_MIN => sort_strs(items, reverse),
         // SAFETY: string slots hold live strings.
         Kind::Str => sort_through(items, reverse, &|a, b| unsafe {
             text(a).as_bytes().cmp(text(b).as_bytes())
@@ -2385,6 +2386,43 @@ fn spread(from: &[u64], to: &mut [u64], byte: usize, count: &[usize; 256]) {
         to[*at] = *v;
         *at += 1;
     }
+}
+
+/// The fewest strings sorted by their heads ([`sort_strs`]): under it
+/// the two lists that takes cost more than they save.
+const BY_HEADS_MIN: usize = 32;
+
+/// Sorts the live strings `items` by their text, as [`sort_through`]
+/// with a compare of the texts does. Each text's first eight bytes are
+/// copied out once, as one number that orders as they do, and the places
+/// are sorted by those: two texts are read only when their heads are the
+/// same, where every compare would read both through their pointers.
+fn sort_strs(items: &mut [u64], reverse: bool) {
+    // SAFETY: string slots hold live strings.
+    let texts: Vec<&[u8]> = items
+        .iter()
+        .map(|s| unsafe { text(*s) }.as_bytes())
+        .collect();
+    let heads: Vec<u64> = texts.iter().map(|t| head(t)).collect();
+    let mut places: Vec<u64> = (0..items.len() as u64).collect();
+    sort_through(&mut places, reverse, &|a, b| {
+        let (a, b) = (a as usize, b as usize);
+        heads[a].cmp(&heads[b]).then_with(|| texts[a].cmp(texts[b]))
+    });
+    for place in places.iter_mut() {
+        *place = items[*place as usize];
+    }
+    items.copy_from_slice(&places);
+}
+
+/// The first eight bytes of `text` as a number that orders as they do,
+/// a shorter text filled out with zeros: heads that differ order their
+/// texts, since a text sorts before any it starts.
+fn head(text: &[u8]) -> u64 {
+    let mut bytes = [0; 8];
+    let n = text.len().min(8);
+    bytes[..n].copy_from_slice(&text[..n]);
+    u64::from_be_bytes(bytes)
 }
 
 /// A stretch shorter than this is put in order by insertion before any
@@ -2969,6 +3007,71 @@ mod tests {
             seed ^ (seed >> 29)
         };
         (0..n).map(step).collect()
+    }
+
+    #[test]
+    fn strings_sorted_by_their_heads_come_out_as_compared() {
+        let stems = [
+            "",
+            "a",
+            "ab",
+            "ab\0",
+            "ab\0c",
+            "abcdefgh",
+            "abcdefghi",
+            "abcdefgh\0",
+        ];
+        let more = [
+            "abcdefghz",
+            "é",
+            "éa",
+            "日本語のテキスト",
+            "zz",
+            "w10",
+            "w9",
+            "W9",
+        ];
+        let words: Vec<String> = scrambled(400)
+            .iter()
+            .map(|v| {
+                let all = [stems, more].concat();
+                let tail = if v % 3 == 0 {
+                    (v % 7).to_string()
+                } else {
+                    String::new()
+                };
+                format!("{}{tail}", all[(v >> 8) as usize % all.len()])
+            })
+            .collect();
+        let made: Vec<u64> = words
+            .iter()
+            .map(|w| pstr::into_ptr(PtStr::copied(w)) as u64)
+            .collect();
+        for reverse in [false, true] {
+            let mut want = made.clone();
+            // SAFETY: `made` holds live strings.
+            want.sort_by(|a, b| {
+                let order = unsafe { text(*a).as_bytes().cmp(text(*b).as_bytes()) };
+                if reverse {
+                    order.reverse()
+                } else {
+                    order
+                }
+            });
+            let mut sorted = made.clone();
+            sort_strs(&mut sorted, reverse);
+            // The same objects in the same places: equal texts keep
+            // their order.
+            assert_eq!(sorted, want);
+            let mut through = made.clone();
+            assert!(sort_total(b"s", &mut through, reverse));
+            assert_eq!(through, want);
+        }
+        assert!(head(b"ab") < head(b"ab\0c") && head(b"") == 0);
+        assert_eq!(head(b"abcdefghi"), head(b"abcdefgh"));
+        // SAFETY: each was made above and is dropped once.
+        made.iter()
+            .for_each(|s| unsafe { pstr::pt_str_dec(*s as *mut PtStr) });
     }
 
     #[test]
