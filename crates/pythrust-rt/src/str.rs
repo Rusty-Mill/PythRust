@@ -256,13 +256,32 @@ fn repeat(s: &PtStr, n: i64) -> Option<PtStr> {
             text: Text::inline(std::iter::repeat_n(s.bytes(), n)),
         });
     }
-    let mut out = String::new();
+    // A freed text's buffer of this length when one is kept (D324);
+    // only a longer one may be more than can be allocated.
+    let mut out = match bytes <= SPARE_LEN {
+        true => spare(bytes),
+        false => String::new(),
+    };
     out.try_reserve_exact(bytes).ok()?;
     (0..n).for_each(|_| out.push_str(s.text()));
     Some(PtStr {
         rc: crate::sync::Count::new(),
         chars: s.chars * n,
         text: Text::owned(out),
+    })
+}
+
+/// `s * n` written straight into a kept object ([`short_with`]), when
+/// the result is short enough to sit in one and this thread keeps one.
+fn repeated_short(s: &PtStr, n: i64) -> Option<*mut PtStr> {
+    let n = usize::try_from(n).unwrap_or(0);
+    let piece = s.bytes();
+    let len = piece.len().checked_mul(n).filter(|len| *len <= INLINE)?;
+    short_with(s.chars * n, len, |room| {
+        // `len` is a whole number of pieces; none when it is 0.
+        for part in room.chunks_exact_mut(piece.len().max(1)) {
+            part.copy_from_slice(piece);
+        }
     })
 }
 
@@ -675,7 +694,9 @@ pub unsafe extern "C" fn pt_str_concat3(
 pub unsafe extern "C" fn pt_str_repeat(s: *const PtStr, n: i64) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
     let s = unsafe { borrow(s) };
-    repeat(s, n).map_or(std::ptr::null_mut(), into_ptr)
+    repeated_short(s, n)
+        .or_else(|| repeat(s, n).map(into_ptr))
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// `s[i]`, or null when out of range.
@@ -1666,6 +1687,30 @@ fn run_bounds(len: usize, start: Option<i64>, stop: Option<i64>) -> (usize, usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repeat_into_a_kept_object_is_the_repeat_made_aside() {
+        for text in ["", "a", "ab", "é", "abcdefghijk"] {
+            let piece = s(text);
+            for n in [-1, 0, 1, 2, 3, 11, 22, 23, 40] {
+                // Kept objects for the short results to be written into.
+                let kept: Vec<*mut PtStr> = (0..2).map(|_| into_ptr(s("x"))).collect();
+                // SAFETY: each is this test's own live string.
+                kept.iter().for_each(|k| unsafe { pt_str_dec(*k) });
+                // SAFETY: `piece` is a live string, and so is the result.
+                let made = unsafe { pt_str_repeat(&piece, n) };
+                let want = text.repeat(usize::try_from(n).unwrap_or(0));
+                let got = unsafe { borrow(made) };
+                assert_eq!(
+                    (got.text(), got.chars),
+                    (want.as_str(), want.chars().count())
+                );
+                assert_eq!(got.is_ascii(), want.is_ascii());
+                // SAFETY: the last reference to it.
+                unsafe { pt_str_dec(made) };
+            }
+        }
+    }
 
     #[test]
     fn a_counted_copy_is_the_copy_that_counts_for_itself() {
