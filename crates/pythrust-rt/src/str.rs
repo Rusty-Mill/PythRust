@@ -56,7 +56,7 @@ impl Text {
     /// `parts` joined in order; `len` is the sum of their byte lengths.
     fn join(parts: &[&str], len: usize) -> Text {
         if len > INLINE {
-            let mut text = String::with_capacity(len);
+            let mut text = spare(len);
             parts.iter().for_each(|part| text.push_str(part));
             return Text::Heap(text.into_boxed_str());
         }
@@ -68,7 +68,7 @@ impl Text {
     /// so neither a part nor the result is checked again.
     fn joined(parts: &[&Text], len: usize) -> Text {
         if len > INLINE {
-            let mut text = String::with_capacity(len);
+            let mut text = spare(len);
             parts.iter().for_each(|part| text.push_str(part.as_str()));
             return Text::Heap(text.into_boxed_str());
         }
@@ -321,6 +321,58 @@ thread_local! {
     static POOL: RefCell<Vec<Box<PtStr>>> = const { RefCell::new(Vec::new()) };
 }
 
+/// The longest heap text whose buffer a thread keeps when its string is
+/// freed ([`keep`]).
+const SPARE_LEN: usize = 256;
+
+/// The most buffers a thread keeps of one length: with [`SPARE_LEN`],
+/// at most about half a megabyte a thread, held until it ends.
+const SPARE_EACH: usize = 16;
+
+thread_local! {
+    /// This thread's freed text buffers, emptied, by their size in bytes.
+    /// A program that makes and drops a string of some tens of bytes in
+    /// a loop then allocates nothing for it: on Windows that allocation,
+    /// freed and made again at once, can cost ten times what it usually
+    /// does, for the whole run of a program.
+    static SPARE: RefCell<Vec<Vec<String>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// An empty text with room for `len` bytes: a kept buffer of exactly
+/// that size when this thread has one, which a text of `len` bytes then
+/// fills and leaves as a boxed `str` with no allocation.
+fn spare(len: usize) -> String {
+    if len > SPARE_LEN {
+        return String::with_capacity(len);
+    }
+    let kept = SPARE.try_with(|kept| kept.borrow_mut().get_mut(len).and_then(Vec::pop));
+    kept.ok()
+        .flatten()
+        .unwrap_or_else(|| String::with_capacity(len))
+}
+
+/// Keeps the buffer of a freed string's `text` for [`spare`], when it is
+/// short enough and this thread has room for its size; else drops it.
+fn keep(text: Box<str>) {
+    let len = text.len();
+    if len > SPARE_LEN {
+        return;
+    }
+    // A boxed `str`'s buffer is exactly its length, which `clear` keeps.
+    let mut buffer = text.into_string();
+    buffer.clear();
+    // Without the thread's locals (it is ending), `buffer` drops here.
+    let _ = SPARE.try_with(|kept| {
+        let mut kept = kept.borrow_mut();
+        if kept.len() <= len {
+            kept.resize_with(len + 1, Vec::new);
+        }
+        if kept[len].len() < SPARE_EACH {
+            kept[len].push(buffer);
+        }
+    });
+}
+
 pub(crate) fn into_ptr(s: PtStr) -> *mut PtStr {
     crate::live_inc();
     // No pool once the thread's locals are gone: allocate as before.
@@ -399,8 +451,10 @@ fn concat_ptr(a: &PtStr, b: &PtStr) -> *mut PtStr {
 /// Frees a string object whose last reference is gone, keeping it for
 /// reuse when this thread's pool has room.
 fn recycle(mut dead: Box<PtStr>) {
-    // Drops a heap buffer now, so a pooled object holds only itself.
-    dead.text = Text::join(&[], 0);
+    // A heap buffer leaves now, so a pooled object holds only itself.
+    if let Text::Heap(text) = std::mem::replace(&mut dead.text, Text::join(&[], 0)) {
+        keep(text);
+    }
     // Without a pool (the thread is ending) or room, `dead` drops here.
     let _ = POOL.try_with(|pool| {
         let mut pool = pool.borrow_mut();
@@ -909,7 +963,8 @@ fn replaced(s: &PtStr, old: &PtStr, new: &PtStr) -> Replaced {
         splice(hay, needle, to, &mut bytes[..len]);
         return inline(bytes, len, found);
     }
-    let mut out = vec![0; len];
+    let mut out = spare(len).into_bytes();
+    out.resize(len, 0);
     splice(hay, needle, to, &mut out);
     // Whole texts joined where whole matches start and end, so UTF-8;
     // the check costs a pass and keeps this free of trust.
@@ -1323,7 +1378,7 @@ where
         true => {
             // Copied as bytes and checked once, whole: a short part's
             // bytes would each be checked on their way to being a `str`.
-            let mut bytes = Vec::with_capacity(len);
+            let mut bytes = spare(len).into_bytes();
             pieces.for_each(|piece| bytes.extend_from_slice(piece.as_bytes()));
             match String::from_utf8(bytes) {
                 Ok(text) => Text::Heap(text.into_boxed_str()),
@@ -1651,6 +1706,62 @@ mod tests {
             assert_eq!(borrow(second).rc.get(), 1);
             pt_str_dec(second);
         }
+    }
+
+    #[test]
+    fn a_freed_texts_buffer_is_the_next_text_of_its_size() {
+        // On a thread of its own, so the kept buffers are this test's.
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let at = |s: *mut PtStr| unsafe { borrow(s) }.text().as_ptr();
+                let text = "forty bytes of text, kept when it frees.";
+                let first = copied_ptr(text);
+                let buffer = at(first);
+                // SAFETY: each string here is ours, freed once.
+                unsafe { pt_str_dec(first) };
+                // Another size takes a buffer of its own; the same size,
+                // made any way, takes the kept one, with the new text only.
+                let other = copied_ptr("a text of some other size, also on the heap");
+                assert_ne!(at(other), buffer);
+                let (a, b) = (
+                    copied_ptr("FORTY BYTES OF TEXT, "),
+                    copied_ptr("JOINED OUT OF 2, é"),
+                );
+                let joined = unsafe { pt_str_concat(a, b) };
+                assert_eq!(at(joined), buffer);
+                let got = unsafe { borrow(joined) };
+                assert_eq!(got.text(), "FORTY BYTES OF TEXT, JOINED OUT OF 2, é");
+                assert_eq!((got.text().len(), got.chars), (text.len(), 39));
+                [other, a, b, joined]
+                    .into_iter()
+                    .for_each(|s| unsafe { pt_str_dec(s) });
+                // A kept buffer is empty, of its text's size, and no more
+                // are kept of one size than `SPARE_EACH`.
+                let many: Vec<_> = (0..SPARE_EACH + 5).map(|_| copied_ptr(text)).collect();
+                many.into_iter().for_each(|s| unsafe { pt_str_dec(s) });
+                SPARE.with(|kept| {
+                    let kept = kept.borrow();
+                    assert_eq!(kept[text.len()].len(), SPARE_EACH);
+                    let all = kept.iter().enumerate();
+                    all.for_each(|(len, of)| {
+                        assert!(of.iter().all(|b| b.is_empty() && b.capacity() == len));
+                    });
+                });
+                // A long text's buffer is not kept, nor asked for.
+                let long = "x".repeat(SPARE_LEN + 1);
+                unsafe { pt_str_dec(copied_ptr(&long)) };
+                SPARE.with(|kept| assert!(kept.borrow().len() <= SPARE_LEN + 1));
+                assert_eq!(spare(SPARE_LEN + 1).capacity(), SPARE_LEN + 1);
+                // The longest kept size is kept.
+                let edge = "y".repeat(SPARE_LEN);
+                let first = copied_ptr(&edge);
+                let buffer = at(first);
+                unsafe { pt_str_dec(first) };
+                let again = copied_ptr(&edge);
+                assert_eq!(at(again), buffer);
+                unsafe { pt_str_dec(again) };
+            });
+        });
     }
 
     #[test]
