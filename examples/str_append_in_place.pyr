@@ -1,0 +1,64 @@
+# `s += t` and `s = s + t` append to `s` itself when nothing else holds
+# it (D320); whatever else holds the old text still reads the old text.
+import concurrent.futures
+
+
+def grow(p: str, n: int) -> str:
+    s = ""
+    for i in range(n):
+        s += "é" + str(i)
+        s = s + p
+    return s
+
+
+def tail(p: str) -> str:
+    p += "!"
+    return p
+
+
+def shout(s: str) -> str:
+    return s + "?"
+
+
+def main() -> None:
+    s = "start"
+    t = s
+    s += "x"
+    print(s, t)
+    u = "abcdefghijklmnopqrstuvwxyz"
+    v = u
+    u += u
+    u += "0123456789" * 3
+    w = u
+    u += "end"
+    print(u, v, w, len(u))
+    print(grow("|", 12), len(grow("--", 200)))
+    q = "param"
+    print(tail(q), q)
+    c = "abc"[1]
+    c += "z"
+    c += c
+    print(c, "abc"[1])
+    xs = ["a", "b"]
+    e = xs[0]
+    e += "1"
+    e += "2222222222222222222222222222"
+    e += "3"
+    print(e, xs)
+    acc = ""
+    for word in ["one", "two", "three", "日本語"]:
+        acc += word
+        acc += ","
+        keep = acc
+        acc += " "
+        print(keep, len(acc))
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        held = "held by a task as well, and long enough for a buffer"
+        held += "!"
+        f = ex.submit(shout, held)
+        held += " more"
+        held += " still"
+        print(f.result(), held)
+
+
+main()

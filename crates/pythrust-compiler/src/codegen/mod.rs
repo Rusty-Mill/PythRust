@@ -142,6 +142,7 @@ enum Rt {
     StrInc,
     StrDec,
     StrConcat,
+    StrAppend,
     StrConcat3,
     StrRepeat,
     StrIndex,
@@ -299,7 +300,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 164] = [
+    const ALL: [Rt; 165] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -310,6 +311,7 @@ impl Rt {
         Rt::StrInc,
         Rt::StrDec,
         Rt::StrConcat,
+        Rt::StrAppend,
         Rt::StrConcat3,
         Rt::StrRepeat,
         Rt::StrIndex,
@@ -478,6 +480,7 @@ impl Rt {
             Rt::StrInc => "pt_str_inc",
             Rt::StrDec => "pt_str_dec",
             Rt::StrConcat => "pt_str_concat",
+            Rt::StrAppend => "pt_str_append",
             Rt::StrConcat3 => "pt_str_concat3",
             Rt::StrRepeat => "pt_str_repeat",
             Rt::StrIndex => "pt_str_index",
@@ -644,7 +647,7 @@ impl Rt {
             Rt::WriteNone => (vec![], None),
             Rt::WriteStr | Rt::StrInc | Rt::StrDec => (vec![ptr], None),
             Rt::Fail => (vec![ptr, ptr], None),
-            Rt::StrNew | Rt::StrConcat => (vec![ptr, ptr], Some(ptr)),
+            Rt::StrNew | Rt::StrConcat | Rt::StrAppend => (vec![ptr, ptr], Some(ptr)),
             Rt::StrConcat3 => (vec![ptr, ptr, ptr], Some(ptr)),
             Rt::StrRepeat | Rt::StrIndex => (vec![ptr, I64], Some(ptr)),
             Rt::StrSlice | Rt::ListSlice => (vec![ptr, I64, I64, I64, I64], Some(ptr)),
