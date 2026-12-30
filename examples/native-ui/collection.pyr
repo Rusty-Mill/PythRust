@@ -1,0 +1,39 @@
+# PythRust Designer 1
+import ui
+
+
+def main():
+    board = ui.Artboard()
+    board.add("1|Panel|24|24|432|344|0|0|Print studio||0|2|2|14|20|3|1")
+    board.add("2|Label|44|44|392|22|1|0|STUDIO   /   PHOTO PRINTS|1|~14,3,0")
+    board.add("3|Heading|44|80|392|36|0|0|Choose a print size|1|~26,2,0")
+    board.add("4|Panel|44|130|392|80|0|0|Print sizes|1|0|0|3|8|0|1|1|!1")
+    board.add("5|Button|82|130|102|36|1|0|Postcard|4")
+    board.add("6|Button|192|130|80|36|0|0|5 x 7|4")
+    board.add("7|Button|280|130|118|36|0|0|Square|4")
+    board.add("8|Button|140|174|104|36|0|0|8 x 10|4")
+    board.add("9|Button|252|174|88|36|0|0|Poster|4")
+    board.add("10|Label|44|224|392|22|1|0|INCLUDE IN THIS SET|1|~14,3,0")
+    board.add("11|Panel|44|260|392|88|0|0|Print set|1|0|0|4|8|0|0|1")
+    board.add("12|Checkbox|44|260|192|24|0|1|Sunrise|11")
+    board.add("13|Checkbox|244|260|192|24|0|1|Headlands|11")
+    board.add("14|Checkbox|44|292|192|24|0|0|Old pier|11")
+    board.add("15|Checkbox|244|292|192|24|0|1|Driftwood|11")
+    board.add("16|Checkbox|44|324|192|24|0|0|Beacon|11")
+    board.add("17|Checkbox|244|324|192|24|0|0|Night sky|11")
+    window = ui.Window("PythRust  /  Layout", 480, 400)
+    window.show()
+    while True:
+        ui.background(window.width, window.height)
+        board.fit_window(window.width, window.height)
+        board.draw(0, 0)
+        event = window.event(-1)
+        if event == "close" or event == "Escape":
+            break
+        action = board.update(event)
+        if action != "":
+            print(action)
+    window.close()
+
+
+main()

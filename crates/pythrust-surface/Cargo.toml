@@ -8,5 +8,7 @@ publish = false
 arboard = { version = "3", default-features = false }
 minifb = "0.28"
 fontdue = "0.9"
+png = "0.18.1"
+tempfile = "3"
 
 [workspace]

@@ -1,0 +1,34 @@
+# PythRust Designer 1
+import ui
+
+
+def main():
+    board = ui.Artboard()
+    board.add("1|Panel|24|24|432|240|1|0|Archive||0|2|2|16|20|3|1")
+    board.add("2|Label|44|44|392|22|1|0|LIBRARY   /   FILTERS|1|~14,3,0")
+    board.add("3|Heading|44|82|392|36|0|0|Project archive|1|~26,2,0")
+    board.add("4|Panel|44|134|392|58|1|0|Categories|1|0|0|3|10|0|1|1")
+    board.add("5|Checkbox|44|134|89|24|0|1|Research|4|?")
+    board.add("6|Checkbox|143|134|100|24|0|0|Illustration|4|?")
+    board.add("7|Checkbox|253|134|109|24|0|1|Typography|4|?")
+    board.add("8|Checkbox|44|168|115|24|0|0|Photography|4|?")
+    board.add("9|Checkbox|169|168|78|24|0|1|Motion|4|?")
+    board.add("10|Panel|44|208|392|36|1|0|Search|1|0|0|1|12|0|1")
+    board.add("11|Input|44|208|263|36|0|0|Studio|10|&1,80,1400")
+    board.add("12|Button|319|208|117|36|1|0|Find projects|10|?")
+    window = ui.Window("PythRust  /  Layout", 480, 400)
+    window.show()
+    while True:
+        ui.background(window.width, window.height)
+        board.fit_window(window.width, window.height)
+        board.draw(0, 0)
+        event = window.event(-1)
+        if event == "close" or event == "Escape":
+            break
+        action = board.update(event)
+        if action != "":
+            print(action)
+    window.close()
+
+
+main()

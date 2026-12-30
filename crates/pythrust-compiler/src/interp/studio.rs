@@ -2,11 +2,13 @@
 //! strings, and no implicit saving or execution when opening a document.
 use process_wrap::std::{ChildWrapper, CommandWrap};
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime};
 
 const MAX_FILE: usize = 1_048_576;
 const MAX_LOG: usize = 64 * 1024;
@@ -176,8 +178,82 @@ impl Drop for Job {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Revision {
+    Ready(SystemTime, u64),
+    Missing,
+    Unavailable,
+}
+
+fn revision(path: &Path) -> Revision {
+    match fs::symlink_metadata(path) {
+        Ok(info) if info.is_file() && info.len() <= MAX_FILE as u64 => info
+            .modified()
+            .map(|time| Revision::Ready(time, info.len()))
+            .unwrap_or(Revision::Unavailable),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Revision::Missing,
+        _ => Revision::Unavailable,
+    }
+}
+
+#[derive(Default)]
+struct LibraryWatch {
+    observed: BTreeMap<String, (Revision, &'static str)>,
+    checked: Option<Instant>,
+    names: String,
+    review: Option<(PathBuf, String)>,
+}
+
+impl LibraryWatch {
+    fn poll(&mut self, path: &Path, names: &str) -> io::Result<String> {
+        if self.names == names
+            && self
+                .checked
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
+        {
+            return Ok(String::new());
+        }
+        let saved = revision(path);
+        let mut current = BTreeMap::new();
+        let mut rows = Vec::new();
+        for name in names.lines() {
+            if name.len() > 120
+                || !name.ends_with(".pyr")
+                || !name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._- ".contains(&c))
+            {
+                return Err(io::Error::other("Invalid library filename"));
+            }
+            let sibling = path.with_file_name(name);
+            let state = if sibling == path {
+                Revision::Unavailable
+            } else {
+                revision(&sibling)
+            };
+            let status = match (state, self.observed.get(name)) {
+                (Revision::Missing, _) => "Missing",
+                (Revision::Unavailable, _) => "Unavailable",
+                (_, Some((previous, status))) if *previous == state => *status,
+                (_, Some(_)) => "Changed",
+                (Revision::Ready(time, _), None) if matches!(saved, Revision::Ready(t, _) if time > t) => {
+                    "Newer"
+                }
+                _ => "Watching",
+            };
+            current.insert(name.to_owned(), (state, status));
+            rows.push(status);
+        }
+        self.checked = Some(Instant::now());
+        self.names = names.to_owned();
+        self.observed = current;
+        Ok(rows.join("\n"))
+    }
+}
+
 #[derive(Default)]
 struct Session {
+    libraries: LibraryWatch,
     file: Option<Document>,
     job: Option<Job>,
 }
@@ -215,9 +291,19 @@ impl Session {
         if self.job.is_some() {
             return Err(io::Error::other("A command is already running"));
         }
+        if action == "layout_path" {
+            for i in 1..=999 {
+                let path = format!("layout-{i}.pyr");
+                if !Path::new(&path).try_exists()? {
+                    return Ok(path);
+                }
+            }
+            return Err(io::Error::other("Open a new .pyr file from the editor"));
+        }
         if action == "open" {
             let doc = Document::open(value)?;
             let text = doc.original.as_deref().unwrap_or("").replace("\r\n", "\n");
+            self.libraries = LibraryWatch::default();
             self.file = Some(doc);
             return Ok(text);
         }
@@ -225,6 +311,61 @@ impl Session {
             .file
             .as_mut()
             .ok_or_else(|| io::Error::other("Open a source file first"))?;
+        if action == "png.path" {
+            if value.len() > 120
+                || value.starts_with(['.', ' '])
+                || !value.to_ascii_lowercase().ends_with(".png")
+                || !value
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._- ".contains(&c))
+            {
+                return Err(io::Error::other(
+                    "Use a .png filename in the document folder",
+                ));
+            }
+            return doc
+                .path
+                .with_file_name(value)
+                .into_os_string()
+                .into_string()
+                .map_err(|_| io::Error::other("Invalid document path"));
+        }
+        if action == "library.poll" {
+            return self.libraries.poll(&doc.path, value);
+        }
+        if matches!(
+            action,
+            "library.read" | "library.review" | "library.confirm"
+        ) {
+            let path = doc.path.with_file_name(value);
+            if path.extension().is_none_or(|ext| ext != "pyr") || path == doc.path {
+                return Err(io::Error::other("Choose another Designer .pyr file"));
+            }
+            let stamp = revision(&path);
+            let source = read_source(&path)?
+                .ok_or_else(|| io::Error::other("Designer file not found"))?
+                .replace("\r\n", "\n");
+            if !source.starts_with("# PythRust Designer ") {
+                return Err(io::Error::other("Choose a saved Designer document"));
+            }
+            if action == "library.review" {
+                self.libraries.review = Some((path, source.clone()));
+            } else if action == "library.confirm" {
+                self.libraries.checked = None;
+                if self.libraries.review.take() != Some((path.clone(), source))
+                    || revision(&path) != stamp
+                {
+                    return Err(io::Error::other(
+                        "Library changed during review. Review the latest version before applying.",
+                    ));
+                }
+                self.libraries
+                    .observed
+                    .insert(value.to_owned(), (stamp, "Watching"));
+                return Ok(String::new());
+            }
+            return Ok(source);
+        }
         if action == "exists" {
             return Ok(if doc.original.is_some() { "yes" } else { "no" }.into());
         }
@@ -273,6 +414,68 @@ pub(super) fn request(action: &str, value: &str) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn workbench_image_files_stay_beside_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = Session::default();
+        let path = dir.path().join("layout.pyr");
+        session.action("open", path.to_str().unwrap()).unwrap();
+        for name in [
+            "../file.png",
+            "x\\file.png",
+            ".png",
+            "bad.pyr",
+            "x:stream.png",
+        ] {
+            assert!(session.action("png.path", name).is_err());
+        }
+        let output = session.action("png.path", "Board 2.PNG").unwrap();
+        assert_eq!(Path::new(&output), dir.path().join("Board 2.PNG"));
+        assert!(!Path::new(&output).exists());
+    }
+
+    #[test]
+    fn workbench_watches_library_revisions_and_rejects_stale_reviews() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("layout.pyr");
+        let source = dir.path().join("cards.pyr");
+        let mut session = Session::default();
+        fs::write(&path, "original").unwrap();
+        session.action("open", path.to_str().unwrap()).unwrap();
+        assert!(session.action("library.poll", "../outside.pyr").is_err());
+        assert_eq!(
+            session.action("library.poll", "cards.pyr").unwrap(),
+            "Missing"
+        );
+        fs::write(&source, "# PythRust Designer 1\nfirst").unwrap();
+        session.libraries.checked = None;
+        assert_eq!(
+            session.action("library.poll", "cards.pyr").unwrap(),
+            "Changed"
+        );
+        assert_eq!(session.action("library.poll", "cards.pyr").unwrap(), "");
+        session.action("library.review", "cards.pyr").unwrap();
+        fs::write(&source, "# PythRust Designer 1\nother").unwrap();
+        assert!(session.action("library.confirm", "cards.pyr").is_err());
+        assert_eq!(
+            session.action("library.poll", "cards.pyr").unwrap(),
+            "Changed"
+        );
+        session.action("library.review", "cards.pyr").unwrap();
+        session.action("library.confirm", "cards.pyr").unwrap();
+        assert_eq!(
+            session.action("library.poll", "cards.pyr").unwrap(),
+            "Watching"
+        );
+        fs::write(&source, "# PythRust Designer 1\nlonger").unwrap();
+        session.libraries.checked = None;
+        assert_eq!(
+            session.action("library.poll", "cards.pyr").unwrap(),
+            "Changed"
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), "original");
+    }
+
     #[test]
     fn markdown_is_editable_but_never_executed() {
         let dir = tempfile::tempdir().unwrap();
@@ -425,7 +628,7 @@ mod resilience {
             let job = Job::spawn(action, command).unwrap();
             let mut session = Session {
                 job: Some(job),
-                file: None,
+                ..Session::default()
             };
             let deadline = Instant::now() + Duration::from_secs(6);
             while !path.with_extension("ready").exists() {

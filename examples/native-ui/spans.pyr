@@ -1,0 +1,34 @@
+# PythRust Designer 1
+import ui
+
+
+def main():
+    board = ui.Artboard()
+    board.add("1|Heading|24|22|432|36|0|0|Field station||0|2|~26,2,0")
+    board.add("2|Panel|24|76|432|180|0|0|Overview||0|2|4|12|0|0|1")
+    board.add("3|Panel|24|76|284|132|1|0|Feature|2|^2,2")
+    board.add("4|Label|40|92|252|22|1|0|NORTH RIDGE|3|0|2|~14,3,0")
+    board.add("5|Heading|40|120|252|47|0|0|18.4 °C|3|0|2|~34,2,0")
+    board.add("6|Label|40|170|252|24|0|0|Clear skies|3|0|2")
+    board.add("7|Panel|320|76|136|60|2|0|Wind|2")
+    board.add("8|Label|332|94|112|24|0|0|Wind  8 mph|7|0|2")
+    board.add("9|Panel|320|148|136|60|2|0|Humidity|2")
+    board.add("10|Label|332|166|112|24|0|0|Humidity  52%25|9|0|2")
+    board.add("11|Button|24|220|136|36|0|0|History|2")
+    board.add("12|Button|172|220|284|36|1|0|View forecast|2|^2,1")
+    window = ui.Window("PythRust  /  Layout", 480, 400)
+    window.show()
+    while True:
+        ui.background(window.width, window.height)
+        board.fit_window(window.width, window.height)
+        board.draw(0, 0)
+        event = window.event(-1)
+        if event == "close" or event == "Escape":
+            break
+        action = board.update(event)
+        if action != "":
+            print(action)
+    window.close()
+
+
+main()

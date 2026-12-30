@@ -1,0 +1,3848 @@
+# The designer owns interaction and history. Artboard owns the runnable layout.
+import ui
+import layout_html
+
+
+def stamp(x, y, width, title, active):
+    bg = ui.theme.control
+    fg = ui.theme.ink
+    if active:
+        bg = ui.theme.accent
+        fg = ui.theme.paper
+    ui.panel(x, y, width, 32, bg)
+    ui.caption(x + 10, y + 6, width - 14, 14, fg, title)
+
+
+def outline(x, y, w, h, color):
+    ui.panel(x, y, w, 2, color)
+    ui.panel(x, y + h - 2, w, 2, color)
+    ui.panel(x, y, 2, h, color)
+    ui.panel(x + w - 2, y, 2, h, color)
+
+
+class Designer:
+    def __init__(self):
+        self.flow: ui.Storyboard = ui.Storyboard()
+        self.board: ui.Artboard = self.flow.current()
+        self.return_page = 0
+        self.return_selection = -1
+        self.bar_x = 303
+        self.bar_y = 143
+        self.history: list[tuple[str, int, int]] = []
+        self.future: list[tuple[str, int, int]] = []
+        self.selected = -1
+        self.selection: ui.LayerSelection = ui.LayerSelection()
+        self.end_x = 0
+        self.end_y = 0
+        self.preview = False
+        self.markup_open = False
+        self.markup: ui.TextBox = ui.TextBox("", True)
+        self.feedback = ""
+        self.enabled = False
+        self.stacking = False
+        self.pinning = False
+        self.field = -1
+        self.number: ui.TextBox = ui.TextBox("", False)
+        self.filter: ui.TextBox = ui.TextBox("", False)
+        self.title: ui.TextBox = ui.TextBox("", False)
+        self.tools: list[int] = []
+        self.library = False
+        self.catalog: list[ui.Layer] = []
+        self.png_name = ui.TextBox("", False)
+        self.png_action = 0
+        self.png_error = ""
+        self.library_path = ui.TextBox("", False)
+        self.refresh_file = ""
+        self.watch_source = ""
+        self.watch_names: list[str] = []
+        self.watch_states: list[str] = []
+        self.watch_request = ""
+        self.watch_alerts = 0
+        self.watch_cursor = 0
+        self.refresh_result = ""
+        self.refresh_rows: list[str] = []
+        self.refresh_prune = False
+        self.refresh_tree = False
+        self.external: ui.Storyboard = ui.Storyboard()
+        self.thumbnail: ui.Artboard = ui.Artboard()
+        self.thumbnail_slot = -1
+        self.external_items: list[ui.Layer] = []
+        self.catalog_page = 0
+        self.source = ""
+        self.notice = ""
+        self.gesture = ""
+        self.before = ""
+        self.previous = -1
+        self.dx = 0
+        self.dy = 0
+        self.side = 890
+        self.height = 720
+        self.zoom = 100
+        self.offset_x = 0
+        self.offset_y = 0
+        self.limit = 100
+        self.scroll = 0
+        self.layer_mode = ""
+        self.override_mask = 0
+        self.sync_source = ""
+        self.sync_next = 0
+        self.sync_targets = 0
+        self.sync_removed = 0
+        self.sync_prune = False
+        self.layer_query = ui.TextBox("", False)
+        self.layer_cursor = 0
+        self.layer_target = -1
+        self.overlap: list[int] = []
+        self.pick_x = 0
+        self.pick_y = 0
+        self.range_anchor = -1
+        self.range_tip = -1
+        self.rename_error = ""
+        self.boards_open = False
+        self.board_rename = False
+        self.board_link = False
+        self.copy_open = False
+        self.copy_field = ui.TextBox("", True)
+        self.copy_error = ""
+        self.type_open = False
+        self.type_size = 16
+        self.type_face = 0
+        self.type_align = 0
+        self.type_lines = 1
+        self.type_extra = 0
+        self.type_fit = False
+        self.type_auto = False
+        self.type_digits = ""
+        self.type_error = ""
+        self.colors_open = False
+        self.palette = ui.ColorTokens()
+        self.token_index = 0
+        self.token_first = 0
+        self.token_active = 0
+        self.token_mapping: list[int] = []
+        self.replacement = -1
+        self.token_fields: list[ui.TextBox] = []
+        self.token_error = ""
+        self.board_field = ui.TextBox("", False)
+        self.board_cursor = 0
+        self.canvas_open = False
+        self.canvas = ui.CanvasView()
+        self.canvas_drag = ""
+        self.pan_tool = False
+        self.drop_board = -1
+        self.drag_world_x = 0
+        self.drag_world_y = 0
+        self.origin_x = 0
+        self.origin_y = 0
+        self.start_x = 0
+        self.start_y = 0
+        self.folded: list[int] = []
+        self.reference_name = ""
+        self.reference_size = ""
+        self.compare_mode = 0
+        self.compare_amount = 50
+        self.snap = True
+        self.guide_x = -1
+        self.guide_y = -1
+        self.drop_y = -1
+        self.drop_height = 0
+        self.serial = 1
+        self.labels = ["Heading", "Label", "Type here", "Continue", "Remember me", "Slider", "Progress", "Panel", "Rule"]
+
+    def open(self, source, writable):
+        self.board.clear_snapshot()
+        self.reference_name = ""
+        self.compare_mode = 0
+        self.enabled = writable and (source == "" or self.flow.restore(source))
+        self.board = self.flow.current()
+        self.source = source
+        if self.enabled and source == "":
+            self.board.add("1|Panel|24|24|432|88|1|0|Banner")
+            self.board.add("2|Heading|48|40|360|36|0|0|Weekly digest")
+            self.board.add("3|Label|48|76|360|24|1|0|A short update, every Friday.")
+            self.board.add("4|Label|48|144|320|24|0|0|Email address")
+            self.board.add("5|Input|48|176|384|36|0|0|you@example.com")
+            self.board.add("6|Checkbox|48|240|360|24|0|1|Include project highlights")
+            self.board.add("7|Button|48|304|160|36|1|0|Subscribe")
+        if self.enabled:
+            for i in range(len(self.flow.pages)):
+                page: ui.Artboard = self.flow.pages[i]
+                for idx in range(len(page.layers)):
+                    item: ui.Layer = page.layers[idx]
+                    self.serial = max(self.serial, item.key + 1)
+            self.choose(len(self.board.layers) - 1)
+            self.notice = "Shift-click to select several layers.   Drag on blank space to select an area.   F10 opens HTML."
+        else:
+            self.notice = "Open an empty .pyr file or an unchanged Designer export."
+
+    def layer_rows(self):
+        rows: list[int] = []
+        below: list[int] = []
+        for i in range(len(self.board.layers)):
+            item: ui.Layer = self.board.layers[i]
+            if item.parent in below:
+                below.append(item.key)
+            else:
+                rows.append(i)
+                if item.kind == "Panel" and item.key in self.folded:
+                    below.append(item.key)
+        return rows
+
+    def reveal_row(self, index):
+        item: ui.Layer = self.board.layers[index]
+        parent = item.parent
+        while parent >= 0:
+            if parent in self.folded:
+                self.folded = [key for key in self.folded if key != parent]
+            ancestor: ui.Layer = self.board.layers[self.board.lookup(parent)]
+            parent = ancestor.parent
+        rows = self.layer_rows()
+        for i in range(len(rows)):
+            if rows[i] == index:
+                return len(rows) - i - 1
+        return 0
+
+    def fold_row(self, index):
+        item: ui.Layer = self.board.layers[index]
+        if item.key in self.folded:
+            self.folded = [key for key in self.folded if key != item.key]
+        else:
+            self.folded.append(item.key)
+        self.choose(index)
+        self.scroll = max(0, min(self.scroll, len(self.layer_rows()) - 1))
+
+    def choose(self, index):
+        if not self.board.available(index, True):
+            index = -1
+        self.stacking = False
+        self.pinning = False
+        self.field = -1
+        self.selected = index
+        self.range_anchor = index
+        self.range_tip = index
+        self.selection.indices = []
+        if index >= 0:
+            self.selection.indices = [index]
+        self.filter.focused = False
+        self.title = ui.TextBox("", False)
+        if index >= 0:
+            item: ui.Layer = self.board.layers[index]
+            self.title = ui.TextBox(item.title, False)
+            pos = self.reveal_row(index)
+            count = max(1, (self.height - 522) // 26)
+            self.scroll = max(0, min(self.scroll, pos), pos - count + 1)
+
+    def sync_selection(self):
+        indices = self.selection.indices
+        if len(indices) == 0:
+            self.choose(-1)
+        else:
+            self.choose(indices[-1])
+            self.selection.indices = indices
+        self.notice = "Shift-click a row for a range. Ctrl-click toggles one layer. Ctrl+R renames."
+
+    def extend_rows(self, tip):
+        rows = self.layer_rows()
+        anchor = self.range_anchor
+        if anchor not in rows or not self.board.available(anchor, True):
+            self.choose(tip)
+            return
+        if self.selection.range_rows(self.board, rows, anchor, tip):
+            self.sync_selection()
+            self.range_anchor = anchor
+            self.range_tip = tip
+            pos = self.reveal_row(tip)
+            count = max(1, (self.height - 522) // 26)
+            self.scroll = max(0, min(self.scroll, pos), pos - count + 1)
+            self.notice = "Shift + Up or Down adjusts the range. Ctrl+R renames selected layers."
+
+    def range_key(self, event):
+        rows = self.layer_rows()
+        step = -1
+        if event in ["Shift+Up", "Shift+Home"]:
+            step = 1
+        edge = event in ["Shift+Home", "Shift+End"]
+        target = -1
+        for index in rows:
+            if self.board.available(index, True):
+                if step > 0 and index > self.range_tip and (target < 0 or edge):
+                    target = index
+                if step < 0 and index < self.range_tip and (target < 0 or not edge):
+                    target = index
+        if target >= 0:
+            self.extend_rows(target)
+
+    def batch(self, event):
+        old = self.flow.source()
+        previous = self.selected
+        step = 1
+        if self.snap:
+            step = 8
+        if event == "Delete":
+            self.selection.delete(self.board)
+            self.choose(-1)
+        elif event == "Ctrl+D":
+            self.serial = self.selection.duplicate(self.board, self.serial)
+            self.sync_selection()
+        elif event == "Left":
+            self.selection.translate(self.board, -step, 0)
+        elif event == "Right":
+            self.selection.translate(self.board, step, 0)
+        elif event == "Up":
+            self.selection.translate(self.board, 0, -step)
+        elif event == "Down":
+            self.selection.translate(self.board, 0, step)
+        elif event.startswith("align "):
+            if not self.selection.arrange(self.board, int(event[6:])):
+                self.notice = "Align siblings. Equal gaps need three or more layers and enough space."
+            else:
+                self.notice = "Selection arranged. Ctrl+Z undoes this change."
+        self.remember(old, previous)
+
+    def layout_text(self):
+        for i in range(len(self.flow.pages)):
+            page: ui.Artboard = self.flow.pages[i]
+            if i == self.flow.index and page.responsive() or i != self.flow.index and page.has_auto_text():
+                if not page.reflow(-1, page.width, page.height):
+                    return False
+        return True
+
+    def remember(self, old, selected):
+        if not self.layout_text():
+            index = self.flow.index
+            self.flow.restore(old)
+            self.flow.select(index)
+            self.board = self.flow.current()
+            self.choose(selected)
+            self.notice = "The stack needs more room. Enlarge its panel or reduce spacing."
+            return
+        if self.flow.source() != old:
+            self.history.append((old, selected, self.flow.index))
+            if len(self.history) > 64:
+                self.history = self.history[1:]
+            self.future = []
+            self.source = self.flow.source()
+
+    def travel(self, redo):
+        target = ""
+        page_index = 0
+        selected = -1
+        if redo and len(self.future) > 0:
+            target, selected, page_index = self.future.pop()
+            self.history.append((self.flow.source(), self.selected, self.flow.index))
+        elif not redo and len(self.history) > 0:
+            target, selected, page_index = self.history.pop()
+            self.future.append((self.flow.source(), self.selected, self.flow.index))
+        if target != "" and self.flow.restore(target):
+            self.flow.select(page_index)
+            self.board = self.flow.current()
+            self.source = target
+            self.choose(selected)
+
+    def match_axis(self, origin, extent, targets: list[int]):
+        pos = (origin + 4) // 8 * 8
+        guide = -1
+        distance = 5
+        for edge in [0, extent // 2, extent]:
+            for target in targets:
+                delta = abs(origin + edge - target)
+                if delta < distance:
+                    pos = target - edge
+                    guide = target
+                    distance = delta
+        return pos, guide
+
+    def place(self, item: ui.Layer, x, y):
+        if self.snap and self.gesture in ["move", "insert"]:
+            l, t, r, b = self.board.limits(item)
+            xs = [l, (l + r) // 2, r]
+            ys = [t, (t + b) // 2, b]
+            for i in range(len(self.board.layers)):
+                peer: ui.Layer = self.board.layers[i]
+                if peer.key != item.key and peer.parent == item.parent and self.board.available(i, False):
+                    xs.append(peer.x)
+                    xs.append(peer.x + peer.width // 2)
+                    xs.append(peer.x + peer.width)
+                    ys.append(peer.y)
+                    ys.append(peer.y + peer.height // 2)
+                    ys.append(peer.y + peer.height)
+            x, guide_x = self.match_axis(x, item.width, xs)
+            self.guide_x = guide_x
+            y, guide_y = self.match_axis(y, item.height, ys)
+            self.guide_y = guide_y
+            if x < l or x + item.width > r:
+                self.guide_x = -1
+            if y < t or y + item.height > b:
+                self.guide_y = -1
+        elif self.snap:
+            x = (x + 4) // 8 * 8
+            y = (y + 4) // 8 * 8
+        self.board.move_layer(item, x, y)
+
+    def insert(self, index):
+        if len(self.board.layers) >= 64 or self.serial >= 10000000:
+            self.notice = "Layer limit reached"
+            return
+        w = 192
+        if index == 3:
+            w = 128
+        if index >= 7:
+            w = 288
+        offset = len(self.board.layers) % 7 * 16
+        node: ui.Layer = ui.Layer(self.serial, self.board.kinds[index], 56 + offset, 96 + offset, w, self.board.heights[index], 0, 0, self.labels[index])
+        if index in [5, 6]:
+            node.value = 60
+            node.slider.value = 60
+        node.width = min(self.board.width, node.width)
+        self.serial += 1
+        self.board.layers.append(node)
+        self.place(node, node.x, node.y)
+        self.choose(len(self.board.layers) - 1)
+        self.dx = node.width // 2
+        self.dy = node.height // 2
+        self.gesture = "insert"
+
+    def edit(self, event):
+        if self.selected < 0:
+            return
+        i = self.selected
+        node: ui.Layer = self.board.layers[i]
+        old = self.flow.source()
+        step = 1
+        if self.snap:
+            step = 8
+        if event in ["Delete", "front", "back"]:
+            self.board.stack_layer(node, event)
+            self.choose(self.board.lookup(node.key))
+        elif event == "group" or event == "Ctrl+G":
+            self.board.group_panel(node)
+            self.choose(self.board.lookup(node.key))
+            self.notice = "Group captures fully enclosed layers. Release keeps their positions."
+        elif event == "Ctrl+D":
+            start = self.serial
+            self.serial = self.board.copy_layer(node, start)
+            if self.serial != start:
+                self.choose(self.board.lookup(start))
+            else:
+                self.notice = "Copy would exceed the layer limit."
+        elif event == "Left":
+            self.place(node, node.x - step, node.y)
+        elif event == "Right":
+            self.place(node, node.x + step, node.y)
+        elif event == "Up":
+            self.place(node, node.x, node.y - step)
+        elif event == "Down":
+            self.place(node, node.x, node.y + step)
+        elif event == "center":
+            left, top, right, bottom = self.board.limits(node)
+            self.board.move_layer(node, left + (right - left - node.width) // 2, node.y)
+        elif event == "minus" or event == "plus":
+            if node.kind == "Checkbox":
+                node.value = 1 - min(node.value, 1)
+                node.check.checked = node.value == 1
+            elif node.kind in ["Progress", "Slider"]:
+                delta = 5
+                if event == "minus":
+                    delta = -5
+                node.value = max(0, min(100, node.value + delta))
+                node.slider.value = node.value
+            else:
+                if event == "plus":
+                    self.board.resize_layer(node, node.width + 8, node.height)
+                else:
+                    self.board.resize_layer(node, node.width - 8, node.height)
+        if event in ["minus", "plus"]:
+            self.flow.propagate(node)
+        self.remember(old, i)
+
+    def finish(self, cancel):
+        self.drop_y = -1
+        self.guide_x = -1
+        self.guide_y = -1
+        if self.gesture != "":
+            if cancel:
+                index = self.flow.index
+                self.flow.restore(self.before)
+                self.flow.select(index)
+                self.board = self.flow.current()
+                self.choose(self.previous)
+            else:
+                self.remember(self.before, self.previous)
+            self.gesture = ""
+
+    def set_field(self, index):
+        self.field = -1
+        values = [self.board.width, self.board.height]
+        if self.selected >= 0:
+            node: ui.Layer = self.board.layers[self.selected]
+            if index == 2 and node.hug_width:
+                self.notice = "Turn off Hug width to enter a fixed width."
+                return
+            if index == 3 and node.hug_height:
+                self.notice = "Turn off Hug height in Stack to enter a fixed height."
+                return
+            if index == 3 and node.auto_height:
+                self.notice = "Height follows the text. Turn off Auto height in Type to set a fixed height."
+                return
+            if index == 3 and node.kind not in ["Panel", "Rule", "Heading", "Label"]:
+                self.notice = "This widget uses its native height."
+                return
+            values = [node.x, node.y, node.width, node.height]
+        self.field = index
+        self.number = ui.TextBox(str(values[index]), False)
+        self.number.focused = True
+        self.number.update("Ctrl+A")
+        self.title.focused = False
+        self.filter.focused = False
+        self.notice = "Type a pixel value. Enter applies, Tab moves to the next field, Esc cancels."
+
+    def apply_field(self):
+        if self.field < 0:
+            return
+        index = self.field
+        self.field = -1
+        value = self.number.text.strip()
+        if value == "" or len(value) > 5:
+            self.notice = "Enter a whole number from 0 to 99999."
+            return
+        for digit in value:
+            if digit not in "0123456789":
+                self.notice = "Enter a non-negative whole number."
+                return
+        old = self.flow.source()
+        n = int(value)
+        if self.selected < 0:
+            width = self.board.width
+            height = self.board.height
+            if index == 0:
+                width = n
+            else:
+                height = n
+            try:
+                self.board.size(f"{width}x{height}")
+                self.remember(old, -1)
+                self.notice = "Artboard resized"
+            except ValueError as error:
+                self.notice = str(error)
+            return
+        node: ui.Layer = self.board.layers[self.selected]
+        if index == 0:
+            self.board.move_layer(node, n, node.y)
+        elif index == 1:
+            self.board.move_layer(node, node.x, n)
+        elif index == 2:
+            self.board.resize_layer(node, n, node.height)
+        else:
+            self.board.resize_layer(node, node.width, n)
+        self.remember(old, self.selected)
+        self.notice = "Position and size stay within the parent."
+
+    def show_markup(self):
+        self.markup_open = True
+        self.markup = ui.TextBox(layout_html.markup(self.board), True)
+        self.markup.focused = True
+        self.markup.update("Ctrl+A")
+        self.feedback = "Ctrl+C copies this screen. Paste a fragment to import as a new artboard."
+
+    def markup_event(self, event):
+        if event == "Escape" or event.startswith("down ") and self.inside(event, self.side - 62, 18, 92, 32):
+            self.markup_open = False
+            return
+        if event == "F6" or event.startswith("down ") and self.inside(event, self.side + 38, 18, 150, 32):
+            try:
+                draft: ui.Artboard = layout_html.parse(self.markup.text)
+                if len(self.flow.source()) + len(draft.source()) + 512 > 1048576:
+                    raise ValueError("Import would exceed the document size limit")
+                # Fragment IDs only describe relationships within the pasted board.
+                if self.serial + len(draft.layers) > 10000000:
+                    raise ValueError("No layer IDs available")
+                keys: dict[int, int] = {}
+                for i in range(len(draft.layers)):
+                    layer: ui.Layer = draft.layers[i]
+                    keys[layer.key] = self.serial + i
+                    layer.key = self.serial + i
+                    if layer.parent >= 0:
+                        layer.parent = keys[layer.parent]
+                    if layer.kind == "Button" and layer.value > len(self.flow.pages) + 1:
+                        layer.value = 0
+                combined: ui.ColorTokens = ui.ColorTokens()
+                combined.decode(self.board.tokens.encode())
+                slots = combined.merge(draft.tokens)
+                for slot_index in range(len(draft.layers)):
+                    imported: ui.Layer = draft.layers[slot_index]
+                    imported.tone = slots[imported.tone]
+                self.page_edit(0)
+                self.flow.colors(combined.encode())
+                draft.tokens = self.board.tokens
+                self.flow.pages[self.flow.index] = draft
+                self.switch_page(self.flow.index)
+                self.source = self.flow.source()
+                self.serial += len(draft.layers)
+                self.markup_open = False
+                self.notice = "Imported HTML as a new artboard. Ctrl+Z removes the import."
+            except ValueError as error:
+                self.feedback = "Import failed   /   " + str(error)
+            return
+        self.markup.update(event)
+        if self.markup.notice != "":
+            self.feedback = self.markup.notice
+
+    def reorder(self, event):
+        parts = event.split(" ")
+        x = int(parts[1])
+        y = int(parts[2])
+        self.drop_y = -1
+        target = -1
+        zone = ""
+        if ui.contains(self.side - 6, 450, 210, 38, x, y):
+            zone = "root"
+            self.drop_y = 453
+            self.drop_height = 30
+        elif ui.contains(self.side - 6, 488, 210, self.height - 522, x, y):
+            row = (y - 488) // 26
+            rows = self.layer_rows()
+            if self.scroll + row < len(rows):
+                target = rows[len(rows) - 1 - self.scroll - row]
+            if target >= 0:
+                layer: ui.Layer = self.board.layers[target]
+                at = 488 + row * 26
+                offset = y - at
+                self.drop_height = 2
+                if layer.kind == "Panel" and offset >= 6 and offset < 20:
+                    zone = "inside"
+                    self.drop_y = at
+                    self.drop_height = 26
+                elif offset < 13:
+                    zone = "above"
+                    self.drop_y = at
+                else:
+                    zone = "below"
+                    self.drop_y = at + 24
+        if parts[0] == "up":
+            if zone != "" and target not in self.selection.indices and (target < 0 or self.board.available(target, True)):
+                if self.selection.drop(self.board, target, zone):
+                    self.sync_selection()
+                    self.notice = "Layer order updated"
+                else:
+                    self.notice = "Cannot drop here. Check the panel size and nesting."
+            self.finish(False)
+
+    def screen(self, pixels):
+        return pixels * self.zoom // 100
+
+    def logical(self, pixels):
+        return pixels * 100 // self.zoom
+
+    def toggle_width(self, item: ui.Layer):
+        old = self.flow.source()
+        if self.board.fit_width(item, not item.hug_width):
+            self.remember(old, self.selected)
+            self.notice = "Home toggles between fitting the contents and a fixed width."
+        else:
+            self.notice = "The contents need more room. Enlarge the parent or reduce spacing."
+
+    def size_edit(self, field, delta):
+        item: ui.Layer = self.board.layers[self.selected]
+        old = self.flow.source()
+        weight = item.share
+        minimum = item.min_width
+        maximum = item.max_width
+        lower = 48
+        upper = 1600
+        current = item.width
+        tall = self.board.can_fill_height(item)
+        if tall:
+            lower = 2
+            upper = 1000
+            current = item.height
+            weight = item.height_share
+            minimum = item.min_height
+            maximum = item.max_height
+        if field == 0:
+            weight = max(0, min(12, weight + delta))
+        elif field == 1:
+            weight = max(1, weight)
+            minimum = max(lower, min(maximum, minimum + delta))
+        elif field == 2:
+            weight = max(1, weight)
+            maximum = max(minimum, min(upper, maximum + delta))
+        elif field == 3:
+            weight = 0
+        elif field == 4:
+            weight = max(1, weight)
+            maximum = current
+        if tall:
+            applied = self.board.column_height(item, weight, minimum, maximum)
+        else:
+            applied = self.board.row_width(item, weight, minimum, maximum)
+        if applied:
+            self.remember(old, self.selected)
+            self.notice = "Weighted items share the space left after gaps and fixed items. F11 returns."
+        else:
+            self.notice = "These sizes do not fit. Check the bounds and space inside nested panels."
+
+    def draw_size(self, r, item: ui.Layer):
+        title = "ROW WIDTH"
+        dimension = "Width"
+        current = item.width
+        values = [item.share, item.min_width, item.max_width]
+        if self.board.can_fill_height(item):
+            title = "COLUMN HEIGHT"
+            dimension = "Height"
+            current = item.height
+            values = [item.height_share, item.min_height, item.max_height]
+        ui.caption(r, 154, 190, 14, ui.theme.accent, title)
+        if self.board.can_hug_width(item):
+            stamp(r, 182, 62, "Fixed", values[0] == 0 and not item.hug_width)
+            stamp(r + 66, 182, 58, "Fill", values[0] > 0)
+            stamp(r + 128, 182, 62, "Hug", item.hug_width)
+            if item.hug_width:
+                ui.label(r, 238, 190, f"Width   {current} px")
+                ui.label(r, 276, 190, "Fits the contents")
+                return
+        else:
+            stamp(r, 182, 92, "Fixed", values[0] == 0)
+            stamp(r + 98, 182, 92, "Fill", values[0] > 0)
+        labels = ["Weight", "Min px", "Max px"]
+        for i in range(3):
+            y = 226 + i * 42
+            ui.label(r, y + 4, 70, labels[i])
+            ui.code(r + 66, y + 5, 44, ui.theme.ink, str(values[i]))
+            stamp(r + 110, y, 38, "-", False)
+            stamp(r + 152, y, 38, "+", False)
+        stamp(r, 356, 190, "Cap at current " + dimension.lower(), False)
+        ui.label(r, 404, 190, f"{dimension}   {current} px")
+
+    def span_edit(self, columns, rows):
+        item: ui.Layer = self.board.layers[self.selected]
+        old = self.flow.source()
+        if self.board.grid_span(item, max(1, min(12, columns)), max(1, min(12, rows))):
+            self.remember(old, self.selected)
+            self.notice = "Column spans adjust to the available tracks. F11 returns to Properties."
+        else:
+            self.notice = "The new span does not fit. Enlarge the grid or enable Hug height."
+
+    def draw_span(self, r, item: ui.Layer):
+        ui.panel(r, 148, 194, 302, ui.theme.paper)
+        ui.caption(r, 154, 190, 14, ui.theme.accent, "GRID SPAN")
+        labels = ["Columns", "Rows"]
+        values = [item.column_span, item.row_span]
+        for i in range(2):
+            y = 188 + i * 42
+            ui.label(r, y + 4, 80, labels[i])
+            ui.code(r + 82, y + 5, 28, ui.theme.ink, str(values[i]))
+            stamp(r + 110, y, 38, "-", False)
+            stamp(r + 152, y, 38, "+", False)
+        for row in range(4):
+            for col in range(6):
+                shade = ui.theme.control
+                if col < item.column_span and row < item.row_span:
+                    shade = ui.theme.accent
+                ui.panel(r + col * 32, 278 + row * 28, 28, 24, shade)
+        stamp(r, 406, 190, "Reset to 1 x 1", False)
+
+    def stack_edit(self, action):
+        panel: ui.Layer = self.board.layers[self.selected]
+        old = self.flow.source()
+        axis = panel.axis
+        gap = panel.gap
+        inset = panel.inset
+        cross = panel.cross
+        if action in [14, 15] and panel.axis in [1, 2, 3]:
+            step = 1
+            if action == 15:
+                step = 5
+            panel.justify = (panel.justify + step) % 6
+            self.remember(old, self.selected)
+            self.notice = "Main axis spacing. Page Up and Page Down cycle Start, Center, End, Between, Around and Even."
+            return
+        if action in [14, 15] and panel.axis == 4:
+            count = (panel.grid_columns + 1) % 13
+            if action == 15:
+                count = (panel.grid_columns + 12) % 13
+            if self.board.grid(panel, count, gap, inset, cross):
+                self.remember(old, self.selected)
+                self.notice = "Auto uses as many 128 px columns as fit. Page Up and Page Down change the count."
+            else:
+                self.notice = "Columns need at least 48 px each and enough room for every row."
+            return
+        if action == 11:
+            if panel.axis == 0:
+                self.notice = "Select a layout before fitting the panel to its contents."
+                return
+            panel.hug_height = not panel.hug_height
+            self.remember(old, self.selected)
+            return
+        if action in [12, 13]:
+            axis = action - 9
+        elif action < 3:
+            axis = action
+        elif action == 3:
+            gap = max(0, gap - 2)
+        elif action == 4:
+            gap = min(128, gap + 2)
+        elif action == 5:
+            inset = max(0, inset - 2)
+        elif action == 6:
+            inset = min(128, inset + 2)
+        else:
+            cross = action - 7
+        if self.board.stack(panel, axis, gap, inset, cross):
+            self.remember(old, self.selected)
+            self.notice = "Drag rows in Layers to reorder stacked controls."
+        else:
+            self.notice = "Stack does not fit. Reduce spacing or enlarge the panel."
+
+    def open_overrides(self, node: ui.Layer):
+        if node.component == 0:
+            self.notice = "Use Reuse to link this widget before setting overrides."
+            return
+        self.layer_mode = "Overrides"
+        self.layer_cursor = 0
+        self.override_mask = node.overrides
+        self.title.focused = False
+        self.filter.focused = False
+        self.notice = "Local properties stay on this instance. Shared properties follow linked edits."
+
+    def variant_event(self, event):
+        node: ui.Layer = self.board.layers[self.selected]
+        names = self.flow.variants(node)
+        x = self.bar_x
+        if event == "Escape" or event.startswith("down ") and self.inside(event, x + 384, 174, 80, 32):
+            self.open_overrides(node)
+            return
+        footer = 278 + min(5, len(names)) * 40
+        if event.startswith("down ") and len(names) > 5:
+            if self.inside(event, x + 16, footer, 76, 32):
+                event = "PageUp"
+            elif self.inside(event, x + 100, footer, 76, 32):
+                event = "PageDown"
+        if event in ["Up", "Down", "PageUp", "PageDown"]:
+            delta = 1
+            if event == "Up":
+                delta = -1
+            if event in ["PageUp", "PageDown"]:
+                step = 1
+                if event == "PageUp":
+                    step = -1
+                self.layer_cursor = ((self.layer_cursor // 5 + step + (len(names) + 4) // 5) % ((len(names) + 4) // 5)) * 5
+            else:
+                self.layer_cursor = (self.layer_cursor + delta + len(names)) % len(names)
+            self.layer_query = ui.TextBox(names[self.layer_cursor], False)
+            self.layer_query.focused = True
+            self.layer_query.update("Ctrl+A")
+            return
+        if event.startswith("down "):
+            start = self.layer_cursor // 5 * 5
+            if self.inside(event, x + 16, 260, 448, min(5, len(names) - start) * 40):
+                self.layer_cursor = start + (int(event.split(" ")[2]) - 260) // 40
+                self.layer_query = ui.TextBox(names[self.layer_cursor], False)
+                self.layer_query.focused = True
+                self.layer_query.update("Ctrl+A")
+                return
+            if self.inside(event, x + 352, footer, 112, 32):
+                event = "Enter"
+        if event == "Enter":
+            name = self.layer_query.text.strip()
+            old = self.flow.source()
+            if not node.valid_variant(name):
+                self.notice = "Enter a variant name of 1 to 24 characters without pipes, quotes or backslashes."
+                return
+            if not self.flow.switch_variant(node, name):
+                self.notice = "Check the fit and shared values. New variants need shared layers and a name unused by their children."
+                return
+            self.layer_mode = ""
+            self.remember(old, self.selected)
+            self.choose(self.selected)
+            self.notice = "Variant applied: " + name + ". Ctrl+Z restores the previous variant."
+            if node.kind == "Panel":
+                self.notice = "Applied " + name + " to the panel and matching linked layers. Ctrl+Z undoes the whole change."
+            return
+        self.layer_query.update(event)
+
+    def draw_variants(self):
+        node: ui.Layer = self.board.layers[self.selected]
+        names = self.flow.variants(node)
+        x = self.bar_x
+        footer = 278 + min(5, len(names)) * 40
+        height = footer + 52 - 160
+        ui.panel(x + 4, 165, 480, height, 13686232)
+        ui.panel(x, 160, 480, height, ui.theme.paper)
+        outline(x, 160, 480, height, ui.theme.accent)
+        heading = "Component variant  /  " + node.kind
+        if node.kind == "Panel":
+            heading = "Panel variant and linked layers"
+        ui.caption(x + 16, 181, 350, 17, ui.theme.ink, heading)
+        stamp(x + 384, 174, 80, "Back", False)
+        self.layer_query.place(x + 16, 216, 448, 36)
+        self.layer_query.draw()
+        start = self.layer_cursor // 5 * 5
+        for i in range(start, min(start + 5, len(names))):
+            y = 264 + (i - start) * 40
+            stamp(x + 16, y, 318, names[i], self.layer_query.text == names[i])
+            if names[i] == node.variant:
+                ui.caption(x + 350, y + 6, 110, 14, ui.theme.accent, "Current")
+        action = "Switch"
+        if self.layer_query.text.strip() not in names:
+            action = "Create"
+        if len(names) > 5:
+            stamp(x + 16, footer, 76, "Previous", False)
+            stamp(x + 100, footer, 76, "Next", False)
+            ui.caption(x + 190, footer + 8, 146, 14, ui.theme.subtle, str(start + 1) + " - " + str(min(start + 5, len(names))) + " of " + str(len(names)))
+        else:
+            ui.caption(x + 16, footer + 8, 320, 14, ui.theme.subtle, "Use Up and Down or type a new name")
+        stamp(x + 352, footer, 112, action, True)
+
+    def open_library(self):
+        self.layer_mode = "Library file"
+        self.filter.focused = False
+        self.title.focused = False
+        self.library_path.focused = True
+        self.library_path.update("Ctrl+A")
+        self.external_items = []
+        self.notice = "Enter a Designer .pyr path relative to this file or an absolute path. Escape cancels."
+
+    def load_library(self, source):
+        draft: ui.Storyboard = ui.Storyboard()
+        if not draft.restore(source):
+            self.notice = "Choose an unmodified Designer export. No source code was executed."
+            return
+        entries = draft.components()
+        if len(entries) == 0:
+            self.notice = "This file has no shared widgets. Use Reuse in the source design first."
+            return
+        self.external = draft
+        self.thumbnail_slot = -1
+        self.external_items = entries
+        self.layer_cursor = 0
+        self.library_path.focused = False
+        self.layer_mode = "Library items"
+        self.notice = "Choose a component with Up and Down. Enter imports a local copy. Escape goes back."
+
+    def library_event(self, event):
+        x = self.bar_x
+        choosing = self.layer_mode == "Library items"
+        back_x = x + 368
+        if choosing:
+            x -= 80
+            back_x = x + 528
+        if event == "Escape" or event.startswith("down ") and self.inside(event, back_x, 174, 96, 32):
+            if choosing:
+                self.open_library()
+            else:
+                self.layer_mode = ""
+                self.library_path.focused = False
+                self.notice = "Import canceled."
+            return ""
+        if not choosing:
+            if event == "Enter" or event.startswith("down ") and self.inside(event, x + 336, 320, 128, 32):
+                if self.library_path.text.strip() == "":
+                    self.notice = "Enter the path to a saved Designer file."
+                    return ""
+                return "library.read"
+            self.library_path.update(event)
+            return ""
+        count = len(self.external_items)
+        if event.startswith("down "):
+            if self.inside(event, x + 16, 252, 236, min(5, count - self.layer_cursor // 5 * 5) * 44):
+                self.layer_cursor = self.layer_cursor // 5 * 5 + (int(event.split(" ")[2]) - 252) // 44
+            elif self.inside(event, x + 16, 488, 72, 32):
+                event = "PageUp"
+            elif self.inside(event, x + 96, 488, 72, 32):
+                event = "PageDown"
+            elif self.inside(event, x + 352, 488, 136, 32):
+                event = "Ctrl+Enter"
+            elif self.inside(event, x + 496, 488, 128, 32):
+                event = "Enter"
+        if event in ["Up", "BackTab"]:
+            self.layer_cursor = (self.layer_cursor + count - 1) % count
+        elif event in ["Down", "Tab"]:
+            self.layer_cursor = (self.layer_cursor + 1) % count
+        elif event == "PageUp":
+            self.layer_cursor = max(0, self.layer_cursor - 5)
+        elif event == "PageDown":
+            self.layer_cursor = min(count - 1, self.layer_cursor + 5)
+        elif event in ["Enter", "Ctrl+Enter"]:
+            filename = ""
+            if event == "Ctrl+Enter":
+                filename = self.library_path.text.strip()
+                entry: ui.Layer = self.external_items[self.layer_cursor]
+                if not entry.valid_origin(filename):
+                    self.notice = "Link a file in this folder by name only. Use letters, numbers, spaces, dots, hyphens or underscores."
+                    return ""
+            old = self.flow.source()
+            start = len(self.board.layers)
+            if not self.flow.import_linked(self.external, self.layer_cursor, self.serial, filename):
+                self.notice = "Cannot import. Check artboard space, layer count and available color slots."
+                return ""
+            self.serial += len(self.board.layers) - start
+            self.remember(old, self.selected)
+            self.choose(start)
+            self.library = True
+            self.catalog_page = 0
+            self.filter = ui.TextBox("", False)
+            self.layer_mode = ""
+            self.external_items = []
+            self.notice = "Imported a local component. Drag it into place or use Shared for linked copies. Ctrl+Z undoes."
+            if filename != "":
+                self.notice = "Linked to " + filename + ". Ctrl+Enter reviews updates for this file."
+        return ""
+
+    def draw_library(self):
+        x = self.bar_x
+        choosing = self.layer_mode == "Library items"
+        height = 216
+        width = 480
+        back = "Cancel"
+        if choosing:
+            x -= 80
+            width = 640
+            height = 380
+            back = "Back"
+        ui.panel(x + 4, 165, width, height, 13686232)
+        ui.panel(x, 160, width, height, ui.theme.paper)
+        outline(x, 160, width, height, ui.theme.accent)
+        ui.caption(x + 16, 180, 336, 18, ui.theme.ink, "Import a shared component")
+        stamp(x + width - 112, 174, 96, back, False)
+        if not choosing:
+            ui.caption(x + 16, 220, 448, 15, ui.theme.subtle, "Designer file   /   Relative to the current document")
+            self.library_path.place(x + 16, 248, 448, 36)
+            self.library_path.draw()
+            ui.caption(x + 16, 326, 306, 14, ui.theme.subtle, "The file is read only. Imports are local.")
+            stamp(x + 336, 320, 128, "Browse file", True)
+            return
+        ui.caption(x + 16, 218, 448, 14, ui.theme.subtle, self.library_path.text)
+        start = self.layer_cursor // 5 * 5
+        count = len(self.external_items)
+        for k in range(start, min(start + 5, count)):
+            entry: ui.Layer = self.external_items[k]
+            y = 256 + (k - start) * 44
+            label = entry.display_name()
+            if entry.variant != "Default":
+                label = entry.variant + " / " + label
+            stamp(x + 16, y, 236, label, k == self.layer_cursor)
+        item: ui.Layer = self.external_items[self.layer_cursor]
+        if self.thumbnail_slot != self.layer_cursor:
+            sample: ui.Storyboard = ui.Storyboard()
+            art: ui.Artboard = sample.current()
+            art.width = item.width
+            art.height = item.height
+            origin: ui.Artboard = self.external.current()
+            art.tokens.decode(origin.tokens.encode())
+            self.thumbnail_slot = self.layer_cursor
+            if sample.import_component(self.external, self.layer_cursor, 1):
+                self.thumbnail = art
+            else:
+                self.thumbnail = ui.Artboard()
+        ui.panel(x + 268, 252, 356, 188, ui.theme.control)
+        if len(self.thumbnail.layers) > 0:
+            zoom = min(100, 33200 // item.width, 16400 // item.height)
+            self.thumbnail.draw_scaled(x + 446 - item.width * zoom // 200, 346 - item.height * zoom // 200, zoom)
+        else:
+            ui.label(x + 284, 330, 310, "Preview unavailable")
+        ui.caption(x + 268, 449, 356, 14, ui.theme.subtle, item.variant + "  /  " + str(item.width) + " x " + str(item.height) + "  /  " + str(len(self.thumbnail.layers)) + " layers")
+        if count > 5:
+            stamp(x + 16, 488, 72, "Prev", False)
+            stamp(x + 96, 488, 72, "Next", False)
+        ui.caption(x + 184, 494, 136, 14, ui.theme.subtle, str(self.layer_cursor + 1) + " of " + str(count))
+        stamp(x + 352, 488, 136, "Link to file", False)
+        stamp(x + 496, 488, 128, "Import copy", True)
+
+    def collect_libraries(self):
+        if not self.enabled or self.watch_source == self.source:
+            return
+        self.watch_source = self.source
+        names = self.flow.library_files()
+        request = ""
+        for filename in names:
+            if request != "":
+                request += "\n"
+            request += filename
+        if request != self.watch_request:
+            self.watch_names = names
+            self.watch_request = request
+            self.watch_cursor = 0
+            self.watch_alerts = 0
+            self.watch_states = []
+            for name in names:
+                self.watch_states.append("Checking")
+
+    def library_status(self, reply):
+        if reply == "":
+            return
+        states = reply.split("\n")
+        if len(states) != len(self.watch_names):
+            return
+        self.watch_alerts = 0
+        self.watch_states = states
+        for state in states:
+            if state != "Watching":
+                self.watch_alerts += 1
+
+    def watch_footer(self):
+        return 270 + min(5, len(self.watch_names)) * 42
+
+    def watch_event(self, event):
+        x = self.bar_x
+        count = len(self.watch_names)
+        footer = self.watch_footer()
+        if event == "Escape" or event.startswith("down ") and self.inside(event, x + 368, 174, 96, 32):
+            self.layer_mode = ""
+            self.notice = "Library list closed."
+            return ""
+        if event.startswith("down "):
+            start = self.watch_cursor // 5 * 5
+            if self.inside(event, x + 16, 252, 448, min(5, count - start) * 42):
+                self.watch_cursor = start + (int(event.split(" ")[2]) - 252) // 42
+            elif count > 5 and self.inside(event, x + 16, footer, 76, 32):
+                event = "PageUp"
+            elif count > 5 and self.inside(event, x + 100, footer, 76, 32):
+                event = "PageDown"
+            elif self.inside(event, x + 332, footer, 132, 32):
+                event = "Enter"
+        if event in ["Up", "BackTab"]:
+            self.watch_cursor = (self.watch_cursor + count - 1) % count
+        elif event in ["Down", "Tab"]:
+            self.watch_cursor = (self.watch_cursor + 1) % count
+        elif event == "PageUp":
+            self.watch_cursor = max(0, self.watch_cursor - 5)
+        elif event == "PageDown":
+            self.watch_cursor = min(count - 1, self.watch_cursor + 5)
+        elif event == "Enter":
+            self.refresh_file = self.watch_names[self.watch_cursor]
+            return "library.refresh"
+        return ""
+
+    def draw_watches(self):
+        x = self.bar_x
+        count = len(self.watch_names)
+        footer = self.watch_footer()
+        height = footer + 52 - 160
+        ui.panel(x + 4, 165, 480, height, 13686232)
+        ui.panel(x, 160, 480, height, ui.theme.paper)
+        outline(x, 160, 480, height, ui.theme.accent)
+        ui.caption(x + 16, 180, 330, 18, ui.theme.ink, "Linked libraries")
+        stamp(x + 368, 174, 96, "Close", False)
+        ui.caption(x + 16, 218, 448, 14, ui.theme.subtle, "File changes are detected automatically. Review before applying.")
+        start = self.watch_cursor // 5 * 5
+        for k in range(start, min(start + 5, count)):
+            y = 256 + (k - start) * 42
+            stamp(x + 16, y, 310, self.watch_names[k], k == self.watch_cursor)
+            color = ui.theme.accent
+            if self.watch_states[k] == "Watching":
+                color = ui.theme.subtle
+            ui.caption(x + 340, y + 6, 120, 15, color, self.watch_states[k])
+        if count > 5:
+            stamp(x + 16, footer, 76, "Prev", False)
+            stamp(x + 100, footer, 76, "Next", False)
+        ui.caption(x + 190, footer + 6, 128, 14, ui.theme.subtle, str(self.watch_cursor + 1) + " of " + str(count))
+        stamp(x + 332, footer, 132, "Review", True)
+
+    def review_refresh(self, source):
+        library: ui.Storyboard = ui.Storyboard()
+        if not library.restore(source):
+            self.notice = "The source is not a saved Designer document. Nothing changed."
+            return
+        self.external = library
+        self.refresh_tree = False
+        self.refresh_prune = False
+        if not self.plan_refresh(False, False):
+            if self.plan_refresh(True, False):
+                self.notice = "The library changed structure. Review moves and local copies before applying. Escape cancels."
+
+    def plan_refresh(self, structure, prune):
+        result, rows = self.flow.preview_reconcile(self.external, self.refresh_file, structure, prune)
+        if result == "":
+            self.notice = "Cannot preview that mode. Check missing links, locks, repeated layers and available space."
+            return False
+        self.refresh_tree = structure
+        self.refresh_prune = prune
+        self.refresh_result = result
+        self.refresh_rows = rows
+        self.layer_cursor = 0
+        self.layer_mode = "Refresh"
+        self.notice = "Space toggles structure. Enter applies the review across all artboards. Escape cancels."
+        if structure:
+            self.notice = "Delete toggles removal of missing layers. Overrides, local layers and destinations are protected."
+        return True
+
+    def refresh_event(self, event):
+        x = self.bar_x - 48
+        if event == "Escape" or event.startswith("down ") and self.inside(event, x + 464, 174, 96, 32):
+            self.layer_mode = ""
+            self.refresh_result = ""
+            self.notice = "Library refresh canceled."
+            return
+        if event == "Space" or event.startswith("down ") and self.inside(event, x + 352, 212, 208, 32):
+            self.plan_refresh(not self.refresh_tree, False)
+            return
+        if self.refresh_tree and (event == "Delete" or event.startswith("down ") and self.inside(event, x + 188, 456, 214, 32)):
+            self.plan_refresh(True, not self.refresh_prune)
+            return
+        if event in ["Up", "PageUp"] or event.startswith("down ") and self.inside(event, x + 16, 456, 76, 32):
+            self.layer_cursor = max(0, self.layer_cursor - 5)
+        if event in ["Down", "PageDown"] or event.startswith("down ") and self.inside(event, x + 100, 456, 76, 32):
+            if self.layer_cursor + 5 < len(self.refresh_rows):
+                self.layer_cursor += 5
+        if event == "Enter" or event.startswith("down ") and self.inside(event, x + 416, 456, 144, 32):
+            old = self.flow.source()
+            index = self.flow.index
+            selected_key = -1
+            if self.selected >= 0:
+                selected_node: ui.Layer = self.board.layers[self.selected]
+                selected_key = selected_node.key
+            if len(self.refresh_rows) > 0 and self.flow.restore(self.refresh_result):
+                self.flow.select(index)
+                self.board = self.flow.current()
+                for i in range(len(self.flow.pages)):
+                    updated: ui.Artboard = self.flow.pages[i]
+                    for j in range(len(updated.layers)):
+                        layer: ui.Layer = updated.layers[j]
+                        self.serial = max(self.serial, layer.key + 1)
+                self.remember(old, self.selected)
+                self.choose(self.board.lookup(selected_key))
+                self.notice = "Updated from " + self.refresh_file + ". Ctrl+Z undoes this refresh."
+            else:
+                self.notice = "No library changes applied."
+            self.layer_mode = ""
+            self.refresh_result = ""
+
+    def draw_refresh(self):
+        x = self.bar_x - 48
+        ui.panel(x + 4, 165, 576, 348, 13686232)
+        ui.panel(x, 160, 576, 348, ui.theme.paper)
+        outline(x, 160, 576, 348, ui.theme.accent)
+        ui.caption(x + 16, 180, 420, 18, ui.theme.ink, "Review library updates")
+        stamp(x + 464, 174, 96, "Cancel", False)
+        ui.caption(x + 16, 218, 324, 15, ui.theme.subtle, self.refresh_file + "  /  All artboards")
+        mode = "Properties only"
+        if self.refresh_tree:
+            mode = "Properties + structure"
+        stamp(x + 352, 212, 208, mode, self.refresh_tree)
+        count = len(self.refresh_rows)
+        if count == 0:
+            ui.label(x + 16, 272, 544, "No changes in this review.")
+        else:
+            ui.caption(x + 16, 250, 544, 14, ui.theme.accent, "Artboard  /  Layer     Changes")
+        for k in range(self.layer_cursor, min(count, self.layer_cursor + 5)):
+            y = 278 + (k - self.layer_cursor) * 32
+            if k % 2 == 0:
+                ui.panel(x + 16, y, 544, 30, ui.theme.control)
+            ui.caption(x + 22, y + 4, 528, 14, ui.theme.ink, self.refresh_rows[k])
+        if count > 5:
+            stamp(x + 16, 456, 76, "Prev", False)
+            stamp(x + 100, 456, 76, "Next", False)
+        if self.refresh_tree:
+            removal = "Keep missing layers"
+            if self.refresh_prune:
+                removal = "Remove missing layers"
+            stamp(x + 188, 456, 214, removal, self.refresh_prune)
+        else:
+            ui.caption(x + 192, 462, 216, 14, ui.theme.subtle, "Local overrides stay in place")
+        action = "Done"
+        if count > 0:
+            action = "Apply (" + str(count) + ")"
+        stamp(x + 416, 456, 144, action, True)
+
+    def plan_sync(self):
+        node: ui.Layer = self.board.layers[self.selected]
+        result, serial, copies, removed = self.flow.preview_structure(node.key, self.serial, self.sync_prune)
+        self.sync_source = result
+        self.sync_next = serial
+        self.sync_targets = copies
+        self.sync_removed = removed
+        self.layer_mode = "Sync"
+        self.notice = "Enter applies the preview. Space toggles removal. Escape goes back."
+        if result == "":
+            self.notice = "Cannot sync. Check panel sizes, layer limits and locked copies."
+        elif copies == 0:
+            self.notice = "Add another copy of this panel variant to sync its structure."
+        elif result == self.flow.source():
+            self.notice = "Linked copies already match this structure."
+
+    def sync_event(self, event):
+        node: ui.Layer = self.board.layers[self.selected]
+        x = self.bar_x
+        if event == "Escape" or event.startswith("down ") and self.inside(event, x + 16, 424, 100, 32):
+            self.sync_source = ""
+            self.open_overrides(node)
+            return
+        if event == "Space" or event.startswith("down ") and self.inside(event, x + 16, 316, 448, 32):
+            self.sync_prune = not self.sync_prune
+            self.plan_sync()
+            return
+        if event == "Enter" or event.startswith("down ") and self.inside(event, x + 340, 424, 124, 32):
+            old = self.flow.source()
+            if self.sync_source == "" or self.sync_source == old:
+                return
+            page_index = self.flow.index
+            selected = self.selected
+            key = node.key
+            if not self.flow.restore(self.sync_source):
+                self.notice = "Could not load the preview. Nothing changed."
+                return
+            self.flow.select(page_index)
+            self.board = self.flow.current()
+            self.serial = self.sync_next
+            self.layer_mode = ""
+            self.sync_source = ""
+            self.remember(old, selected)
+            self.choose(self.board.lookup(key))
+            self.notice = "Panel structure synced. Ctrl+Z undoes the entire change."
+
+    def draw_sync(self):
+        node: ui.Layer = self.board.layers[self.selected]
+        x = self.bar_x
+        ui.panel(x + 4, 165, 480, 316, 13686232)
+        ui.panel(x, 160, 480, 316, ui.theme.paper)
+        outline(x, 160, 480, 316, ui.theme.accent)
+        ui.caption(x + 16, 178, 448, 18, ui.theme.ink, "Sync panel structure")
+        ui.caption(x + 16, 212, 448, 15, ui.theme.subtle, node.display_name() + "  /  " + node.variant)
+        captions = ["Linked copies", "Layers added", "Layers removed"]
+        counts = [self.sync_targets, self.sync_next - self.serial, self.sync_removed]
+        for k in range(3):
+            left = x + 16 + k * 150
+            ui.caption(left, 248, 146, 14, ui.theme.subtle, captions[k])
+            ui.caption(left, 272, 146, 21, ui.theme.ink, str(counts[k]))
+        title = "Keep unmatched layers"
+        if self.sync_prune:
+            title = "Remove unmatched linked layers"
+        stamp(x + 16, 316, 448, title, self.sync_prune)
+        ui.caption(x + 16, 360, 448, 14, ui.theme.ink, "Linked children follow this panel's layer order.")
+        ui.caption(x + 16, 383, 448, 14, ui.theme.subtle, "Local layers, overrides and button destinations are kept.")
+        stamp(x + 16, 424, 100, "Back", False)
+        ready = self.sync_source != "" and self.sync_source != self.source
+        action = "Apply sync"
+        if not ready:
+            action = "No changes"
+        stamp(x + 340, 424, 124, action, ready)
+
+    def override_event(self, event):
+        node: ui.Layer = self.board.layers[self.selected]
+        fields = node.link_fields()
+        r = self.side
+        if node.kind == "Panel" and (event == "Left" or event.startswith("down ") and self.inside(event, r, 274, 192, 32)):
+            if self.override_mask != node.overrides:
+                self.notice = "Apply or cancel property changes before syncing."
+                return
+            self.sync_prune = False
+            self.plan_sync()
+            return
+        if event == "Right" or event.startswith("down ") and self.inside(event, r, 318, 192, 32):
+            if self.override_mask != node.overrides:
+                self.notice = "Apply or cancel your property changes before switching variants."
+                return
+            self.layer_mode = "Variants"
+            self.layer_query = ui.TextBox(node.variant, False)
+            self.layer_query.focused = True
+            self.layer_query.update("Ctrl+A")
+            names = self.flow.variants(node)
+            for i in range(len(names)):
+                if names[i] == node.variant:
+                    self.layer_cursor = i
+            self.notice = "Choose a variant or type a new name. Enter applies. Escape returns to overrides."
+            if node.kind == "Panel":
+                self.notice = "Switch matching linked layers together. Local properties and button destinations stay here."
+            return
+        if event == "Escape" or event.startswith("down ") and self.inside(event, r, 414, 90, 32):
+            self.layer_mode = ""
+            self.notice = "Component settings unchanged."
+            return
+        if event in ["Up", "Down", "Tab", "BackTab"]:
+            step = 1
+            if event in ["Up", "BackTab"]:
+                step = -1
+            self.layer_cursor = (self.layer_cursor + step + len(fields)) % len(fields)
+            return
+        if event.startswith("down "):
+            if self.inside(event, r, 186, 192, len(fields) * 42):
+                self.layer_cursor = (int(event.split(" ")[2]) - 186) // 42
+                event = "Space"
+            elif self.inside(event, r, 363, 92, 32):
+                event = "Home"
+            elif self.inside(event, r + 98, 363, 94, 32):
+                old = self.flow.source()
+                self.flow.share(node)
+                self.layer_mode = ""
+                self.remember(old, self.selected)
+                self.choose(self.selected)
+                self.notice = "Detached this instance. Its current appearance is preserved."
+                return
+            elif self.inside(event, r + 98, 414, 94, 32):
+                event = "Enter"
+        if event == "Space":
+            bit = fields[self.layer_cursor]
+            if self.override_mask // bit % 2 == 0:
+                self.override_mask += bit
+            else:
+                self.override_mask -= bit
+        elif event == "Home":
+            self.override_mask = 0
+        elif event == "Enter":
+            before = self.flow.source()
+            if not self.flow.set_overrides(node, self.override_mask):
+                self.notice = "Keep one shared copy of each property and check that restored content fits."
+                return
+            self.layer_mode = ""
+            self.remember(before, self.selected)
+            self.choose(self.selected)
+            self.notice = "Component settings applied. Ctrl+Z restores the previous settings."
+
+    def draw_overrides(self):
+        node: ui.Layer = self.board.layers[self.selected]
+        r = self.side
+        ui.panel(r - 10, 106, 218, 344, ui.theme.paper)
+        ui.caption(r, 116, 192, 16, ui.theme.ink, "Instance overrides")
+        if node.origin_id > 0:
+            stamp(r, 146, 192, "Refresh   Ctrl+Enter", False)
+        else:
+            ui.caption(r, 148, 192, 14, ui.theme.subtle, node.display_name())
+        fields = node.link_fields()
+        for k in range(len(fields)):
+            bit = fields[k]
+            title = "Text"
+            if bit == 2:
+                title = "Color"
+            elif bit == 4:
+                title = "Typography"
+            elif bit == 8:
+                title = "Value"
+            y = 186 + k * 42
+            local = self.override_mask // bit % 2 == 1
+            state = "Shared"
+            if local:
+                state = "Local"
+            ui.label(r + 4, y + 4, 102, title)
+            stamp(r + 110, y, 80, state, local)
+            if k == self.layer_cursor:
+                outline(r - 2, y - 3, 196, 38, ui.theme.accent)
+        if node.kind == "Panel":
+            stamp(r, 274, 192, "Sync structure", False)
+        stamp(r, 318, 192, "Variant: " + node.variant, False)
+        stamp(r, 363, 92, "Reset all", False)
+        stamp(r + 98, 363, 94, "Detach", False)
+        stamp(r, 414, 90, "Cancel", False)
+        stamp(r + 98, 414, 94, "Apply", True)
+
+    def open_overlap(self, mx, my):
+        hits = self.board.layers_at(mx, my, True)
+        if len(hits) == 0:
+            self.notice = "No editable layers here."
+            return
+        self.overlap = hits
+        self.pick_x = mx - self.board.left
+        self.pick_y = my - self.board.top
+        self.layer_cursor = 0
+        for k in range(len(hits)):
+            if hits[k] == self.selected:
+                self.layer_cursor = k
+        self.layer_mode = "Pick layer"
+        self.notice = "Up and Down inspect layers under the point. Enter selects. Escape cancels."
+
+    def overlap_event(self, event):
+        last = len(self.overlap) - 1
+        activate = event == "Enter"
+        if event in ["Escape", "blur"]:
+            self.layer_mode = ""
+            self.notice = "Selection unchanged."
+            return
+        if event in ["Up", "WheelUp", "BackTab"]:
+            self.layer_cursor = max(0, self.layer_cursor - 1)
+        elif event in ["Down", "WheelDown", "Tab"]:
+            self.layer_cursor = min(last, self.layer_cursor + 1)
+        elif event == "Home":
+            self.layer_cursor = 0
+        elif event == "End":
+            self.layer_cursor = last
+        elif event.startswith("down "):
+            if self.inside(event, self.side, 166, 192, 246):
+                row = (int(event.split(" ")[2]) - 166) // 41
+                slot = max(0, self.layer_cursor - 5) + row
+                if slot <= last:
+                    self.layer_cursor = slot
+                    activate = True
+                else:
+                    return
+            elif self.inside(event, self.side + 100, 418, 92, 32):
+                activate = True
+            else:
+                self.layer_mode = ""
+                self.notice = "Selection unchanged."
+                return
+        if activate:
+            self.layer_mode = ""
+            self.choose(self.overlap[self.layer_cursor])
+            self.notice = "Selected from overlapping layers. Right-click another point to inspect it."
+
+    def draw_overlap(self, left, top):
+        r = self.side
+        ui.panel(r - 10, 106, 218, 346, ui.theme.paper)
+        ui.caption(r, 118, 192, 16, ui.theme.ink, "Layers at point")
+        count = len(self.overlap)
+        ui.caption(r, 143, 192, 14, ui.theme.subtle, f"Front to back    {self.layer_cursor + 1} / {count}")
+        first = max(0, self.layer_cursor - 5)
+        for k in range(first, min(first + 6, count)):
+            item: ui.Layer = self.board.layers[self.overlap[k]]
+            y = 166 + (k - first) * 41
+            ink = ui.theme.subtle
+            if k == self.layer_cursor:
+                ui.panel(r, y, 192, 40, 14153452)
+                ink = ui.theme.accent
+                outline(left + self.screen(item.x) - 2, top + self.screen(item.y) - 2, self.screen(item.width) + 4, self.screen(item.height) + 4, ink)
+            ui.caption(r + 6, y + 1, 178, 15, ui.theme.ink, item.display_name())
+            ui.caption(r + 6, y + 20, 178, 13, ink, f"{item.kind} #{item.key}    {item.width} x {item.height}")
+        stamp(r, 418, 92, "Cancel", False)
+        stamp(r + 100, 418, 92, "Select", True)
+        x = left + self.screen(self.pick_x)
+        y = top + self.screen(self.pick_y)
+        ui.panel(x - 5, y - 5, 11, 11, ui.theme.paper)
+        ui.panel(x - 3, y - 3, 7, 7, ui.theme.accent)
+
+    def layer_dialog(self, index):
+        self.layer_target = index
+        self.rename_error = ""
+        self.layer_cursor = 0
+        self.layer_mode = "Find layer"
+        text = ""
+        if index >= 0:
+            node: ui.Layer = self.board.layers[index]
+            text = node.display_name()
+            self.layer_mode = "Rename layer"
+            if len(self.selection.indices) > 1:
+                self.layer_mode = "Rename " + str(len(self.selection.indices)) + " layers"
+                text = "{type} ##"
+        self.filter.focused = False
+        self.title.focused = False
+        self.layer_query = ui.TextBox(text, False)
+        self.layer_query.focused = True
+        self.layer_query.update("Ctrl+A")
+
+    def layer_flag(self, index, lock):
+        old = self.flow.source()
+        item: ui.Layer = self.board.layers[index]
+        if lock:
+            item.locked = not item.locked
+        else:
+            item.hidden = not item.hidden
+        self.remember(old, self.selected)
+        self.choose(index)
+        self.notice = "Hidden layers stay in layout. Locks affect editing only."
+
+    def layer_matches(self):
+        matches: list[tuple[int, int]] = []
+        for offset in range(len(self.flow.pages)):
+            page_id = (self.flow.index + offset) % len(self.flow.pages)
+            page: ui.Artboard = self.flow.pages[page_id]
+            for idx in page.find_layers(self.layer_query.text):
+                matches.append((page_id, idx))
+        return matches
+
+    def layer_event(self, event):
+        x = self.bar_x
+        if event == "Escape" or event.startswith("down ") and self.inside(event, x + 384, 174, 80, 32):
+            self.layer_mode = ""
+            return
+        if self.layer_target >= 0 and len(self.selection.indices) > 1:
+            count = len(self.selection.indices)
+            if event in ["WheelDown", "WheelUp", "Up", "Down"]:
+                step = 1
+                if event in ["WheelUp", "Up"]:
+                    step = -1
+                self.layer_cursor = max(0, min(count - 5, self.layer_cursor + step))
+                return
+            if event == "Enter" or event.startswith("down ") and self.inside(event, x + 352, 526, 112, 32):
+                old = self.flow.source()
+                if not self.selection.rename_layers(self.board, self.layer_query.text):
+                    self.rename_error = "Check names and locks. Limit 64 characters."
+                    return
+                self.remember(old, self.selected)
+                self.layer_mode = ""
+                self.notice = str(count) + " layers renamed. Ctrl+Z undoes the batch."
+                return
+        elif self.layer_target >= 0:
+            if event == "Enter" or event.startswith("down ") and self.inside(event, x + 352, 278, 112, 32):
+                old = self.flow.source()
+                item: ui.Layer = self.board.layers[self.layer_target]
+                item.name = self.layer_query.text.strip()[:64].replace("\t", " ").replace("\r", " ").replace("\n", " ")
+                self.remember(old, self.selected)
+                self.layer_mode = ""
+                return
+        else:
+            results = self.layer_matches()
+            if event in ["Up", "Down", "WheelUp", "WheelDown"]:
+                delta = 1
+                if event in ["Up", "WheelUp"]:
+                    delta = -1
+                self.layer_cursor = max(0, min(len(results) - 1, self.layer_cursor + delta))
+                return
+            activate = event == "Enter"
+            if event.startswith("down ") and self.inside(event, x + 16, 272, 448, 288):
+                parts = event.split(" ")
+                row = max(0, self.layer_cursor - 7) + (int(parts[2]) - 272) // 36
+                if row >= len(results):
+                    return
+                self.layer_cursor = row
+                activate = True
+            if activate and self.layer_cursor < len(results):
+                page_id, index = results[self.layer_cursor]
+                self.layer_mode = ""
+                if page_id != self.flow.index:
+                    self.switch_page(page_id)
+                self.choose(index)
+                self.scroll = max(0, self.reveal_row(index) - 1)
+                if self.selected < 0:
+                    self.notice = "Layer is hidden or locked. Check the layer and its parent panels."
+                return
+        previous = self.layer_query.text
+        self.layer_query.update(event)
+        if previous != self.layer_query.text:
+            self.rename_error = ""
+            self.layer_cursor = 0
+
+    def draw_layer_dialog(self):
+        x = self.bar_x
+        height = 420
+        if self.layer_target >= 0 and len(self.selection.indices) == 1:
+            height = 170
+        ui.panel(x + 4, 165, 480, height, 13686232)
+        ui.panel(x, 160, 480, height, ui.theme.paper)
+        outline(x, 160, 480, height, ui.theme.accent)
+        ui.caption(x + 16, 181, 320, 17, ui.theme.ink, self.layer_mode)
+        stamp(x + 384, 174, 80, "Cancel", False)
+        self.layer_query.place(x + 16, 220, 448, 36)
+        self.layer_query.draw()
+        if self.layer_target >= 0 and len(self.selection.indices) > 1:
+            names = self.selection.name_preview(self.board, self.layer_query.text)
+            ui.caption(x + 16, 268, 448, 14, ui.theme.subtle, "{name}  Current name     {type}  Widget     #  1     ##  01")
+            first_row = self.layer_cursor
+            last_row = min(len(names), first_row + 5)
+            ui.caption(x + 16, 302, 208, 14, ui.theme.accent, "CURRENT")
+            ui.caption(x + 244, 302, 218, 14, ui.theme.accent, "NEW NAME")
+            for row in range(first_row, last_row):
+                index, proposed = names[row]
+                item: ui.Layer = self.board.layers[index]
+                top = 330 + (row - first_row) * 36
+                if row % 2 == 0:
+                    ui.panel(x + 16, top, 448, 34, 14153452)
+                ui.caption(x + 22, top + 6, 202, 15, ui.theme.subtle, item.display_name())
+                if proposed == "":
+                    proposed = item.title
+                    if proposed == "":
+                        proposed = item.kind
+                ui.caption(x + 244, top + 6, 214, 15, ui.theme.ink, proposed)
+            hint = "Clear to restore widget names."
+            if len(names) > 5:
+                hint = f"{first_row + 1}–{last_row} of {len(names)}    Scroll to review"
+            if self.rename_error != "":
+                hint = self.rename_error
+            ui.caption(x + 16, 532, 330, 14, ui.theme.subtle, hint)
+            stamp(x + 352, 526, 112, "Apply all", True)
+        elif self.layer_target >= 0:
+            ui.caption(x + 16, 284, 324, 14, ui.theme.subtle, "Layer name only. Clear to use the widget text.")
+            stamp(x + 352, 278, 112, "Apply", True)
+        else:
+            matches = self.layer_matches()
+            if len(matches) == 0:
+                ui.label(x + 20, 282, 430, "No layers match this name, type or text.")
+            first = max(0, self.layer_cursor - 7)
+            for k in range(first, min(len(matches), first + 8)):
+                page_id, idx = matches[k]
+                page: ui.Artboard = self.flow.pages[page_id]
+                node: ui.Layer = page.layers[idx]
+                y = 272 + (k - first) * 36
+                if k == self.layer_cursor:
+                    ui.panel(x + 16, y, 448, 34, 14153452)
+                ui.caption(x + 24, y + 6, 94, 14, ui.theme.accent, str(page_id + 1) + " / " + node.kind)
+                ui.caption(x + 120, y + 6, 252, 14, ui.theme.ink, node.display_name())
+                state = "#" + str(node.key)
+                if not page.available(idx, False):
+                    state = "Hidden"
+                elif not page.available(idx, True):
+                    state = "Locked"
+                ui.caption(x + 384, y + 6, 72, 14, ui.theme.subtle, state)
+
+    def open_text_editor(self):
+        if len(self.selection.indices) != 1 or self.selected < 0:
+            return
+        item: ui.Layer = self.board.layers[self.selected]
+        if item.kind not in ["Heading", "Label"]:
+            return
+        self.copy_open = True
+        self.copy_error = ""
+        self.copy_field = ui.TextBox(item.title, True)
+        self.copy_field.soft_wrap = True
+        self.copy_field.focused = True
+        self.copy_field.update("Ctrl+End")
+        self.title.focused = False
+        self.filter.focused = False
+
+    def text_editor_event(self, event):
+        x = self.bar_x - 54
+        if event.startswith("down "):
+            if self.inside(event, x + 468, 498, 98, 34):
+                event = "Ctrl+Enter"
+            elif self.inside(event, x + 362, 498, 98, 34):
+                event = "Escape"
+        if event == "Escape":
+            self.copy_open = False
+            return
+        if event == "Ctrl+Enter":
+            text = self.copy_field.text.replace("\t", " ")
+            if len(text) > 1024:
+                self.copy_error = "Maximum 1024 characters"
+                return
+            item: ui.Layer = self.board.layers[self.selected]
+            if item.title == text:
+                self.copy_open = False
+                return
+            old = self.flow.source()
+            page_index = self.flow.index
+            needed = len(ui.wrap_text(text, item.width, item.font_size, item.face))
+            if needed > 32:
+                self.copy_error = "More than 32 lines. Widen the text layer."
+                return
+            item.title = text
+            if not item.auto_height:
+                item.paragraph(max(needed, item.line_count), item.line_extra)
+            self.flow.propagate(item)
+            if not self.layout_text():
+                self.flow.restore(old)
+                self.flow.select(page_index)
+                self.board = self.flow.current()
+                self.copy_error = "Text exceeds the frame. Shorten it or resize."
+                return
+            self.remember(old, self.selected)
+            self.choose(self.selected)
+            self.copy_open = False
+            self.notice = "Text updated. Ctrl+Z undoes the edit."
+            return
+        self.copy_error = ""
+        self.copy_field.update(event)
+        self.copy_field.focused = True
+
+    def draw_text_editor(self):
+        x = self.bar_x - 54
+        item: ui.Layer = self.board.layers[self.selected]
+        ui.panel(x + 4, 171, 588, 388, 13686232)
+        ui.panel(x, 166, 588, 388, ui.theme.paper)
+        outline(x, 166, 588, 388, ui.theme.accent)
+        ui.caption(x + 22, 184, 240, 20, ui.theme.ink, "Edit text")
+        ui.caption(x + 390, 185, 176, 14, ui.theme.subtle, str(len(self.copy_field.text)) + " / 1024 characters")
+        self.copy_field.place(x + 22, 226, 544, 146)
+        self.copy_field.draw()
+        ui.panel(x + 22, 384, 544, 98, ui.theme.canvas)
+        text = self.copy_field.text[:1024].replace("\t", " ")
+        lines = ui.wrap_text(text, item.width, item.font_size, item.face)
+        width = min(520, item.width)
+        for row in range(min(len(lines), max(1, 90 // item.line_height()))):
+            ui.styled_text(x + (588 - width) // 2, 388 + row * item.line_height(), width, item.font_size, ui.theme.ink, lines[row], item.face, item.align)
+        if self.copy_error != "":
+            ui.caption(x + 22, 505, 334, 14, 11678252, self.copy_error)
+        else:
+            ui.caption(x + 22, 505, 334, 14, ui.theme.subtle, str(len(lines)) + " lines     Ctrl+Enter to apply")
+        stamp(x + 362, 498, 98, "Cancel", False)
+        stamp(x + 468, 498, 98, "Apply", True)
+
+    def open_type(self):
+        for idx in self.selection.indices:
+            item: ui.Layer = self.board.layers[idx]
+            if item.kind in ["Heading", "Label"]:
+                self.type_open = True
+                self.type_size = item.font_size
+                self.type_face = item.face
+                self.type_align = item.align
+                self.type_lines = item.line_count
+                self.type_extra = item.line_extra
+                self.type_auto = item.auto_height
+                self.type_fit = False
+                self.type_digits = ""
+                self.type_error = ""
+                self.filter.focused = False
+                self.title.focused = False
+                return
+        self.notice = "Select a heading or label to edit typography."
+
+    def type_event(self, event):
+        x = self.bar_x - 20
+        if event.startswith("down "):
+            parts = event.split(" ")
+            mx = int(parts[1]) - x
+            my = int(parts[2])
+            if ui.contains(178, 198, 152, 32, mx, my):
+                event = "Ctrl+H"
+            elif ui.contains(22, 356, 476, 32, mx, my):
+                if 76 <= mx and mx < 116:
+                    event = "PageDown"
+                elif 158 <= mx and mx < 198:
+                    event = "PageUp"
+                elif 210 <= mx and mx < 292:
+                    event = "End"
+                elif 376 <= mx and mx < 416:
+                    event = "Ctrl+Down"
+                elif mx >= 458:
+                    event = "Ctrl+Up"
+            elif ui.contains(410, 548, 88, 32, mx, my):
+                event = "Enter"
+            elif ui.contains(310, 548, 92, 32, mx, my):
+                event = "Escape"
+            elif ui.contains(22, 260, 312, 34, mx, my):
+                event = ["Ctrl+M", "Ctrl+B", "Ctrl+I"][min(2, (mx - 22) // 104)]
+            elif ui.contains(22, 308, 312, 34, mx, my):
+                self.type_align = min(2, (mx - 22) // 104)
+            elif ui.contains(354, 260, 40, 34, mx, my):
+                event = "Down"
+            elif ui.contains(458, 260, 40, 34, mx, my):
+                event = "Up"
+            elif ui.contains(354, 308, 144, 34, mx, my):
+                event = "Home"
+        if event == "Ctrl+H":
+            self.type_auto = not self.type_auto
+            self.type_fit = False
+            self.type_digits = ""
+            self.type_error = ""
+            return
+        if event in ["PageUp", "PageDown", "Ctrl+Up", "Ctrl+Down", "End"]:
+            self.type_error = ""
+            self.type_digits = ""
+            if event == "End":
+                self.type_fit = not self.type_fit
+                self.type_auto = False
+            elif event in ["PageUp", "PageDown"]:
+                self.type_auto = False
+                self.type_fit = False
+                if event == "PageUp":
+                    self.type_lines = min(32, self.type_lines + 1)
+                else:
+                    self.type_lines = max(1, self.type_lines - 1)
+            elif event == "Ctrl+Up":
+                self.type_extra = min(32, self.type_extra + 1)
+            else:
+                self.type_extra = max(0, self.type_extra - 1)
+            return
+        if event == "Escape":
+            self.type_open = False
+            return
+        if event == "Enter":
+            if self.type_size < 8 or self.type_size > 64:
+                self.type_error = "Choose a size from 8 to 64 px."
+                return
+            old = self.flow.source()
+            page_index = self.flow.index
+            for idx in self.selection.indices:
+                item: ui.Layer = self.board.layers[idx]
+                if item.kind in ["Heading", "Label"]:
+                    previous_height = item.height
+                    item.typography(self.type_size, self.type_face, self.type_align)
+                    count = self.type_lines
+                    if self.type_fit:
+                        count = len(ui.wrap_text(item.title, item.width, item.font_size, item.face))
+                        if count > 32:
+                            self.flow.restore(old)
+                            self.flow.select(page_index)
+                            self.board = self.flow.current()
+                            self.type_error = "More than 32 lines. Increase width or reduce size."
+                            return
+                    item.paragraph(count, self.type_extra)
+                    item.auto_height = self.type_auto
+                    if item.auto_height:
+                        item.height = previous_height
+                    self.flow.propagate(item)
+            for j in range(len(self.flow.pages)):
+                page: ui.Artboard = self.flow.pages[j]
+                if not page.reflow(-1, page.width, page.height):
+                    self.flow.restore(old)
+                    self.flow.select(page_index)
+                    self.board = self.flow.current()
+                    self.type_error = "Text exceeds a frame. Reduce the size or enlarge the frame."
+                    return
+            self.remember(old, self.selected)
+            self.type_open = False
+            self.notice = "Typography applied. Ctrl+Z restores the previous styles."
+            return
+        if event.startswith("text:") and len(event) == 6 and event[5] in "0123456789":
+            if len(self.type_digits) >= 2:
+                self.type_digits = ""
+            self.type_digits += event[5]
+            self.type_size = int(self.type_digits)
+            self.type_error = ""
+            return
+        if event in ["Left", "Right", "Up", "Down", "Ctrl+B", "Ctrl+I", "Ctrl+M", "Home"]:
+            self.type_digits = ""
+            self.type_error = ""
+            if event == "Home":
+                self.open_type()
+            elif event == "Left":
+                self.type_align = (self.type_align + 2) % 3
+            elif event == "Right":
+                self.type_align = (self.type_align + 1) % 3
+            elif event == "Up":
+                self.type_size = min(64, max(8, self.type_size + 1))
+            elif event == "Down":
+                self.type_size = max(8, min(64, self.type_size - 1))
+            else:
+                flag = 1
+                if event == "Ctrl+B":
+                    flag = 2
+                if event == "Ctrl+I":
+                    flag = 4
+                if self.type_face // flag % 2 == 1:
+                    self.type_face -= flag
+                else:
+                    self.type_face += flag
+
+    def draw_type(self):
+        x = self.bar_x - 20
+        ui.panel(x + 4, 193, 520, 414, 13686232)
+        ui.panel(x, 188, 520, 414, ui.theme.paper)
+        outline(x, 188, 520, 414, ui.theme.accent)
+        ui.caption(x + 22, 205, 150, 20, ui.theme.ink, "Typography")
+        stamp(x + 178, 198, 152, "Auto height", self.type_auto)
+        ui.caption(x + 354, 211, 144, 14, ui.theme.subtle, "SIZE IN PIXELS")
+        faces = ["Mono", "Bold", "Italic"]
+        places = ["Left", "Center", "Right"]
+        bit = 1
+        for i in range(3):
+            stamp(x + 22 + i * 104, 260, 98, faces[i], self.type_face // bit % 2 == 1)
+            stamp(x + 22 + i * 104, 308, 98, places[i], self.type_align == i)
+            bit *= 2
+        stamp(x + 354, 260, 40, "-", False)
+        ui.caption(x + 410, 266, 48, 17, ui.theme.ink, str(self.type_size))
+        stamp(x + 458, 260, 40, "+", False)
+        stamp(x + 354, 308, 144, "Reset", False)
+        ui.caption(x + 22, 362, 54, 15, ui.theme.subtle, "Lines")
+        stamp(x + 76, 356, 40, "-", False)
+        stamp(x + 158, 356, 40, "+", False)
+        stamp(x + 210, 356, 82, "Fit text", self.type_fit)
+        ui.caption(x + 308, 362, 66, 15, ui.theme.subtle, "Gap px")
+        stamp(x + 376, 356, 40, "-", False)
+        ui.caption(x + 426, 362, 32, 16, ui.theme.ink, str(self.type_extra))
+        stamp(x + 458, 356, 40, "+", False)
+        ui.panel(x + 22, 404, 476, 130, ui.theme.canvas)
+        for idx in self.selection.indices:
+            item: ui.Layer = self.board.layers[idx]
+            if item.kind in ["Heading", "Label"]:
+                size = min(64, max(8, self.type_size))
+                wrapped = ui.wrap_text(item.title, item.width, size, self.type_face)
+                count = self.type_lines
+                if self.type_fit or self.type_auto:
+                    count = len(wrapped)
+                ui.caption(x + 126, 362, 32, 16, ui.theme.ink, str(count))
+                if count == 1:
+                    wrapped = [item.title.split("\n")[0]]
+                step = size + max(8, (size * 3 + 7) // 8) + self.type_extra
+                visible = min(count, len(wrapped), max(1, 120 // step))
+                width = min(item.width, 452)
+                for row in range(visible):
+                    ui.styled_text(x + (520 - width) // 2, 468 - visible * step // 2 + row * step, width, size, ui.theme.ink, wrapped[row], self.type_face, self.type_align)
+                break
+        stamp(x + 310, 548, 92, "Cancel", False)
+        stamp(x + 410, 548, 88, "Apply", True)
+        if self.type_error != "":
+            ui.caption(x + 22, 231, 476, 14, 11678252, self.type_error)
+        ui.caption(x + 22, 554, 280, 14, ui.theme.subtle, "PgUp / PgDn   Lines     End   Fit text")
+
+    def token_select(self, index):
+        self.token_index = index
+        self.token_first = max(0, min(self.token_first, index), index - 6)
+        colors: ui.ColorTokens = self.palette
+        values = [colors.names[index], ui.rgb_hex(colors.light_ink[index]), ui.rgb_hex(colors.light_fill[index]), ui.rgb_hex(colors.dark_ink[index]), ui.rgb_hex(colors.dark_fill[index])]
+        self.token_fields = []
+        for value in values:
+            self.token_fields.append(ui.TextBox(value, False))
+        self.token_focus(0)
+        self.token_error = ""
+
+    def token_focus(self, index):
+        self.token_active = index
+        for i in range(len(self.token_fields)):
+            field: ui.TextBox = self.token_fields[i]
+            field.focused = i == index
+            if field.focused:
+                field.update("Ctrl+A")
+
+    def token_commit(self):
+        values: list[str] = []
+        for i in range(len(self.token_fields)):
+            field: ui.TextBox = self.token_fields[i]
+            values.append(field.text)
+        try:
+            self.palette.define(self.token_index, values[0], values[1], values[2], values[3], values[4])
+            self.token_error = ""
+            return True
+        except ValueError as error:
+            self.token_error = str(error)
+            return False
+
+    def open_colors(self):
+        self.palette = ui.ColorTokens()
+        self.palette.decode(self.board.tokens.encode())
+        self.token_mapping = []
+        for slot in range(len(self.palette.names)):
+            self.token_mapping.append(slot)
+        self.replacement = -1
+        self.colors_open = True
+        self.filter.focused = False
+        self.title.focused = False
+        self.token_first = 0
+        index = 1
+        if self.selected >= 0:
+            current: ui.Layer = self.board.layers[self.selected]
+            index = current.tone
+        self.token_select(index)
+
+    def color_event(self, event):
+        x = self.bar_x - 120
+        if event == "Escape" or event.startswith("down ") and self.inside(event, x + 622, 140, 80, 32):
+            self.colors_open = False
+            return
+        if event == "Tab" or event == "BackTab":
+            step = 1
+            if event == "BackTab":
+                step = 4
+            self.token_focus((self.token_active + step) % 5)
+            return
+        if event.startswith("WheelUp") or event.startswith("WheelDown"):
+            delta = 1
+            if event.startswith("WheelUp"):
+                delta = -1
+            self.token_first = max(0, min(len(self.palette.names) - 7, self.token_first + delta))
+            return
+        if self.token_index >= 4 and (event == "Ctrl+D" or event.startswith("down ") and self.inside(event, x + 264, 552, 144, 34)):
+            if self.replacement >= 0:
+                self.replacement = -1
+            else:
+                self.replacement = 1
+                self.token_first = 0
+            return
+        if self.replacement >= 0:
+            if event in ["Up", "Down"]:
+                step = 1
+                if event == "Up":
+                    step = -1
+                self.replacement = (self.replacement + step + len(self.palette.names)) % len(self.palette.names)
+                if self.replacement == self.token_index:
+                    self.replacement = (self.replacement + step + len(self.palette.names)) % len(self.palette.names)
+                self.token_first = max(0, min(self.token_first, self.replacement), self.replacement - 6)
+            if event.startswith("down ") and self.inside(event, x + 18, 198, 208, 308):
+                slot = self.token_first + (int(event.split(" ")[2]) - 198) // 44
+                if slot != self.token_index and slot < len(self.palette.names):
+                    self.replacement = slot
+            if event == "Enter" or event.startswith("down ") and self.inside(event, x + 590, 552, 112, 34):
+                new_index = self.palette.remove_slot(self.token_index, self.replacement, self.token_mapping)
+                self.replacement = -1
+                self.token_first = min(self.token_first, max(0, len(self.palette.names) - 7))
+                self.token_select(new_index)
+            return
+        if event.startswith("down "):
+            parts = event.split(" ")
+            mx = int(parts[1]) - x
+            my = int(parts[2])
+            if ui.contains(18, 198, 208, 308, mx, my):
+                slot = self.token_first + (my - 198) // 44
+                if slot < len(self.palette.names) and self.token_commit():
+                    self.token_select(slot)
+                return
+            if ui.contains(18, 520, 208, 32, mx, my):
+                event = "Ctrl+N"
+            elif ui.contains(430, 140, 174, 32, mx, my):
+                self.palette.dark = mx >= 516
+                return
+            elif ui.contains(590, 552, 112, 34, mx, my):
+                event = "Enter"
+            elif self.selected >= 0 and ui.contains(430, 552, 152, 34, mx, my):
+                event = "Ctrl+Enter"
+            else:
+                for index in range(len(self.token_fields)):
+                    box: ui.TextBox = self.token_fields[index]
+                    if ui.contains(box.x, box.y, box.width, box.height, mx + x, my):
+                        self.token_focus(index)
+                        return
+                return
+        if event == "Ctrl+N" and self.token_commit():
+            n = len(self.palette.names)
+            if n >= 32:
+                self.token_error = "Up to 32 color tokens"
+                return
+            label = "Color " + str(n + 1)
+            number = n + 1
+            used: list[str] = []
+            for entry in self.palette.names:
+                used.append(entry.lower())
+            while label.lower() in used:
+                number += 1
+                label = "Color " + str(number)
+            self.palette.define(n, label, "7944A4", "F1E3FC", "DDB4FF", "41245D")
+            self.token_select(n)
+            return
+        if event in ["Enter", "Ctrl+Enter"]:
+            if self.token_commit():
+                old = self.flow.source()
+                self.flow.remap_colors(self.palette.encode(), self.token_mapping)
+                if event == "Ctrl+Enter":
+                    for idx in self.selection.indices:
+                        item: ui.Layer = self.board.layers[idx]
+                        item.tone = self.token_index
+                        self.flow.propagate(item)
+                self.remember(old, self.selected)
+                self.colors_open = False
+                self.notice = "Document colors updated. Ctrl+Z undoes this edit."
+            return
+        active: ui.TextBox = self.token_fields[self.token_active]
+        active.update(event)
+        if event.startswith("text:") or event in ["Backspace", "Delete", "Ctrl+V", "Ctrl+Z"]:
+            self.token_commit()
+
+    def draw_colors(self):
+        x = self.bar_x - 120
+        colors: ui.ColorTokens = self.palette
+        slot = self.token_index
+        ui.panel(x + 4, 129, 720, 484, 13686232)
+        ui.panel(x, 124, 720, 484, ui.theme.paper)
+        outline(x, 124, 720, 484, ui.theme.accent)
+        ui.caption(x + 18, 144, 380, 19, ui.theme.ink, "Color tokens   /   " + str(len(colors.names)))
+        stamp(x + 430, 140, 82, "Light", not colors.dark)
+        stamp(x + 518, 140, 84, "Dark", colors.dark)
+        stamp(x + 622, 140, 80, "Cancel", False)
+        ui.panel(x + 242, 190, 1, 396, ui.theme.control)
+        for i in range(self.token_first, min(self.token_first + 7, len(colors.names))):
+            y = 198 + (i - self.token_first) * 44
+            if i == self.replacement or self.replacement < 0 and i == slot:
+                ui.panel(x + 18, y, 208, 40, 14153452)
+            ui.panel(x + 26, y + 7, 26, 26, colors.fill(i))
+            ui.panel(x + 32, y + 13, 14, 14, colors.ink(i))
+            ui.caption(x + 62, y + 9, 158, 15, ui.theme.ink, colors.names[i])
+        stamp(x + 18, 520, 208, "+ New token", False)
+        ui.caption(x + 18, 567, 208, 14, ui.theme.subtle, "Shared across artboards")
+        ui.caption(x + 264, 194, 196, 14, ui.theme.subtle, "TOKEN NAME")
+        name: ui.TextBox = self.token_fields[0]
+        name.place(x + 264, 218, 438, 36)
+        name.draw()
+        labels = ["LIGHT", "DARK"]
+        for row in range(2):
+            y = 274 + row * 56
+            ui.caption(x + 264, y + 8, 72, 14, ui.theme.subtle, labels[row])
+            for col in range(2):
+                pos = row * 2 + col + 1
+                left = x + 334 + col * 188
+                value: ui.TextBox = self.token_fields[pos]
+                value.place(left + 42, y, 128, 36)
+                value.draw()
+                shade = colors.light_ink[slot]
+                if pos == 2:
+                    shade = colors.light_fill[slot]
+                if pos == 3:
+                    shade = colors.dark_ink[slot]
+                if pos == 4:
+                    shade = colors.dark_fill[slot]
+                ui.panel(left, y, 36, 36, shade)
+        ui.caption(x + 334, 374, 168, 14, ui.theme.subtle, "Text and controls")
+        ui.caption(x + 522, 374, 162, 14, ui.theme.subtle, "Panel fill")
+        ui.panel(x + 264, 408, 438, 92, colors.fill(slot))
+        ui.caption(x + 282, 438, 250, 21, colors.ink(slot), colors.names[slot])
+        ui.panel(x + 552, 434, 130, 38, colors.ink(slot))
+        ui.caption(x + 582, 442, 94, 15, ui.contrast_ink(colors.ink(slot)), "Continue")
+        if self.replacement >= 0:
+            ui.caption(x + 264, 513, 438, 14, ui.theme.ink, "Replace all uses with   /   " + colors.names[self.replacement])
+            stamp(x + 264, 552, 144, "Keep token", False)
+            stamp(x + 590, 552, 112, "Replace", True)
+            return
+        if slot >= 4:
+            stamp(x + 264, 552, 144, "Remove token", False)
+        if self.token_error != "":
+            ui.caption(x + 264, 513, 440, 14, 11678252, self.token_error)
+        else:
+            ui.caption(x + 264, 513, 440, 14, ui.theme.subtle, "Edit a token to update all layers bound to it.")
+        if self.selected >= 0:
+            stamp(x + 430, 552, 152, "Apply + bind", False)
+        stamp(x + 590, 552, 112, "Apply", True)
+
+    def open_boards(self, link):
+        self.boards_open = True
+        self.board_rename = False
+        self.board_link = link
+        self.board_field = ui.TextBox("", False)
+        self.board_field.focused = True
+        self.title.focused = False
+        self.filter.focused = False
+        self.board_cursor = self.flow.index
+        if link:
+            button: ui.Layer = self.board.layers[self.selected]
+            if button.value > 0:
+                self.board_cursor = button.value - 1
+
+    def board_matches(self):
+        matches: list[int] = []
+        query = self.board_field.text.lower().strip()
+        for i in range(len(self.flow.pages)):
+            page: ui.Artboard = self.flow.pages[i]
+            if query in (str(i + 1) + " " + page.display_title(i)).lower():
+                matches.append(i)
+        return matches
+
+    def board_action(self, index, action):
+        if action == "go":
+            self.boards_open = False
+            if self.board_link:
+                old = self.flow.source()
+                button: ui.Layer = self.board.layers[self.selected]
+                button.value = index + 1
+                self.remember(old, self.selected)
+            else:
+                self.switch_page(index)
+            return
+        if self.preview or self.board_link:
+            return
+        self.switch_page(index)
+        page: ui.Artboard = self.board
+        if action == "rename":
+            self.board_rename = True
+            self.board_field = ui.TextBox(page.display_title(index), False)
+            self.board_field.focused = True
+            self.board_field.update("Ctrl+A")
+            return
+        old = self.flow.source()
+        next_index = index + 1
+        if action == "up":
+            next_index = index - 1
+        if self.flow.move_page(next_index):
+            self.history.append((old, self.selected, index))
+            self.history = self.history[-64:]
+            self.future = []
+            self.switch_page(next_index)
+            self.source = self.flow.source()
+            self.open_boards(False)
+
+    def board_event(self, event):
+        left = self.bar_x - 48
+        if event == "Escape" or event.startswith("down ") and self.inside(event, left + 478, 148, 80, 32):
+            if self.board_rename:
+                self.open_boards(False)
+            else:
+                self.boards_open = False
+            return
+        if self.board_rename:
+            if event == "Enter" or event.startswith("down ") and self.inside(event, left + 448, 260, 110, 32):
+                old = self.flow.source()
+                self.board.name = self.board_field.text.replace("\t", " ").replace("\r", " ").replace("\n", " ").strip()[:64]
+                self.remember(old, self.selected)
+                self.open_boards(False)
+            else:
+                self.board_field.update(event)
+            return
+        results = self.board_matches()
+        if event in ["Home", "End", "PageUp", "PageDown"] and (event.startswith("Page") or self.board_field.text == ""):
+            last = max(0, len(results) - 1)
+            if event == "Home":
+                self.board_cursor = 0
+            if event == "End":
+                self.board_cursor = last
+            if event == "PageUp":
+                self.board_cursor = max(0, self.board_cursor - 8)
+            if event == "PageDown":
+                self.board_cursor = min(last, self.board_cursor + 8)
+            return
+        if event in ["Up", "Down", "WheelUp", "WheelDown"]:
+            step = 1
+            if event in ["Up", "WheelUp"]:
+                step = -1
+            self.board_cursor = max(0, min(len(results) - 1, self.board_cursor + step))
+            return
+        if self.board_link and event.startswith("down ") and self.inside(event, left + 364, 148, 104, 32):
+            self.board_action(-1, "go")
+            return
+        if event.startswith("down ") and self.inside(event, left + 16, 248, 544, 320):
+            parts = event.split(" ")
+            pos = int(parts[1]) - left
+            row = max(0, self.board_cursor - 7) + (int(parts[2]) - 248) // 40
+            if row >= len(results):
+                return
+            self.board_cursor = row
+            event = "Enter"
+            if not self.preview and not self.board_link:
+                if pos >= 518:
+                    event = "Ctrl+Down"
+                elif pos >= 474:
+                    event = "Ctrl+Up"
+                elif pos >= 392:
+                    event = "Ctrl+R"
+        if self.board_cursor < len(results) and event in ["Enter", "Ctrl+R", "Ctrl+Up", "Ctrl+Down"]:
+            action = "go"
+            if event == "Ctrl+R":
+                action = "rename"
+            if event == "Ctrl+Up":
+                action = "up"
+            if event == "Ctrl+Down":
+                action = "down"
+            self.board_action(results[self.board_cursor], action)
+            return
+        before = self.board_field.text
+        self.board_field.update(event)
+        if before != self.board_field.text:
+            self.board_cursor = 0
+
+    def draw_boards(self):
+        left = self.bar_x - 48
+        height = 476
+        heading = "Artboards   /   " + str(len(self.flow.pages))
+        if self.board_link:
+            heading = "Link button to artboard"
+        if self.board_rename:
+            heading = "Rename artboard"
+            height = 184
+        ui.panel(left + 4, 135, 576, height, 13686232)
+        ui.panel(left, 130, 576, height, ui.theme.paper)
+        outline(left, 130, 576, height, ui.theme.accent)
+        ui.caption(left + 18, 152, 330, 18, ui.theme.ink, heading)
+        stamp(left + 478, 148, 80, "Cancel", False)
+        if self.board_link:
+            stamp(left + 364, 148, 104, "Remove link", False)
+        self.board_field.place(left + 16, 196, 544, 36)
+        self.board_field.draw()
+        if self.board_rename:
+            ui.caption(left + 18, 266, 410, 14, ui.theme.subtle, "Clear to restore automatic numbering. Up to 64 characters.")
+            stamp(left + 448, 260, 110, "Apply", True)
+            return
+        if self.board_field.text == "":
+            ui.caption(left + 32, 204, 480, 14, ui.theme.subtle, "Find by name or number")
+        results = self.board_matches()
+        first = max(0, self.board_cursor - 7)
+        if len(results) == 0:
+            ui.label(left + 20, 260, 500, "No matching artboards")
+        for k in range(first, min(len(results), first + 8)):
+            index = results[k]
+            page: ui.Artboard = self.flow.pages[index]
+            y = 248 + (k - first) * 40
+            if k == self.board_cursor:
+                ui.panel(left + 16, y, 544, 38, 14153452)
+            if index == self.flow.index:
+                ui.panel(left + 16, y, 3, 38, ui.theme.accent)
+            ui.caption(left + 26, y + 9, 44, 14, ui.theme.accent, str(index + 1))
+            ui.caption(left + 70, y + 8, 210, 15, ui.theme.ink, page.display_title(index))
+            ui.caption(left + 282, y + 9, 106, 14, ui.theme.subtle, f"{page.width} x {page.height}")
+            if not self.preview and not self.board_link:
+                stamp(left + 392, y + 3, 78, "Rename", False)
+                if index > 0:
+                    stamp(left + 474, y + 3, 40, "Up", False)
+                if index < len(self.flow.pages) - 1:
+                    stamp(left + 518, y + 3, 40, "Dn", False)
+        if len(results) > 8:
+            thumb = max(16, 320 * 8 // len(results))
+            ui.panel(left + 565, 248, 4, 320, ui.theme.control)
+            ui.panel(left + 565, 248 + (320 - thumb) * first // (len(results) - 8), 4, thumb, ui.theme.accent)
+        ui.caption(left + 18, 574, 422, 14, ui.theme.subtle, "Up and Down to browse. Enter to choose. Escape to close.")
+        if len(results) > 0:
+            ui.caption(left + 448, 574, 112, 14, ui.theme.accent, f"{first + 1}–{min(first + 8, len(results))} of {len(results)}")
+
+    def open_canvas(self):
+        self.filter.focused = False
+        self.title.focused = False
+        self.canvas_open = True
+        self.canvas_drag = ""
+        self.canvas.width = self.side + 212
+        self.canvas.height = self.height
+        self.canvas.fit(self.flow, -1)
+
+    def canvas_event(self, event):
+        view: ui.CanvasView = self.canvas
+        if self.canvas_drag != "":
+            if event in ["Escape", "blur"]:
+                self.drop_board = -1
+                if self.canvas_drag == "pan":
+                    view.x = self.origin_x
+                    view.y = self.origin_y
+                else:
+                    page_id = self.flow.index
+                    self.flow.restore(self.before)
+                    self.switch_page(page_id)
+                    self.choose(self.previous)
+                    view.arrange(self.flow, False)
+                self.canvas_drag = ""
+                return ""
+            if event.startswith("middle:"):
+                event = event[7:]
+            if event.startswith("drag ") or event.startswith("up "):
+                parts = event.split(" ")
+                dx = int(parts[1]) - self.start_x
+                dy = int(parts[2]) - self.start_y
+                if self.canvas_drag == "pan":
+                    view.x = self.origin_x + dx
+                    view.y = self.origin_y + dy
+                elif dx != 0 or dy != 0 or parts[0] == "up":
+                    wx = self.origin_x + dx * 100 // view.zoom
+                    wy = self.origin_y + dy * 100 // view.zoom
+                    if self.canvas_drag == "board":
+                        if dx != 0 or dy != 0 or self.board.placed:
+                            view.freeze(self.flow)
+                            self.board.locate(wx, wy)
+                            view.arrange(self.flow, False)
+                    else:
+                        node: ui.Layer = self.board.layers[self.selected]
+                        self.drop_board = view.pick(self.flow, int(parts[1]), int(parts[2]))
+                        if self.drop_board == self.flow.index:
+                            self.drop_board = -1
+                        if self.drop_board < 0:
+                            self.board.move_layer(node, wx, wy)
+                        else:
+                            self.board.move_layer(node, self.origin_x, self.origin_y)
+                            sx, sy = view.locations[self.flow.index]
+                            tx, ty = view.locations[self.drop_board]
+                            self.drag_world_x = wx + sx - tx
+                            self.drag_world_y = wy + sy - ty
+                if parts[0] == "up":
+                    if self.canvas_drag == "layer" and self.drop_board >= 0:
+                        destination: ui.Artboard = self.flow.pages[self.drop_board]
+                        start = len(destination.layers)
+                        if self.flow.transfer(self.selected, self.drop_board, self.drag_world_x, self.drag_world_y, self.serial):
+                            self.serial += len(destination.layers) - start
+                            self.remember(self.before, self.previous)
+                            self.switch_page(self.drop_board)
+                            self.choose(start)
+                        else:
+                            self.notice = "Layer does not fit the destination artboard."
+                        self.drop_board = -1
+                    elif self.canvas_drag != "pan":
+                        self.remember(self.before, self.previous)
+                    self.canvas_drag = ""
+            return ""
+        if event in ["F4", "Escape", "Enter"]:
+            self.canvas_open = False
+            return ""
+        if event in ["Ctrl+Z", "Ctrl+Y"]:
+            self.travel(event == "Ctrl+Y")
+            view.arrange(self.flow, False)
+            return ""
+        if event == "Ctrl+S":
+            return "save"
+        if event == "Ctrl+Key0":
+            view.fit(self.flow, -1)
+        if event == "Ctrl+Key1":
+            view.zoom_at(view.width // 2, view.height // 2, 100)
+        if event in ["Tab", "BackTab"]:
+            step = 1
+            if event == "BackTab":
+                step = len(self.flow.pages) - 1
+            self.switch_page((self.flow.index + step) % len(self.flow.pages))
+            view.fit(self.flow, self.flow.index)
+        if event in ["Left", "Right", "Up", "Down"]:
+            if event == "Left":
+                view.x += 64
+            if event == "Right":
+                view.x -= 64
+            if event == "Up":
+                view.y += 64
+            if event == "Down":
+                view.y -= 64
+        if event.startswith("Wheel") or event in ["Ctrl+Minus", "Ctrl+Equal"]:
+            parts = event.split(" ")
+            x = view.width // 2
+            y = view.height // 2
+            if len(parts) >= 3:
+                x = int(parts[1])
+                y = int(parts[2])
+            amount = max(1, view.zoom // 5)
+            if parts[0] in ["WheelDown", "Ctrl+Minus"]:
+                amount = -amount
+            view.zoom_at(x, y, view.zoom + amount)
+        if event.startswith("down ") or event.startswith("middle:down "):
+            parts = event.split(" ")
+            x = int(parts[1])
+            y = int(parts[2])
+            if y < 68:
+                if y >= 18 and y < 50:
+                    if ui.contains(142, 18, 146, 32, x, y):
+                        self.pan_tool = x >= 216
+                    elif ui.contains(304, 18, 76, 32, x, y):
+                        old = self.flow.source()
+                        view.arrange(self.flow, True)
+                        view.freeze(self.flow)
+                        self.remember(old, self.selected)
+                        view.fit(self.flow, -1)
+                    elif ui.contains(388, 18, 78, 32, x, y):
+                        self.page_edit(0)
+                        view.fit(self.flow, -1)
+                    elif ui.contains(view.width - 340, 18, 36, 32, x, y):
+                        view.zoom_at(view.width // 2, view.height // 2, view.zoom - max(1, view.zoom // 5))
+                    elif ui.contains(view.width - 300, 18, 94, 32, x, y):
+                        view.fit(self.flow, -1)
+                    elif ui.contains(view.width - 202, 18, 36, 32, x, y):
+                        view.zoom_at(view.width // 2, view.height // 2, view.zoom + max(1, view.zoom // 5))
+                    elif ui.contains(view.width - 152, 18, 132, 32, x, y):
+                        self.canvas_open = False
+                return ""
+            if y >= view.height - 36:
+                return ""
+            self.start_x = x
+            self.start_y = y
+            index = view.pick(self.flow, x, y)
+            if self.pan_tool or index < 0 or parts[0] == "middle:down":
+                self.canvas_drag = "pan"
+                self.origin_x = view.x
+                self.origin_y = view.y
+                return ""
+            if index != self.flow.index:
+                self.switch_page(index)
+            self.before = self.flow.source()
+            self.previous = self.selected
+            left, top, width, height = view.bounds(self.flow, index)
+            picked = -1
+            if y >= top:
+                picked = self.board.pick(self.board.left + (x - left) * 100 // view.zoom, self.board.top + (y - top) * 100 // view.zoom, True)
+            self.choose(picked)
+            if picked < 0:
+                self.canvas_drag = "board"
+                ox, oy = view.locations[index]
+                self.origin_x = ox
+                self.origin_y = oy
+            else:
+                layer: ui.Layer = self.board.layers[picked]
+                self.origin_x = layer.x
+                self.origin_y = layer.y
+                self.canvas_drag = "layer"
+        return ""
+
+    def draw_canvas(self, w, h):
+        view: ui.CanvasView = self.canvas
+        view.width = w
+        view.height = h
+        ui.background(w, h)
+        for x in range(view.x % 64, w, 64):
+            ui.panel(x, 0, 1, h, 15133163)
+        for y in range(view.y % 64, h, 64):
+            ui.panel(0, y, w, 1, 15133163)
+        view.paint(self.flow)
+        if self.selected >= 0:
+            node: ui.Layer = self.board.layers[self.selected]
+            left, top, width, height = view.bounds(self.flow, self.flow.index)
+            outline(left + node.x * view.zoom // 100 - 2, top + node.y * view.zoom // 100 - 2, node.width * view.zoom // 100 + 4, node.height * view.zoom // 100 + 4, ui.theme.accent)
+            if self.drop_board >= 0:
+                target: ui.Artboard = self.flow.pages[self.drop_board]
+                tx, ty, tw, th = view.bounds(self.flow, self.drop_board)
+                tint = ui.theme.accent
+                if node.width > target.width or node.height > target.height or len(target.layers) + len(self.board.family(node)) > 64:
+                    tint = 14106970
+                px = max(0, min(target.width - node.width, self.drag_world_x))
+                py = max(0, min(target.height - node.height, self.drag_world_y))
+                outline(tx - 4, ty - 4, tw + 8, th + 8, tint)
+                outline(tx + px * view.zoom // 100, ty + py * view.zoom // 100, node.width * view.zoom // 100, node.height * view.zoom // 100, tint)
+        ui.panel(0, 0, w, 68, ui.theme.chrome)
+        ui.caption(20, 20, 120, 20, ui.theme.signal, "Canvas")
+        stamp(142, 18, 70, "Select", not self.pan_tool)
+        stamp(216, 18, 70, "Hand", self.pan_tool)
+        stamp(304, 18, 76, "Arrange", False)
+        stamp(388, 18, 78, "+ New", False)
+        stamp(w - 340, 18, 36, "-", False)
+        stamp(w - 300, 18, 94, str(view.zoom) + "%   Fit", False)
+        stamp(w - 202, 18, 36, "+", False)
+        stamp(w - 152, 18, 132, "Edit board   F4", True)
+        ui.panel(0, h - 36, w, 36, ui.theme.paper)
+        ui.caption(18, h - 29, 178, 14, ui.theme.accent, f"ARTBOARD  {self.flow.index + 1}  /  {len(self.flow.pages)}")
+        ui.caption(192, h - 29, w - 208, 14, ui.theme.subtle, "Drag titles to arrange boards. Drag empty space to pan. Wheel to zoom. Tab to focus a board.")
+
+    def png_select(self, index):
+        self.png_action = index
+        names = ["artboard-" + str(self.flow.index + 1) + ".png", "reference.png", "reference.png", "comparison.png"]
+        self.png_name = ui.TextBox(names[index], False)
+        self.png_name.focused = True
+        self.png_name.update("Ctrl+A")
+        self.png_error = ""
+
+    def png_event(self, event):
+        x = self.bar_x
+        if event == "Escape" or event.startswith("down ") and self.inside(event, x + 368, 174, 96, 32):
+            self.layer_mode = ""
+            self.png_name.focused = False
+            self.notice = "PNG dialog closed."
+            return ""
+        if event in ["Tab", "BackTab"]:
+            step = 1
+            if event == "BackTab":
+                step = 3
+            self.png_select((self.png_action + step) % 4)
+            return ""
+        if event.startswith("down "):
+            for i in range(4):
+                if self.inside(event, x + 16 + i * 113, 222, 108, 32):
+                    self.png_select(i)
+                    return ""
+        if event == "Enter" or event.startswith("down ") and self.inside(event, x + 312, 384, 152, 32):
+            if self.png_action == 1 and self.reference_name == "":
+                self.png_error = "Capture or open a reference first."
+            elif self.png_action == 3 and self.compare_mode == 0:
+                self.png_error = "Choose a comparison view before exporting."
+            else:
+                return "png.file"
+            return ""
+        self.png_name.update(event)
+        if event.startswith("text:") or event in ["Backspace", "Delete", "Ctrl+V"]:
+            self.png_error = ""
+        return ""
+
+    def png_file(self, path):
+        name = self.png_name.text.strip()
+        if self.png_action == 2:
+            self.reference_size = self.board.load_snapshot(path)
+            self.reference_name = name
+            self.compare_mode = 1
+            self.compare_amount = 50
+            self.notice = "Opened " + name + " as the reference. Ctrl+M cycles views."
+        else:
+            if self.png_action == 1:
+                self.board.save_snapshot(path)
+            elif self.png_action == 3:
+                self.board.export_png(path, self.compare_mode, self.compare_amount)
+            else:
+                self.board.export_png(path, 0, 0)
+            self.notice = "Saved " + name + " beside the design."
+        self.png_name.focused = False
+        self.layer_mode = ""
+
+    def draw_png(self):
+        x = self.bar_x
+        ui.panel(x + 4, 165, 480, 276, 13686232)
+        ui.panel(x, 160, 480, 276, ui.theme.paper)
+        outline(x, 160, 480, 276, ui.theme.accent)
+        ui.caption(x + 16, 180, 330, 18, ui.theme.ink, "PNG files")
+        stamp(x + 368, 174, 96, "Cancel", False)
+        tabs = ["Artboard", "Save ref", "Open ref", "Comparison"]
+        for i in range(4):
+            stamp(x + 16 + i * 113, 222, 108, tabs[i], self.png_action == i)
+        hints = ["Export the current artboard at its original size.", "Save the captured reference without editor controls.", "Use a static PNG up to 1600 x 1000 as the reference.", "Export the active comparison at the current artboard size."]
+        ui.caption(x + 16, 268, 448, 14, ui.theme.subtle, hints[self.png_action])
+        self.png_name.place(x + 16, 300, 448, 36)
+        self.png_name.draw()
+        if self.png_error != "":
+            ui.caption(x + 16, 346, 448, 14, 10833712, self.png_error)
+        else:
+            ui.caption(x + 16, 346, 448, 14, ui.theme.subtle, "In the design folder. Existing files are never overwritten.")
+        ui.caption(x + 16, 390, 288, 14, ui.theme.subtle, "Tab switches actions")
+        buttons = ["Export board", "Save reference", "Open reference", "Export view"]
+        stamp(x + 312, 384, 152, buttons[self.png_action], True)
+
+    def take_reference(self):
+        self.board.snapshot()
+        self.reference_name = self.board.display_title(self.flow.index)
+        self.reference_size = str(self.board.width) + " x " + str(self.board.height)
+        self.compare_mode = 1
+        self.compare_amount = 50
+        self.notice = "Snapshot captured. Edit this board or switch boards with Ctrl+Right. Ctrl+M cycles views."
+
+    def compare_event(self, event):
+        self.filter.focused = False
+        self.title.focused = False
+        if self.reference_name == "":
+            self.take_reference()
+            return
+        if event == "Ctrl+M":
+            self.compare_mode = (self.compare_mode + 1) % 4
+        elif self.inside(event, 14, 490, 164, 32):
+            self.take_reference()
+            return
+        elif self.inside(event, 14, 530, 164, 32):
+            self.board.clear_snapshot()
+            self.reference_name = ""
+            self.compare_mode = 0
+            self.notice = "Snapshot cleared."
+            return
+        elif self.inside(event, 14, 570, 164, 32):
+            self.compare_mode = 0
+        elif self.inside(event, 14, 236, 164, 116):
+            self.compare_mode = 1 + (int(event.split(" ")[2]) - 236) // 42
+        elif self.compare_mode != 3:
+            if self.inside(event, 14, 393, 36, 32):
+                self.compare_amount = max(0, self.compare_amount - 10)
+            if self.inside(event, 142, 393, 36, 32):
+                self.compare_amount = min(100, self.compare_amount + 10)
+        self.notice = "Ctrl+M cycles views. Changes are measured before zoom, aligned at the top left."
+        if self.compare_mode == 0:
+            self.notice = "Comparison hidden. Ctrl+M returns to the snapshot."
+
+    def draw_compare(self, changed):
+        ui.panel(0, 104, 192, self.height - 138, ui.theme.paper)
+        ui.caption(14, 122, 164, 14, ui.theme.accent, "REFERENCE")
+        ui.caption(14, 153, 164, 17, ui.theme.ink, self.reference_name)
+        ui.caption(14, 181, 164, 14, ui.theme.subtle, self.reference_size)
+        ui.panel(14, 214, 164, 1, ui.theme.control)
+        modes = ["Overlay", "Split view", "Difference"]
+        for i in range(3):
+            stamp(14, 236 + i * 42, 164, modes[i], self.compare_mode == i + 1)
+        if self.compare_mode == 3:
+            ui.panel(14, 376, 12, 12, 14819938)
+            ui.caption(34, 371, 144, 14, ui.theme.ink, "Changed pixels")
+            ui.caption(14, 400, 164, 14, ui.theme.subtle, "Includes resized areas")
+        else:
+            setting = "Snapshot opacity"
+            if self.compare_mode == 2:
+                setting = "Snapshot on left"
+            ui.caption(14, 365, 164, 14, ui.theme.subtle, setting)
+            stamp(14, 393, 36, "-", False)
+            ui.caption(76, 398, 64, 16, ui.theme.ink, str(self.compare_amount) + "%")
+            stamp(142, 393, 36, "+", False)
+        ui.caption(14, 446, 164, 14, ui.theme.accent, str(changed) + " px changed")
+        stamp(14, 490, 164, "Replace snapshot", False)
+        stamp(14, 530, 164, "Clear snapshot", False)
+        stamp(14, 570, 164, "Hide    Ctrl+M", False)
+
+    def update(self, event):
+        if self.copy_open:
+            self.text_editor_event(event)
+            return ""
+        if self.type_open:
+            self.type_event(event)
+            return ""
+        if self.colors_open:
+            self.color_event(event)
+            return ""
+        if self.boards_open:
+            self.board_event(event)
+            return ""
+        if self.canvas_open:
+            return self.canvas_event(event)
+        if self.layer_mode == "PNG":
+            return self.png_event(event)
+        if self.layer_mode in ["Library file", "Library items"]:
+            return self.library_event(event)
+        if self.layer_mode == "Libraries":
+            return self.watch_event(event)
+        if self.layer_mode == "Refresh":
+            if event == "Enter" or event.startswith("down ") and self.inside(event, self.bar_x + 368, 456, 144, 32):
+                return "library.confirm"
+            self.refresh_event(event)
+            return ""
+        if self.layer_mode == "Sync":
+            self.sync_event(event)
+            return ""
+        if self.layer_mode == "Variants":
+            self.variant_event(event)
+            return ""
+        if self.layer_mode == "Overrides":
+            linked: ui.Layer = self.board.layers[self.selected]
+            if linked.origin_id > 0 and (event == "Ctrl+Enter" or event.startswith("down ") and self.inside(event, self.side, 146, 192, 32)):
+                if self.override_mask != linked.overrides:
+                    self.notice = "Apply or cancel property changes before refreshing."
+                    return ""
+                self.refresh_file = linked.origin_file
+                return "library.refresh"
+            self.override_event(event)
+            return ""
+        if self.layer_mode == "Pick layer":
+            self.overlap_event(event)
+            return ""
+        if self.layer_mode != "":
+            self.layer_event(event)
+            return ""
+        if self.markup_open:
+            self.markup_event(event)
+            return ""
+        if not self.enabled:
+            if event == "Enter" or event.startswith("down ") and self.inside(event, self.side - 8, 18, 180, 32):
+                return "new"
+            return ""
+        if self.field >= 0:
+            if event == "Escape" or event == "blur":
+                self.field = -1
+                self.notice = "Value unchanged"
+                return ""
+            if event in ["Tab", "BackTab", "Enter", "Ctrl+S", "F9"] or event.startswith("down "):
+                prior = self.field
+                self.apply_field()
+                if event == "Tab" or event == "BackTab":
+                    count = 2
+                    if self.selected >= 0:
+                        current: ui.Layer = self.board.layers[self.selected]
+                        count = 3
+                        if not current.auto_height and not current.hug_height and current.kind in ["Panel", "Rule", "Heading", "Label"]:
+                            count = 4
+                    step = 1
+                    if event == "BackTab":
+                        step = count - 1
+                    self.set_field((prior + step) % count)
+                    return ""
+                if event == "Enter":
+                    return ""
+            else:
+                self.number.update(event)
+                return ""
+        if event == "blur":
+            self.finish(True)
+            self.board.update("blur")
+            self.filter.update("blur")
+            self.title.update("blur")
+            return ""
+        if self.gesture != "":
+            if event.startswith("drag ") or event.startswith("up "):
+                parts = event.split(" ")
+                if self.gesture == "reorder":
+                    self.reorder(event)
+                    return ""
+                x = self.logical(int(parts[1]) - self.offset_x) - self.board.left
+                y = self.logical(int(parts[2]) - self.offset_y) - self.board.top
+                if self.gesture == "marquee":
+                    self.end_x = max(0, min(self.board.width, x))
+                    self.end_y = max(0, min(self.board.height, y))
+                    if parts[0] == "up":
+                        self.selection.rectangle(self.board, min(self.dx, self.end_x), min(self.dy, self.end_y), max(self.dx, self.end_x), max(self.dy, self.end_y))
+                        self.gesture = ""
+                        self.sync_selection()
+                    return ""
+                if self.gesture == "batch":
+                    delta_x = x - self.dx
+                    delta_y = y - self.dy
+                    if self.snap:
+                        delta_x = (delta_x + 4) // 8 * 8
+                        delta_y = (delta_y + 4) // 8 * 8
+                    self.selection.translate(self.board, delta_x, delta_y)
+                    self.dx += delta_x
+                    self.dy += delta_y
+                    if parts[0] == "up":
+                        self.finish(False)
+                    return ""
+                node: ui.Layer = self.board.layers[self.selected]
+                if self.gesture == "move" and parts[0] == "up" and x - self.dx == node.x and y - self.dy == node.y:
+                    self.finish(False)
+                    return ""
+                if self.gesture == "size":
+                    width = x - node.x + self.dx
+                    height = y - node.y + self.dy
+                    if self.snap:
+                        width = (width + 4) // 8 * 8
+                        height = (height + 4) // 8 * 8
+                    self.board.resize_layer(node, width, height)
+                elif self.gesture != "insert" or ui.contains(0, 0, self.board.width, self.board.height, x, y):
+                    self.place(node, x - self.dx, y - self.dy)
+                if parts[0] == "up":
+                    self.finish(False)
+            elif event == "Escape":
+                self.finish(True)
+            return ""
+        if not self.preview:
+            if event == "Ctrl+N" or event.startswith("down ") and self.inside(event, self.bar_x + 146, self.bar_y + 58 + self.screen(self.board.height), 54, 32):
+                self.filter.focused = False
+                self.title.focused = False
+                self.layer_mode = "PNG"
+                self.png_select(0)
+                self.notice = "Choose a PNG action and filename. Enter confirms. Escape closes."
+                return ""
+            if event == "Ctrl+M" or event.startswith("down ") and self.inside(event, self.bar_x + 206, self.bar_y + 58 + self.screen(self.board.height), 116, 32):
+                self.compare_event("Ctrl+M")
+                return ""
+            if self.compare_mode > 0 and event.startswith("down ") and self.inside(event, 0, 104, 192, self.height - 138):
+                self.compare_event(event)
+                return ""
+        if not self.preview and event.startswith("pick "):
+            point = event.split(" ")
+            mx = self.logical(int(point[1]) - self.offset_x)
+            my = self.logical(int(point[2]) - self.offset_y)
+            if ui.contains(self.board.left, self.board.top, self.board.width, self.board.height, mx, my):
+                self.open_overlap(mx, my)
+            return ""
+        if not self.preview and len(self.watch_names) > 0 and (event == "Ctrl+W" or event.startswith("down ") and self.inside(event, self.side, self.height - 34, 192, 32)):
+            self.layer_mode = "Libraries"
+            self.filter.focused = False
+            self.title.focused = False
+            self.watch_cursor = 0
+            for k in range(len(self.watch_states)):
+                if self.watch_states[k] != "Watching":
+                    self.watch_cursor = k
+                    break
+            self.notice = "Select a file and press Enter to review its shared components. Escape closes."
+            return ""
+        if not self.preview and event == "Ctrl+Enter" and len(self.selection.indices) == 1:
+            imported: ui.Layer = self.board.layers[self.selected]
+            if imported.origin_id > 0:
+                self.refresh_file = imported.origin_file
+                return "library.refresh"
+        if not self.preview and event == "Ctrl+P":
+            self.open_library()
+            return ""
+        if not self.preview and event == "Ctrl+U" and len(self.selection.indices) == 1:
+            self.open_overrides(self.board.layers[self.selected])
+            return ""
+        if not self.preview and event == "Ctrl+J" and self.selected >= 0:
+            picked: ui.Layer = self.board.layers[self.selected]
+            self.open_overlap(self.board.left + picked.x + picked.width // 2, self.board.top + picked.y + picked.height // 2)
+            return ""
+        if not self.preview and (event == "Ctrl+E" or event == "Enter" and not self.title.focused and not self.filter.focused and self.selected >= 0):
+            self.open_text_editor()
+            return ""
+        if not self.preview and event == "Ctrl+I":
+            self.open_type()
+            return ""
+        if not self.preview and (event in ["Ctrl+T", "F3"] or event.startswith("down ") and self.inside(event, self.side - 538, 18, 80, 32)):
+            self.open_colors()
+            return ""
+        if not self.preview and (event == "F4" or event.startswith("down ") and self.inside(event, self.side - 452, 18, 84, 32)):
+            self.open_canvas()
+            return ""
+        if event == "Ctrl+B":
+            self.open_boards(False)
+            return ""
+        if not self.preview and event == "Ctrl+K" and len(self.selection.indices) == 1:
+            link_target: ui.Layer = self.board.layers[self.selected]
+            if link_target.kind == "Button":
+                self.open_boards(True)
+                return ""
+        if not self.preview and event == "Ctrl+F":
+            self.layer_dialog(-1)
+            return ""
+        if not self.preview and self.selected >= 0 and event == "Ctrl+R":
+            self.layer_dialog(self.selected)
+            return ""
+        if not self.preview and self.selected >= 0 and not self.filter.focused and not self.title.focused and event in ["Shift+Up", "Shift+Down", "Shift+Home", "Shift+End"]:
+            self.range_key(event)
+            return ""
+        if not self.preview and len(self.selection.indices) == 1:
+            if event in ["Ctrl+H", "Ctrl+L"] and not self.filter.focused and not self.title.focused:
+                self.layer_flag(self.selected, event == "Ctrl+L")
+                return ""
+            focus: ui.Layer = self.board.layers[self.selected]
+            if event == "F12" and focus.kind != "Panel" and focus.parent >= 0:
+                self.choose(self.board.lookup(focus.parent))
+                focus = self.board.layers[self.selected]
+            if event == "F12" and focus.kind == "Panel":
+                self.stacking = not self.stacking
+                self.pinning = False
+                self.title.focused = False
+                self.filter.focused = False
+                self.notice = "Home fits width. End fits height. Arrows change layout and gap. Page Up / Down change spacing or columns."
+                return ""
+            if self.stacking and not self.filter.focused and event in ["PageUp", "PageDown"] and focus.axis != 0:
+                if event == "PageUp":
+                    self.stack_edit(14)
+                else:
+                    self.stack_edit(15)
+                return ""
+            if self.stacking and not self.filter.focused and event == "Home":
+                if self.board.can_hug_width(focus):
+                    self.toggle_width(focus)
+                else:
+                    self.notice = "Use Row, Column or Wrap outside a grid or stretched column to fit the width."
+                return ""
+            if self.stacking and not self.filter.focused and event == "End":
+                self.stack_edit(11)
+                return ""
+            if self.stacking and not self.filter.focused and event in ["Left", "Right", "Up", "Down", "Escape"]:
+                if event == "Escape":
+                    self.stacking = False
+                elif event in ["Left", "Right"]:
+                    directions = [0, 1, 2, 12, 13]
+                    step = 1
+                    if event == "Left":
+                        step = 4
+                    self.stack_edit(directions[(focus.axis + step) % 5])
+                elif event == "Up":
+                    self.stack_edit(4)
+                else:
+                    self.stack_edit(3)
+                return ""
+            if event == "F11":
+                self.stacking = False
+                self.pinning = not self.pinning
+                self.filter.focused = False
+                self.title.focused = False
+                self.notice = "Left and Right change horizontal pins. Up and Down change vertical pins. F11 returns."
+                if self.board.in_row(focus):
+                    self.notice = "Left and Right change weight. Up and Down adjust minimum width. F11 returns."
+                if self.board.can_hug_width(focus):
+                    self.notice = "Home fits the contents or freezes the width. F11 returns to Properties."
+                if self.board.can_fill_height(focus):
+                    self.notice = "Left and Right change weight. Up and Down adjust minimum height. F11 returns."
+                if self.board.in_grid(focus):
+                    self.notice = "Left and Right change columns. Up and Down change rows. F11 returns."
+                return ""
+            if self.pinning and not self.filter.focused and event == "Home" and self.board.can_hug_width(focus):
+                self.toggle_width(focus)
+                return ""
+            if self.pinning and not self.filter.focused and event in ["Left", "Right", "Up", "Down", "Escape"]:
+                if event == "Escape":
+                    self.pinning = False
+                    return ""
+                active: ui.Layer = self.board.layers[self.selected]
+                old = self.flow.source()
+                step = 1
+                if event in ["Left", "Up"]:
+                    step = -1
+                if self.board.in_row(active) or self.board.can_fill_height(active):
+                    if event in ["Left", "Right"]:
+                        self.size_edit(0, step)
+                    else:
+                        self.size_edit(1, step * 8)
+                    return ""
+                if self.board.in_grid(active):
+                    if event in ["Left", "Right"]:
+                        self.span_edit(active.column_span + step, active.row_span)
+                    else:
+                        self.span_edit(active.column_span, active.row_span + step)
+                    return ""
+                if event in ["Left", "Right"]:
+                    active.pins = active.pins // 3 * 3 + (active.pins % 3 + step + 3) % 3
+                    if active.pins % 3 == 2:
+                        active.hug_width = False
+                else:
+                    options = 2
+                    if active.kind in ["Panel", "Rule"]:
+                        options = 3
+                    active.pins = active.pins % 3 + (active.pins // 3 + step + options) % options * 3
+                self.remember(old, self.selected)
+                return ""
+        if not self.preview and (event == "F10" or event.startswith("down ") and self.inside(event, self.side - 362, 18, 76, 32)):
+            self.show_markup()
+            return ""
+        if event == "Ctrl+S":
+            return "save"
+        if event == "F9":
+            self.toggle()
+            return ""
+        if event.startswith("down "):
+            parts = event.split(" ")
+            x = int(parts[1])
+            y = int(parts[2])
+            if ui.contains(self.side - 278, 18, 462, 32, x, y):
+                index = (x - self.side + 278) // 94
+                if index == 0 and not self.preview:
+                    self.travel(False)
+                if index == 1 and not self.preview:
+                    self.travel(True)
+                if index == 2:
+                    self.toggle()
+                if index == 3:
+                    return "code"
+                if index == 4:
+                    return "save"
+                return ""
+            if ui.contains(self.bar_x + 328, self.bar_y + 58 + self.screen(self.board.height), 150, 32, x, y):
+                if x < self.bar_x + 362:
+                    self.limit = max(25, self.zoom - 10)
+                elif x >= self.bar_x + 444:
+                    self.limit = min(100, self.zoom + 10)
+                else:
+                    self.limit = 100
+                return ""
+            if ui.contains(self.bar_x, self.bar_y, 480, 32, x, y):
+                pos = x - self.bar_x
+                if pos < 160:
+                    self.switch_page(self.flow.index // 5 * 5 + pos // 32)
+                elif pos < 256:
+                    self.open_boards(False)
+                elif not self.preview:
+                    self.page_edit((pos - 256) // 75)
+                return ""
+        if event in ["Ctrl+Left", "Ctrl+Right"] and not self.filter.focused and not self.title.focused:
+            step = 1
+            if event == "Ctrl+Left":
+                step = -1
+            self.switch_page((self.flow.index + step) % len(self.flow.pages))
+            return ""
+        if event in ["Ctrl+Minus", "Ctrl+Equal", "Ctrl+Key0"]:
+            if event == "Ctrl+Key0":
+                self.limit = 100
+            elif event == "Ctrl+Minus":
+                self.limit = max(25, self.zoom - 10)
+            else:
+                self.limit = min(100, self.zoom + 10)
+            return ""
+        if self.preview:
+            previous_page = self.flow.index
+            if self.zoom < 100 and (event.startswith("down ") or event.startswith("up ") or event.startswith("drag ") or event.startswith("move ")):
+                point = event.split(" ")
+                event = point[0] + " " + str(self.logical(int(point[1]) - self.offset_x)) + " " + str(self.logical(int(point[2]) - self.offset_y))
+            action = self.flow.interact(event)
+            if previous_page != self.flow.index:
+                self.board = self.flow.current()
+                self.choose(-1)
+                self.notice = "Preview   /   Artboard " + str(self.flow.index + 1)
+            if action != "":
+                self.notice = "Preview button pressed: " + action
+            return ""
+        if event.startswith("down "):
+            self.click(event)
+        elif event == "Ctrl+Z" or event == "Ctrl+Y":
+            self.travel(event == "Ctrl+Y")
+        elif self.filter.focused:
+            self.filter.update(event)
+        elif self.title.focused and self.selected >= 0:
+            old = self.flow.source()
+            self.title.update(event)
+            node: ui.Layer = self.board.layers[self.selected]
+            limit = 100
+            if node.kind in ["Heading", "Label"]:
+                limit = 1024
+            node.title = self.title.text[:limit].replace("\t", " ")
+            if node.title != self.title.text:
+                self.title.text = node.title
+                self.title.select(len(node.title), False)
+            node.check.label = node.title
+            node.entry = ui.TextBox(node.title, False)
+            if self.flow.source() != old:
+                self.flow.propagate(node)
+            self.remember(old, self.selected)
+        elif event == "WheelDown" or event == "WheelUp":
+            delta = 1
+            if event == "WheelUp":
+                delta = -1
+            self.scroll = max(0, min(len(self.layer_rows()) - 1, self.scroll + delta))
+        elif event == "Ctrl+A":
+            self.selection.rectangle(self.board, 0, 0, self.board.width, self.board.height)
+            self.sync_selection()
+        elif len(self.selection.indices) > 1 and event != "Tab":
+            self.batch(event)
+        elif event in ["Tab", "BackTab"] and len(self.board.layers) > 0:
+            step = 1
+            if event == "BackTab":
+                step = -1
+            cursor = self.selected
+            if cursor < 0 and step < 0:
+                cursor = 0
+            for k in range(len(self.board.layers)):
+                cursor = (cursor + step + len(self.board.layers)) % len(self.board.layers)
+                if self.board.available(cursor, True):
+                    self.choose(cursor)
+                    break
+        else:
+            self.edit(event)
+        return ""
+
+    def switch_page(self, index):
+        if index < 0 or index >= len(self.flow.pages):
+            return
+        self.flow.select(index)
+        self.board = self.flow.current()
+        self.scroll = 0
+        self.folded = []
+        self.choose(len(self.board.layers) - 1)
+        self.notice = "Artboard " + str(index + 1) + "    /    Ctrl+Left and Ctrl+Right switch boards"
+
+    def page_edit(self, command):
+        old = self.flow.source()
+        selected = self.selected
+        page_index = self.flow.index
+        if command == 2:
+            if not self.flow.remove_page():
+                self.notice = "Keep at least one artboard."
+                return
+        elif not self.flow.append_page(command == 1):
+            self.notice = "Could not clone this artboard."
+            return
+        self.history.append((old, selected, page_index))
+        self.history = self.history[-64:]
+        self.future = []
+        self.switch_page(self.flow.index)
+        self.source = self.flow.source()
+
+    def inside(self, event, x, y, w, h):
+        parts = event.split(" ")
+        return ui.contains(x, y, w, h, int(parts[1]), int(parts[2]))
+
+    def toggle(self):
+        if not self.preview:
+            self.return_page = self.flow.index
+            self.return_selection = self.selected
+        self.flow.restore(self.flow.source())
+        self.flow.select(self.return_page)
+        self.board = self.flow.current()
+        self.preview = not self.preview
+        self.choose(self.return_selection)
+        self.notice = "Preview uses local values.   F9 returns to design."
+        if not self.preview:
+            self.notice = "Design   /   Drag to move. Use the lower right handle to resize."
+
+    def click(self, event):
+        self.previous = self.selected
+        parts = event.split(" ")
+        x = int(parts[1])
+        y = int(parts[2])
+        r = self.side
+        self.filter.update(event)
+        if ui.contains(r + 98, 450, 96, 34, x, y):
+            if x < r + 144:
+                self.layer_dialog(-1)
+            elif self.selected >= 0:
+                self.layer_dialog(self.selected)
+            return
+        if self.selected >= 0 and len(self.selection.indices) == 1:
+            panel: ui.Layer = self.board.layers[self.selected]
+            if panel.kind == "Panel" and ui.contains(r + 108, 114, 84, 34, x, y):
+                self.stacking = not self.stacking
+                self.pinning = False
+                self.title.focused = False
+                return
+            if self.stacking and ui.contains(r, 148, 192, 302, x, y):
+                if ui.contains(r, 150, 192, 32, x, y):
+                    self.stack_edit((x - r) // 64)
+                elif ui.contains(r, 188, 192, 32, x, y):
+                    self.stack_edit(12 + (x - r) // 96)
+                elif panel.axis != 0 and ui.contains(r, 296, 92, 32, x, y):
+                    self.stack_edit(14)
+                elif ui.contains(r + 112, 224, 80, 72, x, y) and (y - 224) % 36 < 32:
+                    self.stack_edit(3 + (y - 224) // 36 * 2 + (x - r - 112) // 40)
+                elif ui.contains(r, 332, 92, 32, x, y) and self.board.can_hug_width(panel):
+                    self.toggle_width(panel)
+                elif ui.contains(r + 94, 332, 96, 32, x, y):
+                    self.stack_edit(11)
+                elif ui.contains(r, 368, 192, 72, x, y) and (y - 368) % 36 < 32:
+                    self.stack_edit(7 + (y - 368) // 36 * 2 + (x - r) // 96)
+                return
+            if ui.contains(r, 114, 102, 34, x, y):
+                self.stacking = False
+                self.pinning = not self.pinning
+                self.title.focused = False
+                return
+            if self.pinning and ui.contains(r, 148, 192, 302, x, y):
+                pinned: ui.Layer = self.board.layers[self.selected]
+                if self.board.in_row(pinned) or self.board.can_fill_height(pinned):
+                    fixed = pinned.share == 0
+                    if self.board.can_fill_height(pinned):
+                        fixed = pinned.height_share == 0
+                    if self.board.can_hug_width(pinned):
+                        if ui.contains(r, 182, 190, 32, x, y):
+                            if x < r + 64:
+                                self.size_edit(3, 0)
+                            elif x < r + 126:
+                                if fixed:
+                                    self.size_edit(0, 1)
+                            elif not pinned.hug_width:
+                                self.toggle_width(pinned)
+                            return
+                        if pinned.hug_width:
+                            return
+                    if ui.contains(r, 182, 92, 32, x, y):
+                        self.size_edit(3, 0)
+                    elif ui.contains(r + 98, 182, 92, 32, x, y) and fixed:
+                        self.size_edit(0, 1)
+                    elif ui.contains(r, 356, 190, 32, x, y):
+                        self.size_edit(4, 0)
+                    elif ui.contains(r + 110, 226, 80, 116, x, y) and (y - 226) % 42 < 32:
+                        field = (y - 226) // 42
+                        delta = 1
+                        if field > 0:
+                            delta = 8
+                        if x < r + 152:
+                            delta = -delta
+                        self.size_edit(field, delta)
+                    return
+                if self.board.in_grid(pinned):
+                    if ui.contains(r, 278, 192, 112, x, y):
+                        self.span_edit(1 + (x - r) // 32, 1 + (y - 278) // 28)
+                    elif ui.contains(r, 406, 190, 32, x, y):
+                        self.span_edit(1, 1)
+                    elif ui.contains(r + 110, 188, 80, 74, x, y) and (y - 188) % 42 < 32:
+                        step = -1
+                        if x >= r + 152:
+                            step = 1
+                        if y < 230:
+                            self.span_edit(pinned.column_span + step, pinned.row_span)
+                        else:
+                            self.span_edit(pinned.column_span, pinned.row_span + step)
+                    return
+                old = self.flow.source()
+                if ui.contains(r, 188, 192, 114, x, y):
+                    if self.board.can_hug_width(pinned) and y >= 264 and x >= r + 98:
+                        self.toggle_width(pinned)
+                        return
+                    pinned.pins = pinned.pins // 3 * 3 + (y - 188) // 38
+                    if pinned.pins % 3 == 2:
+                        pinned.hug_width = False
+                if ui.contains(r, 334, 192, 114, x, y):
+                    vertical = (y - 334) // 38
+                    if vertical < 2 or pinned.kind in ["Panel", "Rule"]:
+                        pinned.pins = vertical * 3 + pinned.pins % 3
+                self.remember(old, self.selected)
+                self.notice = "Resize the artboard or parent panel to test these constraints."
+                return
+            if not self.pinning and not self.stacking:
+                if panel.kind in ["Label", "Heading"] and ui.contains(r, 184, 192, 36, x, y) and (x >= r + 130 or "\n" in panel.title):
+                    self.open_text_editor()
+                    return
+                self.title.update(event)
+        if self.filter.focused or self.title.focused and self.selected >= 0:
+            return
+        if ui.contains(self.bar_x, self.bar_y + 48 + self.screen(self.board.height) + 10, 480, 28, x, y) or ui.contains(r, 116, 192, 32, x, y):
+            self.choose(-1)
+            self.notice = "Artboard dimensions   /   Width 240 to 1600, height 160 to 1000"
+            return
+        if self.selected < 0 and ui.contains(r, 226, 192, 30, x, y):
+            self.set_field((x - r) // 96)
+            return
+        if ui.contains(12, 115, 168, 34, x, y):
+            self.library = x >= 98
+            self.filter = ui.TextBox("", False)
+            self.catalog_page = 0
+            return
+        if self.library and ui.contains(14, 544, 164, 32, x, y):
+            self.open_library()
+            return
+        if self.library and ui.contains(14, 502, 164, 32, x, y):
+            if x < 96:
+                self.catalog_page = max(0, self.catalog_page - 1)
+            else:
+                self.catalog_page += 1
+            return
+        if ui.contains(14, 218, 164, 40 * len(self.tools), x, y):
+            if self.library:
+                component: ui.Layer = self.catalog[self.tools[(y - 218) // 40]]
+                self.before = self.flow.source()
+                start = len(self.board.layers)
+                if self.flow.instantiate(component, self.serial):
+                    self.serial += len(self.board.layers) - start
+                    self.choose(start)
+                    self.dx = component.width // 2
+                    self.dy = component.height // 2
+                    self.gesture = "insert"
+                    self.notice = "Linked instance. Press Ctrl+U to choose which properties stay local."
+                else:
+                    self.notice = "The component needs more space or more available layers."
+                return
+            self.before = self.flow.source()
+            self.insert(self.tools[(y - 218) // 40])
+            return
+        if ui.contains(14, 594, 94, 32, x, y):
+            self.snap = not self.snap
+            return
+        if ui.contains(114, 594, 64, 32, x, y):
+            old = self.flow.source()
+            self.board.layers = []
+            self.board.focus = -1
+            self.choose(-1)
+            self.remember(old, self.previous)
+            self.notice = "Empty artboard.   Ctrl+Z restores the previous layout."
+            return
+        if ui.contains(r, 488, 196, self.height - 522, x, y):
+            rows = self.layer_rows()
+            at = len(rows) - 1 - self.scroll - (y - 488) // 26
+            index = -1
+            if at >= 0:
+                index = rows[at]
+            if index >= 0:
+                row_node: ui.Layer = self.board.layers[index]
+                if x < r + 18 and row_node.kind == "Panel":
+                    self.fold_row(index)
+                    return
+                if x >= r + 148:
+                    self.layer_flag(index, x >= r + 172)
+                    return
+                if not self.board.available(index, True):
+                    self.notice = "Show or unlock this layer and its parents before editing."
+                    return
+                if event.endswith(" ctrl"):
+                    self.selection.toggle(self.board, index)
+                    self.sync_selection()
+                elif event.endswith(" local"):
+                    self.extend_rows(index)
+                else:
+                    if index not in self.selection.indices:
+                        self.choose(index)
+                    self.before = self.flow.source()
+                    self.gesture = "reorder"
+                    self.notice = "Drop on a panel to nest, between rows to reorder, or on Layers to move to the root."
+            return
+        mx = self.logical(x - self.offset_x)
+        my = self.logical(y - self.offset_y)
+        inside = ui.contains(self.board.left, self.board.top, self.board.width, self.board.height, mx, my)
+        if inside and (event.endswith(" local") or event.endswith(" ctrl")):
+            self.selection.toggle(self.board, self.board.pick(mx, my, True))
+            self.sync_selection()
+            return
+        if len(self.selection.indices) > 1:
+            if ui.contains(r, 204, 192, 112, x, y):
+                self.batch("align " + str((y - 204) // 40 * 2 + (x - r) // 96))
+                return
+            if ui.contains(r, 330, 192, 32, x, y):
+                self.batch("align " + str(6 + (x - r) // 96))
+                return
+            if ui.contains(r, 388, 192, 32, x, y):
+                if x < r + 96:
+                    self.batch("Ctrl+D")
+                else:
+                    self.batch("Delete")
+                return
+            if inside and self.board.pick(mx, my, True) in self.selection.indices:
+                self.before = self.flow.source()
+                self.gesture = "batch"
+                self.dx = mx - self.board.left
+                self.dy = my - self.board.top
+                return
+        if self.selected >= 0 and len(self.selection.indices) == 1:
+            item: ui.Layer = self.board.layers[self.selected]
+            if ui.contains(r + 100, 148, 92, 32, x, y):
+                if item.component > 0:
+                    self.open_overrides(item)
+                    return
+                old = self.flow.source()
+                self.flow.share(item)
+                self.remember(old, self.selected)
+                self.library = item.component > 0
+                self.filter = ui.TextBox("", False)
+                self.catalog_page = 0
+                self.notice = "Instance detached. Edits are local."
+                if self.library:
+                    self.notice = "Drag from Shared to reuse this widget. Text, color and values stay linked."
+                return
+            if ui.contains(r, 226, 192, 62, x, y):
+                self.set_field((y - 226) // 32 * 2 + (x - r) // 96)
+                return
+            if ui.contains(r, 292, 192, 28, x, y) and item.kind in ["Label", "Heading", "Rule", "Panel", "Button"]:
+                old = self.flow.source()
+                slot = (x - r) // 48
+                if slot == 3 and item.tone >= 4:
+                    self.open_colors()
+                    return
+                item.tone = slot
+                self.flow.propagate(item)
+                self.remember(old, self.selected)
+                return
+            if item.kind in ["Label", "Heading"] and ui.contains(r + 88, 414, 104, 32, x, y):
+                self.open_type()
+                return
+            if item.kind == "Panel" and ui.contains(r + 96, 414, 92, 32, x, y):
+                self.edit("group")
+                return
+            if item.kind == "Button" and len(self.flow.pages) > 1 and ui.contains(r + 96, 414, 92, 32, x, y):
+                old = self.flow.source()
+                if len(self.flow.pages) > 5:
+                    self.open_boards(True)
+                    return
+                item.value = (item.value + 1) % (len(self.flow.pages) + 1)
+                self.remember(old, self.selected)
+                self.notice = "Link cycles through destination boards. Try it in Preview."
+                return
+            if ui.contains(r, 334, 192, 112, x, y) and (y - 334) % 40 < 32 and not (y >= 414 and x >= r + 88 and (item.kind == "Panel" or item.kind == "Button" and len(self.flow.pages) > 1)):
+                actions = ["minus", "plus", "center", "back", "front", "Ctrl+D", "Delete", "Delete", "Delete"]
+                self.edit(actions[(y - 334) // 40 * 3 + (x - r) // 64])
+                return
+            ax = self.board.left + item.x + item.width
+            ay = self.board.top + item.y + item.height
+            if ui.contains(self.offset_x + self.screen(ax) - 8, self.offset_y + self.screen(ay) - 8, 16, 16, x, y):
+                self.before = self.flow.source()
+                self.gesture = "size"
+                self.dx = ax - mx
+                self.dy = ay - my
+                return
+        if inside:
+            self.choose(self.board.pick(mx, my, True))
+            if self.selected >= 0:
+                picked: ui.Layer = self.board.layers[self.selected]
+                self.before = self.flow.source()
+                self.gesture = "move"
+                self.dx = mx - self.board.left - picked.x
+                self.dy = my - self.board.top - picked.y
+            else:
+                self.gesture = "marquee"
+                self.before = self.flow.source()
+                self.dx = mx - self.board.left
+                self.dy = my - self.board.top
+                self.end_x = self.dx
+                self.end_y = self.dy
+
+    def draw(self, w, h, path):
+        self.height = h
+        self.side = w - 212
+        r = self.side
+        if w < 936 or h < 672:
+            ui.heading(28, 144, w - 56, "Enlarge the window to 936 x 672 for Design")
+            return
+        if self.canvas_open:
+            self.draw_canvas(w, h)
+            return
+        if not self.enabled:
+            stamp(r - 8, 18, 180, "New layout", True)
+            ui.heading(48, 188, w - 96, "Start a native layout")
+            ui.label(48, 244, w - 96, "This file contains custom code. Designer keeps that source intact.")
+            ui.label(48, 280, w - 96, "Choose New layout to start in a separate file, or open a Designer .pyr in the editor.")
+            ui.label(48, 340, w - 96, self.notice)
+            return
+        if self.markup_open:
+            stamp(r - 62, 18, 92, "Cancel", False)
+            stamp(r + 38, 18, 150, "Import    F6", True)
+            ui.heading(22, 128, w - 44, "HTML   /   Artboard " + str(self.flow.index + 1))
+            ui.caption(22, 172, w - 44, 15, ui.theme.subtle, "Inline CSS and native controls. Scripts, URLs and external styles are not loaded.")
+            self.markup.place(22, 212, w - 44, h - 270)
+            self.markup.draw()
+            ui.caption(22, h - 40, w - 44, 15, ui.theme.accent, self.feedback)
+            return
+        if not self.preview:
+            stamp(r - 538, 18, 80, "Colors", False)
+            stamp(r - 452, 18, 84, "Canvas", False)
+            stamp(r - 362, 18, 76, "HTML", False)
+        names = ["Undo", "Redo", "Preview", "Code", "Save"]
+        first = 0
+        if self.preview:
+            first = 2
+            names[2] = "Design"
+        for i in range(first, 5):
+            stamp(r - 278 + i * 94, 18, 86, names[i], i == 4 or self.preview and i == 2)
+        filename = path.replace("\\", "/").split("/")[-1]
+        if path.startswith("* ") and not filename.startswith("* "):
+            filename = "* " + filename
+        if r >= 832:
+            ui.caption(144, 23, r - 692, 15, ui.theme.chrome_text, filename)
+        elif path.startswith("* "):
+            ui.caption(144, 23, 28, 15, ui.theme.chrome_text, "*")
+        ui.panel(0, 104, 192, h - 138, ui.theme.paper)
+        ui.panel(r - 14, 104, 226, h - 138, ui.theme.paper)
+        stamp(14, 116, 80, "Widgets", not self.library)
+        stamp(98, 116, 80, "Shared", self.library)
+        self.filter.place(14, 158, 164, 36)
+        self.filter.draw()
+        if self.filter.text == "" and not self.filter.focused:
+            ui.caption(26, 166, 130, 14, ui.theme.subtle, "Find a widget")
+        self.tools = []
+        glyph = ["H", "T", "I", "B", "X", "S", "%", "P", "-"]
+        if self.library:
+            self.catalog = self.flow.components()
+            found: list[int] = []
+            for slot in range(len(self.catalog)):
+                component: ui.Layer = self.catalog[slot]
+                if self.filter.text.lower() in (component.kind + " " + component.title + " " + component.variant).lower():
+                    found.append(slot)
+            self.catalog_page = min(self.catalog_page, max(0, (len(found) - 1) // 7))
+            self.tools = found[self.catalog_page * 7:self.catalog_page * 7 + 7]
+            for number in range(len(self.tools)):
+                instance: ui.Layer = self.catalog[self.tools[number]]
+                iy = 218 + number * 40
+                ui.panel(14, iy, 28, 28, 14153452)
+                ui.caption(22, iy + 3, 20, 15, ui.theme.accent, instance.kind[:1])
+                if instance.variant == "Default":
+                    ui.caption(51, iy + 3, 126, 15, ui.theme.ink, instance.title)
+                else:
+                    ui.caption(51, iy - 4, 126, 14, ui.theme.ink, instance.title)
+                    ui.caption(51, iy + 13, 126, 12, ui.theme.accent, instance.variant)
+            if len(found) == 0:
+                ui.label(14, 224, 164, "No matches")
+                ui.caption(14, 268, 166, 14, ui.theme.subtle, "Select a widget and")
+                ui.caption(14, 290, 166, 14, ui.theme.subtle, "choose Reuse.")
+            if len(found) > 7:
+                stamp(14, 502, 78, "Prev", False)
+                stamp(100, 502, 78, "Next", False)
+            stamp(14, 544, 164, "Import file   Ctrl+P", False)
+        for j in range(len(self.board.kinds)):
+            if not self.library and self.filter.text.lower() in self.board.kinds[j].lower():
+                y = 218 + len(self.tools) * 40
+                self.tools.append(j)
+                ui.panel(14, y, 28, 28, ui.theme.control)
+                ui.caption(22, y + 3, 20, 15, ui.theme.accent, glyph[j])
+                ui.caption(54, y + 3, 124, 15, ui.theme.ink, self.board.kinds[j])
+                ui.caption(160, y + 2, 16, 16, ui.theme.subtle, "+")
+        snap = "Snap off"
+        if self.snap:
+            snap = "Snap 8 px"
+        stamp(14, 594, 94, snap, self.snap)
+        stamp(114, 594, 64, "Clear", False)
+        self.zoom = min(self.limit, (w - 442) * 100 // self.board.width, (h - 250) * 100 // self.board.height)
+        vw = self.screen(self.board.width)
+        vh = self.screen(self.board.height)
+        left = 192 + (w - 418 - vw) // 2
+        top = 104 + (h - 138 - vh) // 2
+        self.offset_x = 0
+        self.offset_y = 0
+        if self.zoom < 100:
+            self.offset_x = left
+            self.offset_y = top
+        self.bar_x = 192 + (w - 418 - 480) // 2
+        self.bar_y = top - 48
+        start_tab = self.flow.index // 5 * 5
+        for p in range(start_tab, min(start_tab + 5, len(self.flow.pages))):
+            stamp(self.bar_x + (p - start_tab) * 32, self.bar_y, 28, str(p + 1), p == self.flow.index)
+        stamp(self.bar_x + 160, self.bar_y, 90, "Boards", False)
+        if not self.preview:
+            ops = ["+ New", "Clone", "Remove"]
+            for j in range(3):
+                stamp(self.bar_x + 256 + j * 75, self.bar_y, 71, ops[j], False)
+        else:
+            ui.caption(self.bar_x + 376, self.bar_y + 6, 104, 14, ui.theme.accent, "LIVE PREVIEW")
+        ui.caption(self.bar_x, top + vh + 7, 140, 14, ui.theme.ink, self.board.display_title(self.flow.index))
+        ui.caption(self.bar_x, top + vh + 24, 140, 13, ui.theme.subtle, f"{self.board.width} x {self.board.height}")
+        if not self.preview:
+            stamp(self.bar_x + 146, top + vh + 10, 54, "PNG", False)
+            compare_label = "Snapshot"
+            if self.reference_name != "":
+                compare_label = "Compare"
+            stamp(self.bar_x + 206, top + vh + 10, 116, compare_label, self.compare_mode > 0)
+        stamp(self.bar_x + 328, top + vh + 10, 32, "-", False)
+        stamp(self.bar_x + 364, top + vh + 10, 78, str(self.zoom) + "% Fit", self.limit == 100)
+        stamp(self.bar_x + 446, top + vh + 10, 32, "+", False)
+        ui.panel(left + 4, top + 5, vw, vh, 13686232)
+        if self.compare_mode > 0 and not self.preview:
+            self.offset_x = left
+            self.offset_y = top
+            changed = self.board.draw_comparison(left, top, self.zoom, self.compare_mode, self.compare_amount)
+            self.draw_compare(changed)
+        else:
+            self.board.draw_scaled(left, top, self.zoom)
+        if self.preview:
+            ui.panel(0, 104, 192, h - 138, ui.theme.paper)
+            ui.caption(16, 123, 160, 14, ui.theme.accent, "PREVIEW")
+            ui.label(16, 164, 162, "Tab to move focus.")
+            ui.label(16, 196, 162, "F9 to edit.")
+        if not self.preview and len(self.selection.indices) == 1:
+            if self.pinning:
+                stamp(r, 114, 102, "Properties", True)
+            else:
+                pin_title = "Resize pins"
+                if self.board.in_grid(self.board.layers[self.selected]):
+                    pin_title = "Grid span"
+                if self.board.in_row(self.board.layers[self.selected]):
+                    pin_title = "Row width"
+                if self.board.can_fill_height(self.board.layers[self.selected]):
+                    pin_title = "Height"
+                stamp(r, 114, 102, pin_title, False)
+        else:
+            ui.caption(r, 123, 106, 14, ui.theme.accent, "PROPERTIES")
+        if not self.preview:
+            panel_selected = False
+            if len(self.selection.indices) == 1:
+                target: ui.Layer = self.board.layers[self.selected]
+                panel_selected = target.kind == "Panel"
+            if panel_selected:
+                stack_label = "Stack"
+                if self.stacking:
+                    stack_label = "Done"
+                stamp(r + 108, 114, 84, stack_label, self.stacking)
+            else:
+                ui.caption(r + 112, 123, 80, 14, ui.theme.accent, "Artboard")
+        if self.preview:
+            ui.label(r, 164, 192, "Try the controls.")
+            ui.label(r, 196, 192, "Changes reset on exit.")
+        elif len(self.selection.indices) > 1:
+            ui.label(r, 161, 190, str(len(self.selection.indices)) + " layers selected")
+            for idx in self.selection.indices:
+                chosen: ui.Layer = self.board.layers[idx]
+                outline(left + self.screen(chosen.x) - 2, top + self.screen(chosen.y) - 2, self.screen(chosen.width) + 4, self.screen(chosen.height) + 4, ui.theme.accent)
+            commands = ["Left", "Center", "Right", "Top", "Middle", "Bottom"]
+            for c in range(6):
+                stamp(r + c % 2 * 96, 204 + c // 2 * 40, 90, commands[c], False)
+            stamp(r, 330, 90, "Space X", False)
+            stamp(r + 96, 330, 90, "Space Y", False)
+            stamp(r, 388, 90, "Duplicate", True)
+            stamp(r + 96, 388, 90, "Delete", False)
+        elif self.selected < 0:
+            if self.gesture == "marquee":
+                outline(left + self.screen(min(self.dx, self.end_x)), top + self.screen(min(self.dy, self.end_y)), max(2, self.screen(abs(self.end_x - self.dx))), max(2, self.screen(abs(self.end_y - self.dy))), ui.theme.accent)
+            ui.label(r, 164, 192, "Artboard size")
+            sizes = [self.board.width, self.board.height]
+            dims = ["W", "H"]
+            for k in range(2):
+                ox = r + k * 96
+                ui.caption(ox, 230, 18, 14, ui.theme.subtle, dims[k])
+                if self.field == k:
+                    self.number.place(ox + 19, 226, 72, 28)
+                    self.number.draw()
+                else:
+                    ui.panel(ox + 19, 226, 72, 28, ui.theme.canvas)
+                    ui.code(ox + 29, 230, 56, ui.theme.ink, str(sizes[k]))
+            ui.caption(r, 274, 196, 14, ui.theme.subtle, "Width    240 - 1600")
+            ui.caption(r, 302, 196, 14, ui.theme.subtle, "Height   160 - 1000")
+        else:
+            node: ui.Layer = self.board.layers[self.selected]
+            px = left + self.screen(node.x)
+            py = top + self.screen(node.y)
+            if self.layer_mode != "Pick layer":
+                outline(px - 3, py - 3, self.screen(node.width) + 6, self.screen(node.height) + 6, ui.theme.accent)
+                ui.panel(left + self.screen(node.x + node.width) - 5, top + self.screen(node.y + node.height) - 5, 10, 10, ui.theme.accent)
+            ui.caption(r, 155, 98, 15, ui.theme.ink, node.kind + " " + str(node.key))
+            if node.component == 0:
+                stamp(r + 100, 148, 92, "Reuse", False)
+            else:
+                link_label = "Linked"
+                if node.overrides > 0:
+                    link_label = "Overrides"
+                stamp(r + 100, 148, 92, link_label, True)
+            if node.kind in ["Label", "Heading"]:
+                self.title.place(r, 184, 126, 36)
+                stamp(r + 130, 185, 62, "Edit", False)
+            else:
+                self.title.place(r, 184, 192, 36)
+            self.title.draw()
+            fields = ["X", "Y", "W", "H"]
+            values = [node.x, node.y, node.width, node.height]
+            for field in range(4):
+                fx = r + field % 2 * 96
+                fy = 226 + field // 2 * 32
+                ui.caption(fx, fy + 4, 18, 14, ui.theme.subtle, fields[field])
+                if self.field == field:
+                    self.number.place(fx + 19, fy, 72, 28)
+                    self.number.draw()
+                else:
+                    if field != 3 or not node.auto_height and not node.hug_height and node.kind in ["Panel", "Rule", "Heading", "Label"]:
+                        ui.panel(fx + 19, fy, 72, 28, ui.theme.canvas)
+                    ui.code(fx + 29, fy + 4, 56, ui.theme.ink, str(values[field]))
+            if node.kind in ["Label", "Heading", "Rule", "Panel", "Button"]:
+                for z in range(4):
+                    slot = z
+                    if z == 3 and node.tone >= 4:
+                        slot = node.tone
+                    shade = self.board.tokens.ink(slot)
+                    if node.kind == "Panel":
+                        shade = self.board.tokens.fill(slot)
+                    ui.panel(r + z * 48, 292, 40, 24, shade)
+                    if slot == node.tone:
+                        ui.panel(r + z * 48 + 14, 302, 12, 4, ui.contrast_ink(shade))
+            elif node.kind != "Input":
+                ui.label(r, 292, 192, "Value   " + str(node.value))
+            buttons = ["-", "+", "Align", "Back", "Front", "Copy"]
+            for b in range(6):
+                stamp(r + b % 3 * 64, 334 + b // 3 * 40, 60, buttons[b], False)
+            if node.kind == "Panel":
+                stamp(r, 414, 88, "Delete", False)
+                grouped = len(self.board.family(node)) > 1
+                group_title = "Group"
+                if grouped:
+                    group_title = "Release"
+                stamp(r + 96, 414, 92, group_title, grouped)
+            elif node.kind in ["Heading", "Label"]:
+                stamp(r, 414, 84, "Delete", False)
+                stamp(r + 88, 414, 100, "Type " + str(node.font_size) + " px", False)
+            elif node.kind == "Button" and len(self.flow.pages) > 1:
+                stamp(r, 414, 88, "Delete", False)
+                link = "Link off"
+                if node.value > 0:
+                    link = "Link to " + str(node.value)
+                stamp(r + 96, 414, 92, link, node.value > 0)
+            else:
+                stamp(r, 414, 188, "Delete layer", False)
+        if self.stacking and not self.preview and len(self.selection.indices) == 1:
+            stack_node: ui.Layer = self.board.layers[self.selected]
+            ui.panel(r, 148, 194, 302, ui.theme.paper)
+            axes = ["Free", "Row", "Column"]
+            for a in range(3):
+                stamp(r + a * 64, 150, 62, axes[a], stack_node.axis == a)
+            stamp(r, 188, 92, "Wrap", stack_node.axis == 3)
+            stamp(r + 96, 188, 92, "Grid", stack_node.axis == 4)
+            labels = ["Gap", "Padding"]
+            amounts = [stack_node.gap, stack_node.inset]
+            for line in range(2):
+                sy = 224 + line * 36
+                ui.caption(r, sy + 6, 66, 14, ui.theme.ink, labels[line])
+                ui.code(r + 70, sy + 4, 40, ui.theme.ink, str(amounts[line]))
+                stamp(r + 112, sy, 36, "-", False)
+                stamp(r + 152, sy, 36, "+", False)
+            if stack_node.axis == 4:
+                columns_label = "Cols Auto"
+                if stack_node.grid_columns > 0:
+                    columns_label = "Cols " + str(stack_node.grid_columns)
+                stamp(r, 296, 92, columns_label, False)
+            elif stack_node.axis != 0:
+                alignment = ["Start", "Center", "End", "Between", "Around", "Even"]
+                stamp(r, 296, 92, alignment[stack_node.justify], stack_node.justify != 0)
+            else:
+                ui.caption(r, 303, 92, 14, ui.theme.accent, "FREE")
+            ui.code(r + 100, 300, 90, ui.theme.ink, f"{stack_node.width}x{stack_node.height}")
+            if self.board.can_hug_width(stack_node):
+                stamp(r, 332, 92, "Hug width", stack_node.hug_width)
+            else:
+                ui.caption(r, 339, 92, 14, ui.theme.accent, "Width set")
+            stamp(r + 94, 332, 96, "Hug height", stack_node.hug_height)
+            choices = ["Start", "Center", "End", "Stretch"]
+            for pos in range(4):
+                stamp(r + pos % 2 * 96, 368 + pos // 2 * 36, 92, choices[pos], stack_node.cross == pos)
+        if self.pinning and not self.preview and len(self.selection.indices) == 1:
+            pinned: ui.Layer = self.board.layers[self.selected]
+            ui.panel(r, 148, 194, 302, ui.theme.paper)
+            if self.board.in_row(pinned) or self.board.can_fill_height(pinned):
+                self.draw_size(r, pinned)
+            elif self.board.in_grid(pinned):
+                self.draw_span(r, pinned)
+            else:
+                ui.caption(r, 158, 190, 14, ui.theme.accent, "HORIZONTAL")
+                ui.caption(r, 306, 190, 14, ui.theme.accent, "VERTICAL")
+                horizontal = ["Left", "Right", "Stretch width"]
+                vertical = ["Top", "Bottom", "Stretch height"]
+                for pin in range(3):
+                    if pin == 2 and self.board.can_hug_width(pinned):
+                        stamp(r, 264, 92, "Stretch", pinned.pins % 3 == 2 and not pinned.hug_width)
+                        stamp(r + 98, 264, 92, "Hug", pinned.hug_width)
+                    else:
+                        stamp(r, 188 + pin * 38, 190, horizontal[pin], pinned.pins % 3 == pin)
+                    if pin < 2 or pinned.kind in ["Panel", "Rule"]:
+                        stamp(r, 334 + pin * 38, 190, vertical[pin], pinned.pins // 3 == pin)
+        if not self.preview:
+            if self.guide_x >= 0:
+                ui.panel(left + self.screen(self.guide_x), top, 1, vh, 14106970)
+            if self.guide_y >= 0:
+                ui.panel(left, top + self.screen(self.guide_y), vw, 1, 14106970)
+        ui.caption(r, 456, 96, 14, ui.theme.accent, "LAYERS   /   " + str(len(self.board.layers)))
+        if not self.preview:
+            stamp(r + 98, 450, 44, "Find", False)
+            if self.selected >= 0:
+                stamp(r + 144, 450, 50, "Name", False)
+        rows = self.layer_rows()
+        for k in range(max(1, (h - 522) // 26)):
+            at = len(rows) - 1 - self.scroll - k
+            if at >= 0:
+                index = rows[at]
+                layer: ui.Layer = self.board.layers[index]
+                by = 488 + k * 26
+                if index in self.selection.indices:
+                    ui.panel(r - 4, by, 196, 25, 14153452)
+                indent = 0
+                parent = layer.parent
+                while parent >= 0 and indent < 60:
+                    ancestor: ui.Layer = self.board.layers[self.board.lookup(parent)]
+                    indent += 12
+                    parent = ancestor.parent
+                if layer.kind == "Panel":
+                    ui.panel(r + 2, by + 12, 10, 2, ui.theme.accent)
+                    if layer.key in self.folded:
+                        ui.panel(r + 6, by + 8, 2, 10, ui.theme.accent)
+                    indent = max(14, indent)
+                elif indent > 0:
+                    ui.panel(r + indent - 6, by + 5, 2, 14, ui.theme.accent)
+                color = ui.theme.ink
+                if not self.board.available(index, True):
+                    color = ui.theme.subtle
+                ui.caption(r + 4 + indent, by + 2, 140 - indent, 14, color, layer.display_name())
+                if not self.preview:
+                    self.layer_icons(r + 148, by, layer)
+        if self.gesture == "reorder" and self.drop_y >= 0:
+            outline(r - 5, self.drop_y, 200, self.drop_height, ui.theme.accent)
+        notice_width = w - 34
+        if len(self.watch_names) > 0 and not self.preview and self.layer_mode == "":
+            notice_width = r - 32
+            title = "Libraries   Ctrl+W"
+            if self.watch_alerts > 0:
+                title = "Libraries (" + str(self.watch_alerts) + ")   Ctrl+W"
+            stamp(r, h - 34, 192, title, self.watch_alerts > 0)
+        ui.caption(18, h - 28, notice_width, 14, ui.theme.accent, self.notice)
+        if self.layer_mode == "PNG":
+            self.draw_png()
+        elif self.layer_mode == "Libraries":
+            self.draw_watches()
+        elif self.layer_mode in ["Library file", "Library items"]:
+            self.draw_library()
+        elif self.layer_mode == "Refresh":
+            self.draw_refresh()
+        elif self.layer_mode == "Sync":
+            self.draw_sync()
+        elif self.layer_mode == "Variants":
+            self.draw_variants()
+        elif self.layer_mode == "Overrides":
+            self.draw_overrides()
+        elif self.layer_mode == "Pick layer":
+            self.draw_overlap(left, top)
+        elif self.layer_mode != "":
+            self.draw_layer_dialog()
+        if self.boards_open:
+            self.draw_boards()
+        if self.colors_open:
+            self.draw_colors()
+        if self.type_open:
+            self.draw_type()
+        if self.copy_open:
+            self.draw_text_editor()
+
+    def layer_icons(self, x, y, node: ui.Layer):
+        ink = ui.theme.subtle
+        if node.hidden:
+            ui.panel(x + 4, y + 12, 14, 2, ink)
+        else:
+            ui.panel(x + 5, y + 8, 12, 1, ink)
+            ui.panel(x + 5, y + 16, 12, 1, ink)
+            ui.panel(x + 3, y + 10, 2, 5, ink)
+            ui.panel(x + 17, y + 10, 2, 5, ink)
+            ui.panel(x + 9, y + 10, 4, 5, ink)
+        if node.locked:
+            outline(x + 30, y + 5, 9, 10, ui.theme.accent)
+            ui.panel(x + 28, y + 11, 13, 9, ui.theme.accent)
+        else:
+            ui.panel(x + 30, y + 6, 1, 6, ink)
+            ui.panel(x + 30, y + 5, 8, 1, ink)
+            ui.panel(x + 38, y + 6, 1, 3, ink)
+            outline(x + 28, y + 11, 13, 9, ink)

@@ -36,6 +36,773 @@ The last command writes `apps/logsum_desktop.exe` on Windows or
 after the source path on a run command to replace the demo data.
 The default fixture path assumes the repository root as working directory.
 
+## Design a native layout
+
+Run `pythrust workbench --design` to start a layout in a new numbered
+file in the current folder. Nothing is written until you save. To try a
+linked prototype, run `pythrust workbench --design examples/native-ui/setup.pyr`.
+Press F9 and choose **Next step** to test navigation. **Go back** returns
+to the first screen. All values are local. The single-screen
+[weekly digest](../examples/native-ui/digest.pyr) is also available.
+
+The **Design** tab also works with an empty .pyr file in Workbench. Use a
+window of at least 936 by 672. The starter shows a subscription form.
+Clear empties the current artboard and can be undone.
+
+1. Search the widget list and click or drag a control onto the 480 by 400
+   artboard. Layers are listed front to back. Click a layer to select it
+   even when it is covered. Use the wheel to scroll longer lists.
+2. Drag to move, or nudge with the arrows. With Snap enabled a single layer
+   follows nearby edges and centers, with red guides and an 8 px grid
+   elsewhere. Turn Snap off for individual pixels. The lower-right handle adjusts width. Panels
+   and rules also resize vertically. Align centers a layer within its parent.
+   Click X, Y, W or H for exact pixels. Enter applies, Tab advances and
+   Escape cancels. Fixed-height controls keep their native height.
+3. Edit text or the initial value in Properties. Back and Front change the
+   stacking order. Ctrl+D duplicates. Delete removes a layer. Undo and redo
+   use Ctrl+Z and Ctrl+Y. Each completed drag is one edit.
+4. Preview (F9) runs the controls locally. Tab moves between controls.
+   Returning to Design resets the preview values. Code opens the generated
+   source in the editor. Ctrl+S saves through the normal conflict checks.
+5. Run the saved program with `pythrust run layout-1.pyr` or build it with
+   `pythrust build layout-1.pyr`. Use the filename shown in the toolbar.
+
+### Artboards and links
+
+Open `pythrust workbench --design examples/native-ui/tour.pyr` for a
+ten-screen example. Choose **Boards** or Ctrl+B to search by name or
+number. Up and Down move one result, Page Up and Page Down skip eight.
+Enter opens the highlighted board. Choose **Rename** or Ctrl+R to edit
+its name. An empty name restores automatic numbering. **Up** and **Dn**
+or Ctrl+Up and Ctrl+Down move a screen in the prototype sequence. Links
+follow their destinations through reordering. Moving a screen in this
+list keeps its manually placed canvas coordinates.
+
+Use **+ New** or **Clone** to add a screen. The five numbered shortcuts
+follow the current screen. Ctrl+Left or Ctrl+Right switch screens. **Artboard** in Properties lets
+you edit the width (240–1600) and height (160–1000). Move layers inside
+the new bounds before shrinking. The canvas fits large boards to the window.
+Use **−** and **+** below the board to change magnification and click the
+percentage to fit again. The maximum is 100%. Coordinates, saved dimensions
+and the size of the standalone application stay in native pixels.
+
+Select a button and press Ctrl+K to search for a destination or remove
+its link. The **Link** control cycles through up to five screens and opens
+the picker for larger designs. F9 runs the prototype. Inputs keep their
+values as you navigate until you exit Preview. The standalone app opens
+on the first screen. Named screens and narrow windows use previous and
+next arrows when showing the current title. Ctrl+Left and Ctrl+Right
+also work in standalone prototypes. Deleting a screen clears links to
+it and adjusts the remaining destinations. Undo restores both the screen
+and its links.
+
+### Multi-artboard canvas
+
+Open `pythrust workbench --design examples/native-ui/setup.pyr` and
+choose **Canvas** (F4). Both screens are live drawings of the document.
+The canvas is for editing. F4, Enter or Escape returns to the selected
+board's inspector, where F9 runs the interactive prototype.
+
+- Drag a board's title or blank interior to move it. Drag a widget to
+  reposition it within its parent. Drag onto another board to move the
+  complete layer tree to its root. The destination outline turns red
+  when there is insufficient room. Links, pinning and relative positions
+  stay intact. Escape during a drag cancels it.
+- Drag the background to pan. The Hand tool and middle mouse button
+  pan even over a board. Arrow keys move the viewport.
+- Wheel over a point to zoom around it. The toolbar and Ctrl+- or Ctrl+=
+  zoom around the center. Ctrl+1 shows native pixels. Ctrl+0 fits all.
+  Tab and Shift+Tab focus the next or previous board.
+- **Arrange** places boards in rows of up to three. **+ New** adds a
+  blank board. Ctrl+Z and Ctrl+Y undo and redo document changes.
+  Ctrl+S saves through Workbench.
+
+Panning, zooming and focusing are local view changes. Moving and arranging
+boards saves their origins as canvas comments in generated source. Those
+coordinates do not change the size of a running application. The reusable
+`ui.CanvasView` draws a `ui.Storyboard` and provides fit, zoom, hit testing
+and placement. Zoom ranges from 1% to 400%. Board origins are limited to
+ten million pixels in either direction. Very distant boards can be farther
+apart than the minimum zoom can show together. Tab still reaches each one.
+
+### Responsive sizing
+
+Select one layer and open **Resize pins** (F11). Choose **Left** or **Right**
+to keep that margin, or **Stretch width** to keep both margins. Choose
+**Top** or **Bottom** for vertical placement. Panels and rules can also
+stretch vertically. Arrow keys cycle the two axes while the inspector is
+open. F11 or Escape closes it. Changes participate in undo and redo.
+
+Pins are relative to the immediate parent. For example, open
+`examples/native-ui/setup.pyr`, select **Artboard** and increase the width.
+The outer panel stretches, the input grows with its nested panel and the
+Next step button stays at the right. A change that would clip a child or
+shrink a layer below its minimum is rejected. Pins preserve margins but
+do not prevent siblings from overlapping.
+
+Generated programs with pins use `Artboard.fit_window` on resize. An axis
+that cannot fit keeps its last valid size. The visible area can clip at
+small window sizes. Designer zoom only changes magnification.
+
+### Layer names, search and protection
+
+In Design, **Find** or Ctrl+F searches all artboards by layer name,
+widget type, text or numeric ID. The current artboard comes first and
+each result shows its artboard number. Up and Down move through results.
+Enter switches to the matching board and expands the parent panels.
+Escape cancels. Use the minus or plus beside a panel to fold or expand
+its children without changing the document. Use **Name** or Ctrl+R to give a
+selected layer a private name up to 64 characters. Clear the name to use
+its widget text again. Names never change button messages or visible text.
+
+### Select an overlapping layer
+
+Open [stacks.pyr](../examples/native-ui/stacks.pyr) in Designer and
+right-click **Save preferences**. The inspector lists the button,
+**Actions** and **Notifications** from front to back. Ctrl+J opens the
+same list at the center of the selected layer. The square marks the point
+being inspected. Press Up or Down or use the wheel to outline each
+candidate without moving it. Home and End jump to the first and last.
+Click a row or press Enter to select and reveal it in Layers. Escape
+keeps the previous selection. Hidden and locked branches are skipped.
+
+For a custom picker, `board.layers_at(x, y, True)` returns every editable
+layer index under a point in drawing coordinates, frontmost first.
+Pass False to include locked layers, as in Preview. The call leaves the
+selection, stacking order and document unchanged.
+
+### Select and rename a range
+
+Open [collection.pyr](../examples/native-ui/collection.pyr) in Designer.
+Click **Night sky** in Layers, then Shift-click **Sunrise**. Shift+Up or
+Shift+Down moves the end of the range. Shift+Home and Shift+End extend
+to the first or last editable row. Ctrl-click a row to add or remove
+one layer. Folded descendants and locked or hidden layers are skipped.
+When a range includes both a panel and its contents, the panel is
+selected once.
+
+Click **Name** or press Ctrl+R. Enter `Print ## / {name}` to preview
+**Print 01 / Night sky** through **Print 06 / Sunrise**. Scroll or use
+Up and Down to review more than five names. Numbering follows the
+layer list from top to bottom. Use `#` for unpadded numbers, `##` for
+two digits, `{type}` for the widget type and `{name}` for the current
+display name. Clear the pattern to reset all selected names. Enter
+applies the batch, Escape cancels and Ctrl+Z undoes it in one step.
+A name over 64 characters prevents the entire batch from applying.
+
+The eye and padlock on each row toggle visibility and editing protection.
+Ctrl+H hides a selected layer and Ctrl+L locks it. Use the row controls
+to reveal or unlock it. A panel passes its state down to its children.
+Tab and Shift+Tab skip protected and hidden layers while designing.
+Locks prevent direct selection and edits. Parent transforms, shared content
+updates and automatic layout can still affect a locked child. Hidden
+layers keep their space in stacks and cannot receive preview input.
+Locked widgets remain interactive in previews and generated programs.
+All three settings participate in undo, native save and HTML exchange.
+
+### Automatic layout
+
+Open `pythrust workbench --design examples/native-ui/stacks.pyr`.
+Press F12 on a child to inspect its parent panel. Select **Stack** on
+a panel to choose Free, Row, Column, Wrap or Grid. Left and Right cycle layouts,
+Up and Down adjust the gap, and Escape closes the inspector.
+
+For every stack, **Hug height** (End in the Stack inspector) makes
+the panel follow its contents. A column adds its children's heights,
+gaps and padding. A row uses its tallest child and vertical padding.
+Nested panels measure their children at the final width, including
+auto-height text. Hug height takes precedence over vertical stretch.
+Switching to Free retains the current height and turns off hugging.
+In code set `panel.hug_height = True` on a row or column before reflow.
+
+Drag rows in Layers to change the sequence. The first painted child
+appears first in the stack, at the bottom of the front-to-back layer
+list. Stack positioning takes precedence over child pins. Padding and
+gap are in pixels. Start, Center, End and Stretch control alignment across
+the stack. In a row only panels and rules stretch vertically. Free keeps
+the latest positions. If the children cannot fit, the edit is rejected.
+
+Try `pythrust workbench --design examples/native-ui/collection.pyr`.
+Press F12 to select the parent grid. Run the same file with
+`pythrust run examples/native-ui/collection.pyr` and resize the window.
+The print sizes are sample buttons that print their labels when pressed.
+The checkboxes hold local state.
+
+* **Wrap** preserves child widths. A control that cannot fit on the
+  current row starts the next one. Each line uses its tallest child's
+  height. Gap separates controls and rows. The partially filled last row
+  has its own alignment.
+* **Grid** divides each row into equal columns. Auto fits as many 128 px
+  tracks as the controls request and the panel can fit, from 1 to 12. Click **Cols** or use Page Up and Page Down to cycle between
+  Auto and 1–12 fixed columns. Each must have at least 48 px. The final
+  row keeps the grid's column widths.
+* Open [spans.pyr](../examples/native-ui/spans.pyr) in Designer. Select
+  **View forecast** and press F11. Pick a rectangle or use Left and Right
+  for columns and Up and Down for rows. The step buttons reach 12 on
+  either axis. Reset restores one cell. Ctrl+Z undoes the edit.
+  The grid places children in layer order, skipping occupied cells.
+  Narrow windows temporarily reduce column spans to the available
+  tracks. Widening restores the requested spans.
+* For Row, Column and Wrap the button beside **Hug height** cycles
+  main-axis spacing. Page Up and Page Down also switch between Start,
+  Center, End, Between, Around and Even. The configured gap is a minimum.
+  The four buttons below control cross-axis alignment within each line.
+
+### Fit a caption
+
+Open [captions.pyr](../examples/native-ui/captions.pyr) in Designer.
+Change **Find projects** to **Find** and watch the search input use
+the extra space. The sample prints button actions locally. Narrow the
+artboard to wrap the category checkboxes onto more lines.
+
+Select a heading, label, button or checkbox, press F11 and choose **Hug**.
+Home toggles caption sizing while this inspector is open. In a row,
+**Fixed** keeps the current width and **Fill** assigns a weight instead.
+Grid tracks and stretched columns determine their own child widths.
+
+`board.fit_caption(child, True)` measures the longest explicit line with
+the drawing font, including repeated spaces. Buttons add 28 px for padding
+and checkboxes reserve 30 px for the mark and gap. The minimum is 48 px.
+A right-pinned caption keeps its right edge. A caption that cannot fit
+returns False and leaves the layout intact. Pass False to freeze its width.
+Call `board.reflow(-1, board.width, board.height)` after programmatic edits.
+
+### Fit a stack to its contents
+
+Open [toolbar.pyr](../examples/native-ui/toolbar.pyr) in Designer. With
+**Approve** selected, press F12 to inspect **Decision**. **Hug width**
+(Home) follows the buttons, their gap and the panel padding. **Hug height**
+(End) works independently. Try shortening **Request edits** to **Edit**
+or widening the artboard. The two button groups move onto one line when
+they fit. The sample prints button actions locally.
+
+Call `board.fit_width(panel, True)` for a Row, Column or Wrap panel.
+A row adds its child widths and gaps. A Fill child contributes its
+minimum width. A column uses its widest child. Wrap prefers a single
+line and breaks at the space available in its parent. All three add
+padding on both sides and respect the 48 px minimum. A right-pinned
+panel keeps its right edge. Pass False to freeze the measured width.
+
+Grid tracks and stretched columns assign widths to their direct children.
+Switching a fitted stack to Free or Grid freezes its width. If a size
+change would overflow the parent, the method returns False without
+moving the children.
+
+### Weighted row widths
+
+Open [weighted.pyr](../examples/native-ui/weighted.pyr) in Designer,
+select **Save preferences** and press F11. The buttons share the row
+in a 1:2 ratio. Resize the artboard to see the smaller button hold at
+88 px on narrow screens. Choose **Fixed** to keep the current width,
+or **Fill** to participate again. Left and Right change the weight.
+Up and Down adjust the minimum in 8 px steps. **Cap at current width**
+sets the maximum to the selected child's measured width.
+
+Use `board.row_width(child, 2, 144, 320)` on a direct row child. The
+weight ranges from 1 to 12. Weight 0 freezes the current width and
+resets its bounds. Minimum and maximum widths are inclusive, 48–1600 px.
+Fixed controls, gaps and padding take space first. When a child hits a
+bound, the others share the remaining space. Main-axis alignment applies
+after all maximums are reached. If the minimums cannot fit, the method
+returns False and preserves the previous layout.
+
+### Weighted column heights
+
+Open [agenda.pyr](../examples/native-ui/agenda.pyr) in Designer. Pick
+**Afternoon** in Layers, then press F11 to edit its share of the column.
+The morning and afternoon panels split the available height 2:1 until
+a limit is reached. Shorten the artboard to 352 px and the afternoon
+panel holds at 88 px. The morning button stays pinned to its lower edge.
+
+Use `board.column_height(child, 1, 88, 180)` on a Panel or Rule inside
+a column. Weights range from 1 to 12 and bounds from 2 to 1000 px. Select
+**Fixed** or use weight 0 to keep the current height. Fixed controls,
+wrapped text, padding and gaps use space before the weighted children.
+A panel with **Hug height** measures its contents, so turn off Hug on
+both the column and the child to edit the child's height share. Switching
+to Hug preserves the weight for when you switch back. If the requested
+size would push nested content outside its panel, the layout stays unchanged.
+
+### Layout API
+
+Use `board.stack(panel, axis, gap, inset, cross)` in PythRust. Axis 0
+is free, 1 is a row, 2 is a column, 3 wraps and 4 is a grid. For a grid
+use `board.grid(panel, columns, gap, inset, cross)` with 0 for Auto.
+Call `board.grid_span(child, 2, 2)` to reserve two columns and two rows
+for a direct grid child. Rows grow to accommodate content. A fixed panel
+rejects spans that overflow its height. Spans survive source and HTML
+round trips.
+Set `panel.justify` to 0–5 in the order above before reflowing.
+Cross values 0 through 3 follow
+the inspector order. A failed request returns False without moving any
+children. Call `board.reflow(-1, board.width, board.height)` after direct
+changes to a stack's children. See the [parity inventory](designer-parity.md).
+
+### Panel groups
+
+Draw a panel around the desired controls. Select the panel in Layers and
+click **Group** or press Ctrl+G. It adopts fully enclosed siblings, including
+nested panels. Indentation in Layers shows parentage. Moving, duplicating,
+reordering or deleting the panel operates on its descendants as well.
+Children stay inside their panel. **Release** ungroups the immediate children
+without moving them. Use Ctrl+Z to undo a group operation.
+
+Drag across empty space to select enclosed layers, Shift-click a canvas
+widget to toggle it, or press Ctrl+A with the canvas active. Move, nudge,
+duplicate and delete a selection together. Selecting a panel includes its
+descendants once. Select siblings to align their edges or centers. With
+three or more, use **Space X** or **Space Y** to distribute them.
+
+Drag selected rows in Layers to change stacking order. Drop near a row's
+edge to insert beside it, in the middle of a panel row to nest, or on the
+Layers heading to return to the root. A panel cannot contain itself.
+
+### Shared widgets
+
+Open `pythrust workbench --design examples/native-ui/linked-cards.pyr`.
+Change the Weekly briefing heading on screen 1, then press Ctrl+Right.
+The wider card on screen 2 has the same new title. Resize either card
+independently. Both screens fit the same window in the standalone program.
+
+Select a widget and click **Reuse**. On another artboard open **Shared**
+and drag the widget onto the canvas. Edit any instance to update linked
+labels, colors and initial control values. Each instance keeps its own
+position, dimensions and button destination. Open **Linked** or **Overrides** and click **Detach** to make an instance
+independent. Links belong to this document. Reusing a panel inserts its
+entire nested tree in one edit, including relative positions and pins.
+Each child has its own content link. Detaching the panel detaches the
+whole copy. Moving, resizing, adding and removing children are local
+edits. New button instances start without navigation destinations.
+Insertion requires space for the complete tree.
+
+### Import from another Designer file
+
+Open `pythrust workbench --design examples/native-ui/library.pyr`.
+Press Ctrl+P or choose **Shared → Import file**. Type `linked-cards.pyr`
+and press Enter to list its shared components. Select **Notification card**
+and press Enter again to insert the card and its five children. Move it
+into place and drag additional linked copies from **Shared**. Ctrl+Z undoes
+the import. Escape backs out of the list or cancels the file prompt.
+
+Paths can be absolute or relative to the current document. The source
+must be a saved Designer export with at least one shared component.
+Workbench reads it as data and keeps the current editor and save target.
+**Import copy** creates an independent local component. Changes in either
+file stay there. To reuse the same local link, insert from **Shared**
+instead of importing the file again.
+
+The copy uses shared defaults, fresh layer and component IDs, and no
+button destinations. Only colors used by the inserted tree are merged.
+A conflicting token name gets a numeric suffix. If the tree or its colors
+cannot fit, the destination stays unchanged.
+
+In PythRust, restore a saved document into a separate `ui.Storyboard`,
+inspect `library.components()` and call
+`flow.import_component(library, slot, serial)`. Use the zero-based list
+index and a fresh layer key greater than every key in the destination.
+On success, advance the key by the number of layers added.
+
+### Compare artboards against a snapshot
+
+Open `pythrust workbench --design examples/native-ui/refresh.pyr`. Choose
+**Snapshot** below the artboard or press **Ctrl+M**. Switch to the second
+artboard with **Ctrl+Right**, or edit the current board. The left panel
+shows the captured board's title and size. Press **Ctrl+M** again to cycle
+through split view, difference, hidden and overlay. The preview and canvas
+overview always show the live design.
+
+- **Overlay** blends the snapshot over the current design. Use − and +
+  to adjust its opacity in ten percentage point steps.
+- **Split view** shows the snapshot on the left. The same controls move
+  the divider.
+- **Difference** marks changed pixels in pink. Stronger channel changes
+  appear darker. The count compares the two top-left-aligned artboards
+  before zoom, excluding editor controls and selection outlines. It includes
+  pixels outside the overlap on either board. The current board bounds
+  clip the displayed result, so removed areas can contribute to the count
+  without appearing on screen.
+
+**Hide** restores the widget palette. **Replace snapshot** captures the
+current board, and **Clear snapshot** frees the reference. Each window
+holds one in-memory snapshot. Designer clears it when opening a document.
+Snapshots never enter the generated program, edit history or saved files.
+
+Run `pythrust run examples/native-ui/compare.pyr` to try this outside
+Designer. Press **Move** to return the button to its original position
+and verify a zero count. After opening a window, call `board.snapshot()`
+and then `board.draw_comparison(x, y, zoom, mode, amount)` on each frame.
+Modes 1, 2 and 3 select overlay, split and difference. Amount is a percentage.
+The method returns the changed pixel count, or −1 without a reference.
+Call `board.clear_snapshot()` to release it. Draw interactive controls in
+logical board coordinates when using this offscreen pass.
+
+### Save a reference or export a PNG
+
+Choose **PNG** below the artboard or press **Ctrl+N** in Designer. Tab
+and Shift+Tab switch actions. Edit the suggested filename and press Enter.
+Escape closes the dialog. Use a filename in the design folder, with letters
+A–Z, digits, spaces, periods, underscores or hyphens. Exports create a new
+file and leave existing files untouched.
+
+| Action | Result |
+|---|---|
+| Artboard | The current board at its logical size, without selection outlines or editor controls |
+| Save ref | The original snapshot, even after you have changed the design |
+| Open ref | A PNG loaded into the comparison panel at 50% opacity |
+| Comparison | The active overlay, split or difference view at the current board size |
+
+For example, capture a reference with **Ctrl+M**, choose **Save ref** and
+save `reference.png`. Reopen the design and choose **Open ref** to use that
+file again. A successful load replaces the in-memory reference. An invalid
+file leaves it intact. Use a static PNG up to 1600 × 1000 and 16 MiB.
+Transparent pixels are composited over white.
+
+The reusable artboard API offers `board.save_snapshot(path)`,
+`board.load_snapshot(path)` and `board.export_png(path, mode, amount)`.
+The first two return the reference dimensions as text. Use export mode 0
+for the unmodified board, or the comparison modes described above. These
+operations require an open window and raise `OSError` on failure.
+In `examples/native-ui/compare.pyr`, Ctrl+S creates `comparison.png` in
+the working directory and Ctrl+O loads it as the reference.
+
+### Monitor linked libraries
+
+Open `pythrust workbench --design examples/native-ui/refresh.pyr`.
+Press Ctrl+W or click **Libraries** at the bottom right. Use Up and Down
+to select a file, then Enter to inspect its changes. You don't need to
+select a specific component. The list includes references on every
+artboard and updates as you link, detach, undo or redo.
+
+While Designer is active, Workbench checks file size and modification
+time about every two seconds. It reads the file contents when you
+request a review and checks them again before applying. A source edit
+during review invalidates the preview. Open the review again to see the
+latest version. No file is saved or executed by the monitor.
+
+| Status | Meaning |
+|---|---|
+| Watching | No file change detected since opening or accepting a review |
+| Newer | The library had a later modification time than the design when monitoring started |
+| Changed | Size or modification time changed, or a missing file returned |
+| Missing | The linked filename could not be found |
+| Unavailable | The source is inaccessible, too large or not a regular file |
+
+The badge counts files needing attention, including missing files.
+Watching does not guarantee matching content. A same-size edit with
+a preserved timestamp can go undetected. You can review any file on
+demand. Standalone programs never poll their linked files.
+
+### Review library updates
+
+Open `pythrust workbench --design examples/native-ui/refresh.pyr`. Press
+Tab to select the card, then Ctrl+Enter to compare it with
+`linked-cards.pyr`. The review lists changes to three layers. Enter
+applies them together. The heading stays **Maya's digest** because it
+has a local text override. Escape cancels and Ctrl+Z undoes an update.
+
+To link a component yourself, use Ctrl+P and enter a filename in the
+current document's folder. After choosing a component, click **Link to
+file** or press Ctrl+Enter. Use a simple filename of at most 120 ASCII
+letters, numbers, spaces, dots, underscores or hyphens including `.pyr`.
+Save the destination to keep its references. Move both files together
+if you relocate them. Standalone programs use the saved values and do
+not need the library file at runtime.
+
+Select any linked layer and press Ctrl+Enter or open Ctrl+U and click
+**Refresh**. The review covers every linked instance from that filename
+on every artboard. Matching uses
+the source component number, widget kind and variant. Refresh replaces
+shared text, typography, colors and initial values, including local edits
+to shared fields. Set an override before refreshing to keep an edit.
+Button destinations stay local. When a source layer disappears, Designer
+opens the structure review so you can resolve it before applying. Palette
+overflow or layout failure cancels the entire update.
+Detach removes the reference along with the local component link.
+
+For programmatic use, `flow.import_linked(library, slot, serial, filename)`
+creates the references. Pass the updated storyboard to
+`result, changes = flow.preview_refresh(library, filename)`. A failed
+preview returns an empty result. Inspect the changes before accepting
+the generated document with `flow.restore(result)`.
+
+### Bring in new library layers
+
+Open `pythrust workbench --design examples/native-ui/library-tree.pyr`.
+Press Tab to select the notification card, then Ctrl+Enter to review
+its library. Press Space or click **Properties only** to include structure.
+The review now lists the missing schedule panel, checkbox and label
+alongside two property changes. Enter applies all five changes. The
+heading stays **Maya's digest**. Ctrl+Z undoes the full update.
+
+**Properties + structure** uses the first matching source panel for each
+variant and follows the order of its shared children. Shared descendants
+are matched within each parent. New layers use fresh local IDs, keep their
+source links and adapt to the destination panel's resize pins. A new
+button starts without a destination. Existing overrides, destinations
+and unmatched local layers remain in the document. A locked target panel
+or insufficient space prevents the structure update. By default, missing
+layers stay in the destination as local components.
+
+Use `flow.preview_library(library, filename, True)` to request the same
+review in code. Passing `False` selects the properties-only behavior of
+`flow.preview_refresh`. After restoring a preview, refresh any layer
+references and allocate future keys above the new document maximum.
+
+### Resolve moved and removed layers
+
+Open `pythrust workbench --design examples/native-ui/reconcile.pyr`.
+Press Tab and Ctrl+Enter. The preview moves the Monday checkbox into
+**Schedule** and keeps **Legacy reminders** as a local label. Press
+Delete or click **Keep missing layers** to preview removal instead.
+Enter applies the reviewed changes together. Escape leaves the document
+untouched. Ctrl+Z reverses the whole update.
+
+Within one linked panel, a uniquely matched layer can change parents
+without losing its key, overrides or navigation. Designer positions it
+relative to the new parent and moves its local descendants with it.
+Ambiguous moves and moves involving a locked layer or parent stop the
+structure preview. Resolve those matches in the source before retrying.
+
+Removing missing layers only affects unmatched linked children. An
+override, locked layer, local child or button destination protects the
+branch. Removed library roots always stay local. A **Keep local** row
+means the layer will stop receiving file updates while keeping its
+current appearance and local component identity. Review applies to
+every artboard referencing the selected file.
+
+Use `flow.preview_reconcile(library, filename, True, True)` for the
+removal preview. Set the last argument to `False` to keep missing layers.
+
+### Instance overrides
+
+Open `pythrust workbench --design examples/native-ui/overrides.pyr`.
+The first heading says **Monday digest**. Change its color and press
+Ctrl+Right. The second heading keeps **Weekly briefing** and picks up the
+new color. Ctrl+Left returns to the first artboard.
+
+Select one linked widget and press Ctrl+U or click **Linked** (shown as
+**Overrides** when any property is local).
+Use Up and Down to choose a property and Space to switch between Local
+and Shared. Enter applies the draft and Escape cancels it. Keep at least
+one shared copy of each property. Switching back to Shared restores the
+latest shared value. Home followed by Enter resets all properties on
+this widget. Ctrl+Z undoes the change. **Detach** takes effect immediately.
+
+In a storyboard, call `flow.set_overrides(layer, 5)` on the current artboard
+to keep text and typography local. Add the supported flags for text (1),
+color (2), typography (4) and initial checkbox, slider or progress value (8).
+Check the Boolean result before editing. Call `flow.propagate(layer)` after
+edits to update properties shared by both instances. The saved PythRust
+document retains overrides. New instances from Shared start with shared values.
+
+### Component variants
+
+Open `pythrust workbench --design examples/native-ui/variants.pyr`.
+With **Deliver on Monday** selected, press Ctrl+U, then Right, or click
+**Variant** in the overrides panel. Choose **Priority** with Down and
+press Enter. The button takes the Priority color and keeps its local
+caption. Ctrl+Z reverses the switch. Resetting the text override while
+Priority is active restores **Priority delivery**.
+
+To create a variant, select a fully shared widget, duplicate it with Ctrl+D,
+open the variant picker, type a new name of up to 24 characters and press
+Enter. Edit the duplicate. Linked edits now affect just that named variant.
+The Shared palette lists each top-level variant separately and searches
+variant names. To switch an existing widget, use the arrow keys or click a
+row, then click **Switch**. Escape returns to the overrides panel.
+
+`flow.variants(layer)` lists names for that linked widget. On the active
+artboard, `flow.switch_variant(layer, "Priority")` returns whether the
+change succeeded. Switching keeps local overrides, position and navigation.
+It fails if the new content cannot fit or the move would leave a property
+without a shared value. Each variant lives on its instances in this document.
+Moving the only copy to a new name renames it. Removing the last instance
+removes the variant.
+
+### Nested panel variants
+
+Open `pythrust workbench --design examples/native-ui/delivery.pyr`.
+Press Tab to select the first card, then press Ctrl+U, Right, Down
+and Enter to switch to **Express**. The label, panel colors,
+nested checkbox and tracking button change together. **Maya's order**
+stays local and the tracking button still opens screen 2. Ctrl+Z undoes
+the entire switch. The other artboards show both shared versions.
+
+To create another panel variant, duplicate a fully shared panel and
+enter a new name in the variant picker. Choose a name unused by the
+linked descendants. The new variant groups those layers under that name
+so edits to the copy can propagate independently.
+
+When switching to an existing panel variant, `flow.switch_variant` reads
+the first matching panel in document order. It matches children by
+component and widget kind under each matching parent, pairing repeated
+copies in paint order. Each match adopts its counterpart's variant and
+shared properties. Unmatched layers, detached subtrees and local overrides
+stay in place. The layout is checked as a whole before any changes apply.
+Adding and removing layers stays local until you sync the structure.
+
+### Sync panel structure
+
+Open `pythrust workbench --design examples/native-ui/structure.pyr`.
+Press Tab to select the Desktop panel, Ctrl+U to open its properties and
+Left to preview **Sync structure**. The preview should show one copy and
+three new layers. Enter adds the checklist panel, label and checkbox to
+Mobile. Its local heading remains **Mobile**. Ctrl+Z undoes the sync,
+including new links on Desktop. Ctrl+Y reapplies it.
+
+The selected panel supplies child order and missing layers to every other
+copy of its variant in this document. Children match by component and kind
+within each parent, in paint order. New children use the source offsets
+and resize pins. New buttons have no destination. Existing matches retain
+their geometry, properties and destinations, subject to container layout.
+
+The default keeps unmatched children after the matched layers. Press Space
+in the preview to include removal of unmatched linked branches. Unlinked
+layers, overrides, locked layers and buttons with destinations protect
+their unmatched branches. Check the removal count before applying.
+Escape returns to the properties panel. A locked target panel, insufficient
+space or the 64-layer artboard limit prevents the entire sync.
+
+For a programmatic preview, call
+`source, next_key, copies, removed = flow.preview_structure(key, serial, prune)`.
+Pass the selected panel key on the active artboard and a serial greater
+than every layer key in the document. The addition count is
+`next_key - serial`. An empty source indicates a failed check. The preview
+leaves the current document unchanged. To accept it, use
+`flow.restore(source)`, reselect the original artboard and refresh layer
+references. Keep the previous source for undo.
+
+### Typography
+
+Open `pythrust workbench --design examples/native-ui/typography.pyr`.
+Select a label or heading and click **Type** in the inspector, or press
+Ctrl+I. Type a size from 8 to 64 pixels. Up and Down adjust the size,
+Left and Right switch alignment. Ctrl+M toggles monospace, Ctrl+B bold
+and Ctrl+I italic while the editor is open. Home restores the original
+settings. Enter applies the style to all selected text layers and
+their linked copies. Escape cancels the draft. Designer checks that
+the new line heights fit every affected artboard before accepting them.
+
+Click **Edit** beside a text layer or press Enter or Ctrl+E to edit up to 1024
+characters. Enter inserts a hard break. Ctrl+Enter applies the draft as
+one undoable change and grows the box if it needs more lines. Escape
+discards it. The preview shows the first lines at the layer's width,
+capped at the preview width. The line count measures the actual layer.
+
+In **Type**, choose how each layer gets its height.
+
+* **Auto height** (Ctrl+H inside Type) measures the text again when
+  content, style or width changes. A stretched column uses its inner
+  width first, then moves the following layers to maintain the gap.
+  Bottom-pinned text keeps its bottom edge. Auto height controls H.
+* **Fit text** (End) measures the selection once at its current width.
+* Page Up and Page Down set a fixed number of visible lines from 1 to
+  32. Resizing with the handle or H field snaps to whole lines. A fixed
+  box clips extra lines until you enlarge it or fit it again.
+
+Ctrl+Up and Ctrl+Down adjust the extra pixels between baselines.
+Linked copies keep their own sizing mode and share the text and style.
+A resize that cannot fit the content inside its parent keeps the last
+valid arrangement. Free-positioned siblings retain their coordinates.
+
+Run `pythrust run examples/native-ui/adaptive.pyr` and narrow the window.
+The divider, button and panel bottom follow the paragraph. To try the same behavior
+in Designer, select the paragraph, press Ctrl+I and toggle **Auto height**.
+In your own program set `layer.auto_height = True` on a heading or label,
+then call `board.reflow(-1, board.width, board.height)` after changing
+content or constraints. The call returns false without moving the layers
+if the resulting arrangement is too large.
+
+For custom drawing use
+`ui.styled_text(x, y, width, size, color, text, face, align)`.
+For a retained text layer, `layer.typography(size, face, align)` sets its
+style and line height. Add 1 for monospace, 2 for bold and 4 for italic.
+Alignment is 0 for left, 1 for center or 2 for right. The native renderer
+uses installed faces and falls back to available glyphs. Use
+`layer.paragraph(lines, extra)` to reserve lines with 0–32 extra pixels
+per line. `ui.wrap_text(text, width, size, face)` returns the measured
+lines, respecting explicit breaks and splitting oversized words.
+Single-line text clips at the right edge. HTML exchange carries CSS
+line height, wrapping and explicit breaks. User-selected font files
+and rich text spans remain open.
+
+### Color tokens and themes
+
+Open the themed sample with `pythrust workbench --design examples/native-ui/colors.pyr`.
+Select **Save preferences** and open **Colors** (Ctrl+T or F3). The Orchid
+token supplies the button color, the section label and the fill around
+the action buttons. Switch between Light and Dark to preview the pair.
+Each token has separate six-digit RGB values for ink and panel fill in
+each theme. The preview uses the last valid entry while you type.
+
+* **New token** (Ctrl+N) adds a named pair. Tab moves between fields.
+  Scroll the list to reach additional tokens. A document holds up to 32.
+* **Apply** (Enter) updates the theme and all uses across the document.
+  **Apply + bind** (Ctrl+Enter) also assigns the chosen token to the
+  selection, including linked instances. Escape discards the draft.
+  Ctrl+Z after applying restores the previous theme and bindings together.
+* **Remove token** (Ctrl+D) is available for custom tokens. Pick a
+  replacement from the list or use Up and Down, then choose **Replace**
+  (Enter). Apply to update references across all artboards. The four
+  built-in slots can be edited and renamed but remain available.
+* For controls with an accent, slot zero keeps the default Accent.
+  Other slots supply that control's accent. Panel layers use the fill.
+  Buttons use the ink as a background and choose a contrasting label.
+
+In PythRust, `board.tokens` is a shared `ui.ColorTokens` object. Call
+`board.tokens.define(4, "Orchid", "7944A4", "F1E3FC", "DDB4FF", "41245D")`
+to append slot 4 to the four built-ins. Set `board.tokens.dark = True`
+to activate its dark pair. Layer rows reference a slot by number, so
+renaming a token preserves every binding. Unmodified light palettes
+need no additional source lines.
+
+### HTML exchange
+
+Press F10 or click **HTML**. Ctrl+C copies the selected markup for the
+current board. Paste or edit a fragment and press F6 to import it as a new
+artboard. Escape cancels. A failed import leaves the original intact.
+Ctrl+Z undoes a successful import.
+
+The parser accepts up to 65,536 characters. Try this fragment
+
+```html
+<section style="width: 400px; height: 200px; padding: 20px; gap: 12px">
+  <h2>Release notes</h2>
+  <button>Read more</button>
+</section>
+```
+
+Use simple containers, headings, labels, paragraphs, buttons, text inputs,
+checkboxes, range controls, progress bars and horizontal rules. Quote
+attributes. Use whole pixels for sizes, offsets, padding and gaps. The
+importer handles simple vertical stacks, explicit positions and three-
+or six-digit hex colors. HTML exported by Designer preserves color pairs.
+On import, a conflicting token gets a new name and slot while the receiving
+document keeps its theme. The importer does not run scripts, load resources or implement
+browser layout, cascading stylesheets or responsive rules. The data-pins attribute preserves native constraints on reimport. HTML copies
+are independent of the Shared library. Keep the .pyr file for linked edits.
+
+### Source format
+
+Both preview and exported code use `ui.Artboard` and `ui.Layer`. The source
+itself stores the design. Each `board.add` row carries a numeric ID, kind,
+x, y, width, height, palette index, value, escaped label, optional parent ID
+and optional shared widget ID. A final resize field stores horizontal mode
+(0 left, 1 right, 2 stretch) plus three times vertical mode (0 top, 1 bottom,
+2 stretch). Existing rows without pins keep their original behavior.
+A multi-screen file uses `ui.Storyboard` and stores the one-based destination
+in the button value. Zero means no link. The reader
+checks the complete generated source before visual editing. Custom programs
+and files with extra logic stay intact. Keep an editable layout copy before
+adding application logic. Never run untrusted source to import a design.
+
+The [clipping-paper editor](https://github.com/Rusty-Mill/clipping-paper/tree/main/ui)
+informed the interaction model. Designs are limited by the Workbench
+file size (1 MiB), 64 layers per artboard and a 64-edit undo history.
+There is no fixed eight-screen limit.
+It does not read agentcanvas JSON. The server, agent editing, browser
+capture and collaborative history remain separate.
+
 ## Write a window
 
 This example is a complete standalone program. A button has a display
@@ -76,7 +843,7 @@ and `close` functions also work.
 | API | Behavior |
 | --- | --- |
 | `Actions(x, y, width, items)` | An equal-width row of named buttons. The underlying `Buttons` row also works directly with captions and returns an index or -1. Set `primary` and `disabled` on the row to style a primary action or disable an index. |
-| `TextBox(text, multiline)` | Use `place(x, y, w, h)`, `draw()` and `update(event)`. Selection, clipboard, bounded undo/redo, arrow keys, Home, End, mouse drag and scrolling are handled in PythRust. Set `source` for code line colors. |
+| `TextBox(text, multiline)` | Use `place(x, y, w, h)`, `draw()` and `update(event)`. Selection, clipboard, bounded undo/redo, arrow keys, Home, End, mouse drag and scrolling are handled in PythRust. Set `source` for code line colors. Enable `soft_wrap` on a multiline box to wrap long lines at the available columns while preserving the original buffer, selections and offsets. |
 | `Choice(options, selected)` | A drop-down with an active index. Enter opens or confirms, arrows move, Escape cancels. Draw it last and route input exclusively to it when expanded. |
 | `CheckBox(label, checked)` | Toggles with a click, Enter or Space. |
 | `Slider(maximum, value)` | Drag or use arrows, Home and End. Values are integers from zero through the maximum. |
@@ -320,7 +1087,8 @@ SGR pixel coordinates. Workbench tracks one button at a time. Middle and
 right clicks go only to the focused terminal.
 
 For custom PythRust hosts, enable `Window.track_pointer` for wheel positions
-and Shift-click selection, and `Window.track_motion` for hover events.
+and Shift-click selection. Tracked Ctrl-clicks end in ` ctrl`. Use
+`Window.track_motion` for hover events.
 Call `TerminalView.pointer(event)` before local selection handling. Forward
 nonempty requests only to the corresponding terminal. Send `blur` through
 the same method before releasing focus to end an active drag.

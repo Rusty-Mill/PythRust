@@ -1,0 +1,41 @@
+# PythRust Designer 2
+import ui
+
+
+def main():
+    flow = ui.Storyboard()
+    flow.add("1|Panel|24|24|432|352|2|0|Setup||0|8")
+    flow.add("2|Label|48|48|288|24|2|0|WORKSPACE     /     01    OF    02|1|0|2")
+    flow.add("3|Heading|48|84|376|36|0|0|Make it yours|1|0|2")
+    flow.add("4|Panel|48|144|384|112|0|0|Project details|1|0|2")
+    flow.add("5|Label|64|160|224|24|0|0|Project name|4|0|2")
+    flow.add("6|Input|64|196|352|36|0|0|Studio notes|4|0|2")
+    flow.add("7|Checkbox|48|280|312|24|0|1|Show recent files|1|0|3")
+    flow.add("8|Button|288|320|144|36|2|2|Next step|1|0|4")
+    flow.append_page(False)
+    flow.size("480x384")
+    flow.add("1|Panel|24|24|432|352|1|0|Preferences||0|8")
+    flow.add("2|Label|48|48|312|24|1|0|WORKSPACE     /     02    OF    02|1|0|2")
+    flow.add("3|Heading|48|84|360|36|0|0|Set the density|1|0|2")
+    flow.add("4|Label|48|144|360|24|0|0|Spacing between rows|1|0|2")
+    flow.add("5|Slider|48|184|384|24|1|60|Density|1|0|2")
+    flow.add("6|Label|48|232|372|24|0|0|Preview only. Your settings stay unchanged.|1|0|2")
+    flow.add("7|Button|48|320|128|36|1|1|Go back|1|0|3")
+    flow.select(0)
+    window = ui.Window("PythRust  /  Prototype", 480, 436)
+    window.show()
+    while True:
+        ui.background(window.width, window.height)
+        page: ui.Artboard = flow.current()
+        page.fit_window(window.width, window.height - 36)
+        flow.draw(0, 0)
+        event = window.event(-1)
+        if event == "close" or event == "Escape":
+            break
+        action = flow.update(event)
+        if action != "":
+            print(action)
+    window.close()
+
+
+main()

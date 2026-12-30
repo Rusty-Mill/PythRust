@@ -1,0 +1,31 @@
+# PythRust Designer 1
+import ui
+
+
+def main():
+    board = ui.Artboard()
+    board.add("1|Panel|24|24|432|352|1|0|Notifications||0|8|2|16|24|3")
+    board.add("2|Label|48|48|384|24|1|0|WORKSPACE   /   NOTIFICATIONS|1")
+    board.add("3|Heading|48|88|384|36|0|0|Your weekly briefing|1")
+    board.add("4|Label|48|140|384|24|0|0|Choose what to include on Mondays.|1")
+    board.add("5|Checkbox|48|180|384|24|0|1|Project highlights|1")
+    board.add("6|Checkbox|48|220|384|24|0|0|Upcoming deadlines|1")
+    board.add("7|Panel|48|260|384|72|0|0|Actions|1|0|0|1|16|16|1")
+    board.add("8|Button|64|278|112|36|0|0|Cancel|7|&1,88,160")
+    board.add("9|Button|192|278|224|36|1|0|Save preferences|7|&2,144,320")
+    window = ui.Window("PythRust  /  Layout", 480, 400)
+    window.show()
+    while True:
+        ui.background(window.width, window.height)
+        board.fit_window(window.width, window.height)
+        board.draw(0, 0)
+        event = window.event(-1)
+        if event == "close" or event == "Escape":
+            break
+        action = board.update(event)
+        if action != "":
+            print(action)
+    window.close()
+
+
+main()
