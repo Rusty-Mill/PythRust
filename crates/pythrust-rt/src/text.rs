@@ -210,28 +210,49 @@ pub fn count(s: &str, sub: &str) -> usize {
     if sub.is_empty() {
         return s.chars().count() + 1;
     }
-    // One ASCII character is one byte, which is no part of any longer
-    // character: its matches are counted a byte at a time.
-    if let &[byte] = sub.as_bytes() {
-        // Summed in short runs whose totals fit a byte, which the
-        // compiler turns into wide compares.
-        let run = |part: &[u8]| part.iter().map(|b| u8::from(*b == byte)).sum::<u8>();
-        return s
-            .as_bytes()
-            .chunks(255)
-            .map(|part| usize::from(run(part)))
-            .sum();
-    }
     if !short(sub) {
         return s.matches(sub).count();
     }
+    count_short(s.as_bytes(), sub.as_bytes())
+}
+
+/// [`count`] by bytes, for whole UTF-8 texts and a `sub` of one to
+/// [`SHORT_NEEDLE`] bytes: the matches found by bytes are the ones
+/// found by characters.
+pub fn count_short(s: &[u8], sub: &[u8]) -> usize {
+    // One ASCII character is one byte, which is no part of any longer
+    // character: its matches are counted a byte at a time.
+    if let &[byte] = sub {
+        // Summed in short runs whose totals fit a byte, which the
+        // compiler turns into wide compares.
+        let run = |part: &[u8]| part.iter().map(|b| u8::from(*b == byte)).sum::<u8>();
+        return s.chunks(255).map(|part| usize::from(run(part))).sum();
+    }
     let mut found = 0;
     let mut at = 0;
-    while let Some(hit) = find_from(s.as_bytes(), sub.as_bytes(), at) {
+    while let Some(hit) = find_from(s, sub, at) {
         found += 1;
         at = hit + sub.len();
     }
     found
+}
+
+/// The run of ASCII text `s` that `strip()` keeps at `side`: its start
+/// and end. An ASCII text's spaces are single bytes ([`is_space`]).
+pub fn strip_ascii(s: &[u8], side: Side) -> (usize, usize) {
+    let (left, right) = (side != Side::Right, side != Side::Left);
+    let start = match left {
+        true => s.iter().position(|b| !is_space_byte(*b)).unwrap_or(s.len()),
+        false => 0,
+    };
+    let end = match right {
+        true => s
+            .iter()
+            .rposition(|b| !is_space_byte(*b))
+            .map_or(start, |at| at + 1),
+        false => s.len(),
+    };
+    (start, end.max(start))
 }
 
 /// `s.upper()` (`upper` true) or `s.lower()`: Rust's full Unicode case
@@ -589,6 +610,43 @@ pub const CHR_SURROGATE: &str = "chr() arg is a surrogate, which a str cannot ho
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ascii_strip_and_short_count_agree_with_the_str_ones() {
+        let texts = [
+            "",
+            " ",
+            "a",
+            "  a b \t\n",
+            "\x1c x \x1f",
+            "ab",
+            "\r\n",
+            " \x0b\x0c z",
+        ];
+        for text in texts {
+            for side in [Side::Both, Side::Left, Side::Right] {
+                let (start, end) = strip_ascii(text.as_bytes(), side);
+                assert_eq!(
+                    &text[start..end],
+                    strip(text, None, side),
+                    "{text:?} {side:?}"
+                );
+            }
+        }
+        for (text, sub) in [
+            ("aaaa", "aa"),
+            ("abcabc", "bc"),
+            ("héllo héllo", "é"),
+            ("x", "xy"),
+        ] {
+            assert_eq!(
+                count_short(text.as_bytes(), sub.as_bytes()),
+                text.matches(sub).count()
+            );
+            assert_eq!(count(text, sub), text.matches(sub).count());
+        }
+        assert_eq!(count_short("a,b,,c".as_bytes(), b","), 3);
+    }
 
     #[test]
     fn short_needles_are_found_as_the_standard_searcher_finds_them() {

@@ -152,22 +152,42 @@ fn fold(a: u64, b: u64) -> u64 {
 /// table were never secret (the hasher before this one was unkeyed
 /// too), so this only has to spread them, and is a few multiplies for
 /// a short key.
+///
+/// Every read is a whole word or half-word, never a byte at a time: the
+/// last eight bytes of a key of eight or more are read as one word that
+/// overlaps the one before, and a shorter key as two overlapping halves
+/// or three of its bytes, so every byte is read whatever the length.
 fn hash_bytes(bytes: &[u8]) -> usize {
     const A: u64 = 0x9e37_79b9_7f4a_7c15;
     const B: u64 = 0xc2b2_ae3d_27d4_eb4f;
-    let word = |part: &[u8]| {
-        let mut eight = [0; 8];
-        eight
-            .iter_mut()
-            .zip(part)
-            .for_each(|(to, from)| *to = *from);
-        u64::from_le_bytes(eight)
-    };
     let mut h = bytes.len() as u64 ^ B;
-    for part in bytes.chunks(8) {
-        h = fold(h ^ word(part), A);
+    let Some((last, _)) = bytes
+        .last_chunk::<8>()
+        .map(|w| (u64::from_le_bytes(*w), ()))
+    else {
+        return fold(fold(h ^ short_word(bytes), A), B) as usize;
+    };
+    let (words, _) = bytes.as_chunks::<8>();
+    for word in words {
+        h = fold(h ^ u64::from_le_bytes(*word), A);
     }
-    fold(h, B) as usize
+    fold(fold(h ^ last, A), B) as usize
+}
+
+/// The bytes of a key shorter than a word, as one: its first and last
+/// four, or for fewer than four its first, middle and last.
+fn short_word(bytes: &[u8]) -> u64 {
+    if let (Some(first), Some(last)) = (bytes.first_chunk::<4>(), bytes.last_chunk::<4>()) {
+        return u64::from(u32::from_le_bytes(*first)) << 32 | u64::from(u32::from_le_bytes(*last));
+    }
+    match bytes {
+        [] => 0,
+        [first, .., last] => {
+            let middle = bytes.get(bytes.len() / 2).copied().unwrap_or(0);
+            u64::from(*first) << 16 | u64::from(middle) << 8 | u64::from(*last)
+        }
+        [only] => u64::from(*only) << 16 | u64::from(*only) << 8 | u64::from(*only),
+    }
 }
 
 /// Whether key type `desc` is a tuple of only ints, bools and `None`s,
@@ -650,6 +670,30 @@ mod tests {
     /// A tuple that holds a string is keyed field by field, the string
     /// by its bytes: two objects with one text are one key.
     #[test]
+    fn a_string_keys_hash_reads_every_byte_at_every_length() {
+        // Changing any one byte of a key of any length up to five words
+        // changes its hash, and so does its length alone.
+        let base: Vec<u8> = (0..40).map(|k| b'a' + k % 26).collect();
+        for len in 0..=base.len() {
+            let key = &base[..len];
+            let hash = hash_bytes(key);
+            for at in 0..len {
+                let mut other = key.to_vec();
+                other[at] ^= 0x20;
+                assert_ne!(hash, hash_bytes(&other), "byte {at} of {len}");
+            }
+            let mut longer = key.to_vec();
+            longer.push(0);
+            assert_ne!(hash, hash_bytes(&longer), "length {len}");
+        }
+        // Keys that differ only in their digits spread over a table.
+        let hashes: std::collections::HashSet<usize> = (0..10_000)
+            .map(|k| hash_bytes(format!("key{k}").as_bytes()) % 16_384)
+            .collect();
+        assert!(hashes.len() > 6_000, "{} of 10000 slots", hashes.len());
+    }
+
+    #[test]
     fn tuples_with_a_string_field_are_keyed_by_their_fields() {
         const DESC: &[u8] = b"t\x03sib";
         assert_eq!(leaf_fields(DESC), Some(&b"sib"[..]));
@@ -659,7 +703,7 @@ mod tests {
         assert!(matches!(Keyed::of(b"t\x02sili"), Keyed::Leaves));
         let key = |text: &str, n: i64, flag: u64| {
             let t = empty(DESC);
-            let word = crate::str::into_ptr(crate::str::PtStr::copied(text)) as u64;
+            let word = crate::str::copied_ptr(text) as u64;
             // SAFETY: `t` is live and takes these three; the push counts
             // the string, so this reference to it is given up.
             unsafe {
