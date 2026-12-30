@@ -194,11 +194,60 @@ pub(super) fn calls(
 }
 
 /// The blocks `term` may go to.
-fn successors(term: &Term) -> Vec<usize> {
+pub(super) fn successors(term: &Term) -> Vec<usize> {
     match term {
         Term::Goto(b) => vec![b.0],
         Term::Branch { then, orelse, .. } => vec![then.0, orelse.0],
         Term::Return(_) | Term::Fail(_) | Term::Uncaught | Term::Unreachable => Vec::new(),
+    }
+}
+
+/// For each block of `func`, where its loop comes among the loops and
+/// the blocks outside any: blocks that reach each other (a loop) share
+/// a number, and a block that reaches another without being reached
+/// back has the lower one. The strongly connected components, by two
+/// walks (Kosaraju), neither recursive: a body may be thousands of
+/// blocks long.
+pub(super) fn loop_order(func: &Func) -> Vec<usize> {
+    let n = func.blocks.len();
+    let next: Vec<Vec<usize>> = func.blocks.iter().map(|b| successors(&b.term)).collect();
+    let mut back = vec![Vec::new(); n];
+    for (b, to) in next.iter().enumerate() {
+        to.iter().for_each(|s| back[*s].push(b));
+    }
+    // The blocks as a walk from each leaves them, last left first.
+    let mut left = Vec::with_capacity(n);
+    let mut seen = vec![false; n];
+    for start in 0..n {
+        walk(&next, start, &mut seen, |b| left.push(b));
+    }
+    // Backwards from each in that order: all that reach it and are not
+    // yet numbered are its loop.
+    let mut rank = vec![0; n];
+    let mut seen = vec![false; n];
+    for (number, start) in left.into_iter().rev().enumerate() {
+        walk(&back, start, &mut seen, |b| rank[b] = number);
+    }
+    rank
+}
+
+/// Walks `edges` depth first from `start` over blocks not yet `seen`,
+/// calling `leave` on each once all it leads to are done.
+fn walk(edges: &[Vec<usize>], start: usize, seen: &mut [bool], mut leave: impl FnMut(usize)) {
+    if std::mem::replace(&mut seen[start], true) {
+        return;
+    }
+    let mut path = vec![(start, 0)];
+    while let Some((b, at)) = path.last_mut() {
+        let Some(to) = edges[*b].get(*at).copied() else {
+            leave(*b);
+            path.pop();
+            continue;
+        };
+        *at += 1;
+        if !std::mem::replace(&mut seen[to], true) {
+            path.push((to, 0));
+        }
     }
 }
 
@@ -238,8 +287,12 @@ impl<'a> Flow<'a> {
         let func = self.func;
         let mut entries: Vec<Option<State>> = vec![None; func.blocks.len()];
         entries[0] = Some(self.state());
-        let mut todo = vec![0];
-        while let Some(b) = todo.pop() {
+        // A loop settles before the blocks after it are walked: taken in
+        // any other order, each change in a loop walks all that follows
+        // again, which for a body of many loops is its length cubed.
+        let rank = loop_order(func);
+        let mut todo = BTreeSet::from([(rank[0], 0)]);
+        while let Some((_, b)) = todo.pop_first() {
             let Some(entry) = entries[b].clone() else {
                 continue;
             };
@@ -250,7 +303,7 @@ impl<'a> Flow<'a> {
             let exit = self.state();
             for s in successors(&func.blocks[b].term) {
                 if join(&mut entries[s], &exit) {
-                    todo.push(s);
+                    todo.insert((rank[s], s));
                 }
             }
         }
