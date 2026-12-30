@@ -116,8 +116,28 @@ fn one_byte(ty: u8) -> bool {
 fn key_desc(t: &PtSeq) -> &'static [u8] {
     match t.desc {
         [b'd' | b'e', key, ..] if one_byte(*key) => t.desc.get(1..2).unwrap_or_default(),
-        _ => slot(t.desc, 0),
+        _ => match flat_tuple_key(t.desc) {
+            Some((key, _)) => key,
+            None => slot(t.desc, 0),
+        },
     }
+}
+
+/// The key type of table type `desc`, and what follows it (a dict's
+/// value type), when the key is a tuple of numbers, bools, `None`s and
+/// strings: such a tuple's type is its tag, its count and a byte a
+/// field, so both are read off the bytes. A lookup by a pair of ints
+/// otherwise walked the descriptor twice, which cost more than its hash.
+fn flat_tuple_key(desc: &'static [u8]) -> Option<(&'static [u8], &'static [u8])> {
+    let [b'd' | b'e', b't', n, rest @ ..] = desc else {
+        return None;
+    };
+    let n = usize::from(*n);
+    if !rest.get(..n)?.iter().all(|ty| one_byte(*ty)) {
+        return None;
+    }
+    // The key's slice runs on to the descriptor's end, as the walk's does.
+    Some((desc.get(1..)?, rest.get(n..)?))
 }
 
 /// The value type of dict `d`. After a one-byte key type, a one-byte
@@ -127,7 +147,10 @@ fn value_desc(d: &PtSeq) -> &'static [u8] {
         [b'd', key, value] if one_byte(*key) && one_byte(*value) => {
             d.desc.get(2..).unwrap_or_default()
         }
-        _ => slot(d.desc, 1),
+        _ => match flat_tuple_key(d.desc) {
+            Some((_, value)) => value,
+            None => slot(d.desc, 1),
+        },
     }
 }
 
@@ -669,6 +692,37 @@ mod tests {
 
     /// A tuple that holds a string is keyed field by field, the string
     /// by its bytes: two objects with one text are one key.
+    #[test]
+    fn a_flat_tuple_keys_types_are_read_as_the_walk_reads_them() {
+        let read: [&'static [u8]; 7] = [
+            b"dt\x02iii",
+            b"dt\x02isls",
+            b"dt\x01sf",
+            b"dt\x03ibnt\x02ii",
+            b"dt\x00i",
+            b"et\x02ss",
+            b"et\x02if",
+        ];
+        for desc in read {
+            let (key, value) = flat_tuple_key(desc).unwrap();
+            assert_eq!(key, slot(desc, 0), "{desc:?}");
+            if desc[0] == b'd' {
+                assert_eq!(value, slot(desc, 1), "{desc:?}");
+            }
+        }
+        // A field that is itself more than a byte, a short descriptor,
+        // or another key: left to the walk.
+        let walked: [&'static [u8]; 6] = [
+            b"dt\x02ilii",
+            b"dt\x02t\x01iii",
+            b"dt\x02i",
+            b"dii",
+            b"dlii",
+            b"lt\x02ii",
+        ];
+        assert!(walked.iter().all(|desc| flat_tuple_key(desc).is_none()));
+    }
+
     #[test]
     fn a_string_keys_hash_reads_every_byte_at_every_length() {
         // Changing any one byte of a key of any length up to five words
