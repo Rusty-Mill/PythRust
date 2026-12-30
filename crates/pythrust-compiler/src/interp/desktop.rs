@@ -30,6 +30,20 @@ pub(super) fn call<'m>(name: &str, args: &[Value<'m>], span: Span) -> Exec<'m, V
         ("_pythrust_surface.start", [S(title), I(w), I(h)]) => {
             surface::start(title, *w, *h).map_err(error)?
         }
+        ("_pythrust_surface.snapshot_png", [S(path), Value::Bool(load)]) => {
+            return Ok(Value::str(
+                &surface::snapshot_png(path, *load).map_err(error)?,
+            ))
+        }
+        ("_pythrust_surface.export_canvas", [S(path), I(mode), I(amount)]) => {
+            surface::export_canvas(path, *mode, *amount).map_err(error)?
+        }
+        ("_pythrust_surface.snapshot", [Value::Bool(clear)]) => surface::snapshot(*clear),
+        ("_pythrust_surface.compare_canvas", [I(mode), I(amount)]) => {
+            return Ok(I(surface::compare_canvas(*mode, *amount)))
+        }
+        ("_pythrust_surface.begin_canvas", [I(w), I(h)]) => surface::begin_canvas(*w, *h),
+        ("_pythrust_surface.end_canvas", [I(x), I(y), I(z)]) => surface::end_canvas(*x, *y, *z),
         ("_pythrust_surface.rect", [I(x), I(y), I(w), I(h), I(c)]) => {
             surface::rect(*x, *y, *w, *h, *c)
         }
@@ -38,6 +52,15 @@ pub(super) fn call<'m>(name: &str, args: &[Value<'m>], span: Span) -> Exec<'m, V
         }
         ("_pythrust_surface.text", [I(x), I(y), I(w), I(size), I(c), S(label)]) => {
             surface::text(*x, *y, *w, *size, *c, label)
+        }
+        ("_pythrust_surface.text_width", [I(size), I(face), S(label)]) => {
+            return Ok(I(surface::text_width(*size, *face, label)))
+        }
+        ("_pythrust_surface.wrap_text", [I(w), I(size), I(face), S(label)]) => {
+            return Ok(Value::str(&surface::wrap_text(*w, *size, *face, label)))
+        }
+        ("_pythrust_surface.styled", [I(x), I(y), I(w), I(size), I(c), S(label), I(style)]) => {
+            surface::styled(*x, *y, *w, *size, *c, label, *style)
         }
         ("_pythrust_surface.mono", [I(x), I(y), I(w), I(c), S(label)]) => {
             surface::mono(*x, *y, *w, *c, label)

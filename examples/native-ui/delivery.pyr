@@ -1,0 +1,45 @@
+# PythRust Designer 2
+import ui
+
+
+def main():
+    flow = ui.Storyboard()
+    flow.add("1|Panel|24|24|432|288|0|0|Delivery||1|2")
+    flow.add("2|Label|48|48|376|24|0|0|STANDARD|1|2|2")
+    flow.add("3|Heading|48|84|376|36|0|0|Maya's order|1|3|2|=1")
+    flow.add("4|Panel|48|144|384|64|1|0|Schedule|1|4|2")
+    flow.add("5|Checkbox|64|164|352|24|0|0|Notify me before arrival|4|5|2")
+    flow.add("6|Button|48|236|384|36|0|2|Track shipment|1|6|2")
+    flow.add("7|Label|24|340|432|24|0|0|Delivery preferences")
+    flow.append_page(False)
+    flow.add("8|Panel|24|24|432|288|2|0|Delivery||1|2|~vExpress")
+    flow.add("9|Label|48|48|376|24|2|0|EXPRESS|8|2|2|~vExpress")
+    flow.add("10|Heading|48|84|376|36|0|0|Priority shipment|8|3|2|~vExpress")
+    flow.add("11|Panel|48|144|384|64|0|0|Schedule|8|4|2|~vExpress")
+    flow.add("12|Checkbox|64|164|352|24|2|1|Send live updates|11|5|2|~vExpress")
+    flow.add("13|Button|48|236|384|36|2|1|Track express delivery|8|6|2|~vExpress")
+    flow.append_page(False)
+    flow.add("14|Panel|24|24|432|288|0|0|Delivery||1|2")
+    flow.add("15|Label|48|48|376|24|0|0|STANDARD|14|2|2")
+    flow.add("16|Heading|48|84|376|36|0|0|Standard shipment|14|3|2")
+    flow.add("17|Panel|48|144|384|64|1|0|Schedule|14|4|2")
+    flow.add("18|Checkbox|64|164|352|24|0|0|Notify me before arrival|17|5|2")
+    flow.add("19|Button|48|236|384|36|0|1|Track shipment|14|6|2")
+    flow.select(0)
+    window = ui.Window("PythRust  /  Prototype", 480, 436)
+    window.show()
+    while True:
+        ui.background(window.width, window.height)
+        page: ui.Artboard = flow.current()
+        page.fit_window(window.width, window.height - 36)
+        flow.draw(0, 0)
+        event = window.event(-1)
+        if event == "close" or event == "Escape":
+            break
+        action = flow.update(event)
+        if action != "":
+            print(action)
+    window.close()
+
+
+main()

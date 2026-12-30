@@ -36,7 +36,7 @@ use pythrust_compiler::{
 use sources::Sources;
 
 const USAGE: &str =
-    "usage: pythrust <check|build> <file> | pythrust run <file> [arg ...] | pythrust lock [--ui] [--check] | pythrust workbench [file.pyr|file.md]";
+    "usage: pythrust <check|build> <file> | pythrust run <file> [arg ...] | pythrust lock [--ui] [--check] | pythrust workbench [--design] [file.pyr|file.md]";
 
 /// The runtime library every native program links against. Found next
 /// to this executable, where `cargo build` puts it, unless overridden.

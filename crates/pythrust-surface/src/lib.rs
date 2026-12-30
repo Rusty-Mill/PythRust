@@ -111,14 +111,17 @@ struct Surface {
     scale: usize,
     keys: mpsc::Receiver<String>,
     pixels: Vec<u32>,
+    saved: Option<(Vec<u32>, usize, usize)>,
+    reference: Option<Reference>,
     width: usize,
     height: usize,
     fonts: Vec<Font>,
     mono: Option<Font>,
+    faces: HashMap<u8, Option<Font>>,
     down: bool,
     auxiliary: Option<MouseButton>,
     pointer: (i32, i32),
-    glyphs: HashMap<(char, u8, bool), (fontdue::Metrics, Vec<u8>)>,
+    glyphs: HashMap<(char, u8, u8), (fontdue::Metrics, Vec<u8>)>,
     clipboard: Option<arboard::Clipboard>,
     active: bool,
 }
@@ -224,7 +227,10 @@ pub fn start(title: &str, width: i64, height: i64) -> io::Result<()> {
         height,
         fonts,
         mono: code_font(),
+        faces: HashMap::new(),
         pixels: vec![0; width * height],
+        saved: None,
+        reference: None,
         down: false,
         auxiliary: None,
         pointer: (-1, -1),
@@ -245,6 +251,334 @@ fn draw(f: impl FnOnce(&mut Surface)) {
             f(surface)
         }
     });
+}
+
+// One bounded offscreen drawing pass. The window buffer is never presented
+// until its original dimensions have been restored.
+pub fn begin_canvas(width: i64, height: i64) {
+    draw(|s| {
+        if s.saved.is_some() {
+            return;
+        }
+        let w = width.clamp(1, 1600) as usize;
+        let h = height.clamp(1, 1000) as usize;
+        s.saved = Some((
+            std::mem::replace(&mut s.pixels, vec![0; w * h]),
+            s.width,
+            s.height,
+        ));
+        s.width = w;
+        s.height = h;
+    });
+}
+
+struct Reference {
+    pixels: Vec<u32>,
+    width: usize,
+}
+
+impl Reference {
+    fn size(&self) -> String {
+        format!("{} x {}", self.width, self.pixels.len() / self.width)
+    }
+
+    fn load_png(path: &std::path::Path) -> io::Result<Self> {
+        use std::io::Read;
+        const LIMIT: u64 = 16 << 20;
+        let info = path.symlink_metadata()?;
+        if !info.is_file() || info.len() > LIMIT {
+            return Err(io::Error::other("Choose a regular PNG up to 16 MiB"));
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)?
+            .take(LIMIT + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(io::Error::other("PNG exceeds 16 MiB"));
+        }
+        let mut decoder =
+            png::Decoder::new_with_limits(io::Cursor::new(bytes), png::Limits { bytes: 32 << 20 });
+        decoder.set_transformations(png::Transformations::normalize_to_color8());
+        let mut reader = decoder.read_info().map_err(io::Error::other)?;
+        let info = reader.info();
+        if info.width > 1600 || info.height > 1000 || info.animation_control.is_some() {
+            return Err(io::Error::other("Choose a static PNG up to 1600 x 1000"));
+        }
+        let mut raw = vec![
+            0;
+            reader
+                .output_buffer_size()
+                .ok_or_else(|| io::Error::other("Invalid PNG size"))?
+        ];
+        let frame = reader.next_frame(&mut raw).map_err(io::Error::other)?;
+        reader.finish().map_err(io::Error::other)?;
+        let mut pixels = Vec::with_capacity(frame.width as usize * frame.height as usize);
+        for pixel in raw[..frame.buffer_size()].chunks_exact(frame.color_type.samples()) {
+            let (rgb, alpha) = match pixel {
+                [gray] => (u32::from(*gray) * 0x010101, 255),
+                [gray, a] => (u32::from(*gray) * 0x010101, *a),
+                [r, g, b] => (u32::from_be_bytes([0, *r, *g, *b]), 255),
+                [r, g, b, a] => (u32::from_be_bytes([0, *r, *g, *b]), *a),
+                _ => return Err(io::Error::other("Unsupported PNG format")),
+            };
+            pixels.push(tint_pixel(0xffffff, rgb, alpha.into()));
+        }
+        Ok(Self {
+            pixels,
+            width: frame.width as usize,
+        })
+    }
+
+    fn save_png(&self, path: &std::path::Path) -> io::Result<()> {
+        let mut file = tempfile::NamedTempFile::new_in(
+            path.parent().unwrap_or_else(|| std::path::Path::new(".")),
+        )?;
+        let mut encoder = png::Encoder::new(
+            file.as_file_mut(),
+            self.width as u32,
+            (self.pixels.len() / self.width) as u32,
+        );
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().map_err(io::Error::other)?;
+        let mut bytes = Vec::with_capacity(self.pixels.len() * 3);
+        for pixel in &self.pixels {
+            bytes.extend_from_slice(&pixel.to_be_bytes()[1..]);
+        }
+        writer.write_image_data(&bytes).map_err(io::Error::other)?;
+        writer.finish().map_err(io::Error::other)?;
+        file.as_file().sync_all()?;
+        file.persist_noclobber(path).map_err(|e| e.error)?;
+        Ok(())
+    }
+}
+
+fn png_path(path: &str) -> io::Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+    {
+        return Err(io::Error::other("Choose a .png filename"));
+    }
+    Ok(path)
+}
+
+pub fn snapshot_png(path: &str, load: bool) -> io::Result<String> {
+    let path = png_path(path)?;
+    CURRENT.with_borrow_mut(|slot| {
+        let s = slot
+            .as_mut()
+            .ok_or_else(|| io::Error::other("Open a window first"))?;
+        if load {
+            let image = Reference::load_png(&path)?;
+            let size = image.size();
+            s.reference = Some(image);
+            Ok(size)
+        } else {
+            let image = s
+                .reference
+                .as_ref()
+                .ok_or_else(|| io::Error::other("Capture a snapshot first"))?;
+            image.save_png(&path)?;
+            Ok(image.size())
+        }
+    })
+}
+
+// Restore the window even if comparison or file output fails.
+pub fn export_canvas(path: &str, mode: i64, amount: i64) -> io::Result<()> {
+    CURRENT.with_borrow_mut(|slot| {
+        let s = slot
+            .as_mut()
+            .ok_or_else(|| io::Error::other("Open a window first"))?;
+        let (pixels, w, h) = s
+            .saved
+            .take()
+            .ok_or_else(|| io::Error::other("Draw a canvas first"))?;
+        let mut image = Reference {
+            pixels: std::mem::replace(&mut s.pixels, pixels),
+            width: std::mem::replace(&mut s.width, w),
+        };
+        s.height = h;
+        if mode != 0 {
+            if !(1..=3).contains(&mode) {
+                return Err(io::Error::other("Invalid comparison mode"));
+            }
+            s.reference
+                .as_ref()
+                .ok_or_else(|| io::Error::other("Capture a snapshot first"))?
+                .compare(&mut image.pixels, image.width, mode, amount);
+        }
+        image.save_png(&png_path(path)?)
+    })
+}
+
+#[test]
+fn png_reference_flattens_transparency_and_limits_dimensions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rgba.png");
+    let write = |width, bytes: &[u8]| {
+        let mut encoder = png::Encoder::new(std::fs::File::create(&path).unwrap(), width, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(bytes).unwrap();
+        writer.finish().unwrap();
+    };
+    write(3, &[0, 0, 0, 0, 0, 0, 0, 128, 255, 0, 0, 255]);
+    assert_eq!(
+        Reference::load_png(&path).unwrap().pixels,
+        [0xffffff, 0x7f7f7f, 0xff0000]
+    );
+    write(1601, &[0; 1601 * 4]);
+    assert!(Reference::load_png(&path).is_err());
+}
+
+#[test]
+fn png_reference_roundtrip_and_no_overwrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.png");
+    let mut original = Reference {
+        pixels: vec![0x123456, 0xff0000, 0x0000ff, 0xffffff],
+        width: 2,
+    };
+    original.save_png(&path).unwrap();
+    let saved = Reference::load_png(&path).unwrap();
+    assert_eq!(saved.size(), "2 x 2");
+    assert_eq!(saved.pixels, original.pixels);
+    original.pixels.fill(0);
+    assert!(original.save_png(&path).is_err());
+    assert_eq!(Reference::load_png(&path).unwrap().pixels, saved.pixels);
+    assert!(png_path("test.pyr").is_err());
+    std::fs::write(&path, b"broken").unwrap();
+    assert!(Reference::load_png(&path).is_err());
+}
+
+// Finish a logical canvas without presenting it. One bounded reference per window.
+pub fn snapshot(clear: bool) {
+    draw(|s| {
+        if clear {
+            s.reference = None;
+        } else if let Some((pixels, w, h)) = s.saved.take() {
+            s.reference = Some(Reference {
+                pixels: std::mem::replace(&mut s.pixels, pixels),
+                width: std::mem::replace(&mut s.width, w),
+            });
+            s.height = h;
+        }
+    });
+}
+
+impl Reference {
+    fn compare(&self, live: &mut [u32], width: usize, mode: i64, amount: i64) -> i64 {
+        let overlap =
+            width.min(self.width) * (live.len() / width).min(self.pixels.len() / self.width);
+        let mut changed = self.pixels.len() - overlap;
+        let opacity = (amount.clamp(0, 100) * 255 + 50) as u32 / 100;
+        let split = width * amount.clamp(0, 100) as usize / 100;
+        for (i, color) in live.iter_mut().enumerate() {
+            let x = i % width;
+            let old = self
+                .pixels
+                .get(i / width * self.width + x)
+                .filter(|_| x < self.width);
+            let differs = old != Some(color);
+            changed += usize::from(differs);
+            match mode {
+                1 => *color = tint_pixel(*color, old.copied().unwrap_or(*color), opacity),
+                2 if x < split => *color = old.copied().unwrap_or(*color),
+                2 if x == split && split > 0 => *color = 0x147768,
+                3 if differs => {
+                    // Keep small color shifts pale so text and edges remain legible.
+                    let strength = old.map_or(255, |before| {
+                        let delta = |shift: u32| {
+                            ((before >> shift) & 255).abs_diff((*color >> shift) & 255)
+                        };
+                        delta(0).max(delta(8)).max(delta(16))
+                    });
+                    *color = tint_pixel(0xffffff, 0xe22262, 64 + strength * 191 / 255);
+                }
+                3 => *color = tint_pixel(*color, 0xffffff, 140),
+                _ => {}
+            }
+        }
+        changed as i64
+    }
+}
+
+pub fn compare_canvas(mode: i64, amount: i64) -> i64 {
+    let mut count = -1;
+    draw(|s| {
+        if let (Some(_), Some(reference)) = (&s.saved, &s.reference) {
+            count = reference.compare(&mut s.pixels, s.width, mode, amount);
+        }
+    });
+    count
+}
+
+#[test]
+fn reference_compares_logical_pixels_across_resizes() {
+    let baseline = Reference {
+        pixels: vec![0, 0xffffff, 0xff0000, 0],
+        width: 2,
+    };
+    let mut live = [0, 0, 0];
+    assert_eq!(baseline.compare(&mut live, 3, 3, 50), 4);
+    assert_eq!(live, [0x8c8c8c, 0xe22262, 0xe22262]);
+    let mut narrow = [0, 0];
+    assert_eq!(baseline.compare(&mut narrow, 1, 1, 50), 3);
+    assert_eq!(narrow, [0, 0x800000]);
+    let mut split = [1, 2, 3, 4];
+    assert_eq!(baseline.compare(&mut split, 4, 2, 50), 6);
+    assert_eq!(split, [0, 0xffffff, 0x147768, 4]);
+    assert_eq!(baseline.compare(&mut baseline.pixels.clone(), 2, 3, 50), 0);
+}
+
+pub fn end_canvas(x: i64, y: i64, percent: i64) {
+    draw(|s| {
+        let Some((pixels, w, h)) = s.saved.take() else {
+            return;
+        };
+        let src = std::mem::replace(&mut s.pixels, pixels);
+        let sw = std::mem::replace(&mut s.width, w);
+        let sh = std::mem::replace(&mut s.height, h);
+        let zoom = percent.clamp(1, 400) as usize;
+        let right = x.saturating_add((sw * zoom / 100) as i64).min(w as i64);
+        let bottom = y.saturating_add((sh * zoom / 100) as i64).min(h as i64);
+        for dy in y.max(0)..bottom {
+            for dx in x.max(0)..right {
+                s.pixels[dy as usize * w + dx as usize] =
+                    sample(&src, sw, (dx - x) as usize, (dy - y) as usize, zoom);
+            }
+        }
+    });
+}
+
+// Average a complete source footprint so fine lines survive a small preview.
+fn sample(src: &[u32], stride: usize, x: usize, y: usize, z: usize) -> u32 {
+    if z >= 100 {
+        return src[(y * 100 / z) * stride + x * 100 / z];
+    }
+    let (mut r, mut g, mut b, mut n) = (0, 0, 0, 0);
+    for j in y * 100 / z..(y + 1) * 100 / z {
+        for i in x * 100 / z..(x + 1) * 100 / z {
+            let c = src[j * stride + i];
+            r += (c >> 16) & 255;
+            g += (c >> 8) & 255;
+            b += c & 255;
+            n += 1;
+        }
+    }
+    ((r / n) << 16) | ((g / n) << 8) | (b / n)
+}
+
+#[test]
+fn canvas_averages_pixels_at_fractional_zoom() {
+    let src = [0xffffff, 0, 0, 0xff0000, 0, 0, 0, 0, 0];
+    assert_eq!(sample(&src, 3, 0, 0, 50), 0x7f3f3f);
+    assert_eq!(sample(&src, 3, 0, 1, 100), 0xff0000);
+    assert_eq!(sample(&src, 3, 1, 1, 67), 0);
+    assert_eq!(sample(&src, 3, 3, 7, 400), 0xff0000);
+    assert_eq!(sample(&src, 3, 3, 3, 150), 0);
 }
 
 pub fn rect(x: i64, y: i64, w: i64, h: i64, color: i64) {
@@ -336,37 +670,177 @@ pub fn glass(x: i64, y: i64, w: i64, h: i64, tint: i64, opacity: i64, radius: i6
 }
 
 pub fn text(x: i64, y: i64, width: i64, size: i64, color: i64, label: &str) {
-    paint(x, y, width, size, color, label, 0)
+    styled(x, y, width, size, color, label, 0)
 }
 
 pub fn mono(x: i64, y: i64, width: i64, color: i64, label: &str) {
-    paint(x, y, width, 15, color, label, 9)
+    styled(x, y, width, 15, color, label, 1)
 }
 
-fn paint(x: i64, y: i64, width: i64, size: i64, color: i64, label: &str, cell: i64) {
+// Low bits select monospace, bold and italic. Higher bits select alignment.
+fn styled_face(face: u8) -> Option<Font> {
+    #[cfg(windows)]
+    let path = {
+        let file = [
+            "segoeui", "consola", "segoeuib", "consolab", "segoeuii", "consolai", "segoeuiz",
+            "consolaz",
+        ][face as usize];
+        PathBuf::from(std::env::var_os("WINDIR")?)
+            .join("Fonts")
+            .join(format!("{file}.ttf"))
+    };
+    #[cfg(not(windows))]
+    let path = {
+        let family = if face & 1 == 1 { "Mono" } else { "Sans" };
+        let weight = ["Regular", "Bold", "Italic", "BoldItalic"][(face >> 1) as usize];
+        let path = PathBuf::from(format!(
+            "/usr/share/fonts/truetype/liberation2/Liberation{family}-{weight}.ttf"
+        ));
+        if path.exists() {
+            path
+        } else {
+            let suffix = if face & 1 == 1 { "Mono" } else { "" };
+            let variant = ["", "-Bold", "-Oblique", "-BoldOblique"][(face >> 1) as usize];
+            PathBuf::from(format!(
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans{suffix}{variant}.ttf"
+            ))
+        }
+    };
+    Font::from_bytes(std::fs::read(path).ok()?, Default::default()).ok()
+}
+
+// Soft breaks use the same rounded advances as styled(). A word wider
+// than the available column is split at character boundaries.
+fn wrap_by(label: &str, width: i64, advance: impl Fn(char) -> i64) -> String {
+    let mut output = String::new();
+    for (index, paragraph) in label.split('\n').enumerate() {
+        if index > 0 {
+            output.push('\n');
+        }
+        let mut used = 0i64;
+        for word in paragraph.split_whitespace() {
+            let word_width = word.chars().map(&advance).sum::<i64>();
+            if used > 0 {
+                let gap = advance(' ');
+                if used + gap + word_width > width {
+                    output.push('\n');
+                    used = 0;
+                } else {
+                    output.push(' ');
+                    used += gap;
+                }
+            }
+            for ch in word.chars() {
+                let step = advance(ch);
+                if used > 0 && used + step > width {
+                    output.push('\n');
+                    used = 0;
+                }
+                output.push(ch);
+                used += step;
+            }
+        }
+    }
+    output
+}
+
+pub fn wrap_text(width: i64, size: i64, face: i64, label: &str) -> String {
+    with_advances(size, face, |advance| wrap_by(label, width, advance))
+}
+
+pub fn text_width(size: i64, face: i64, label: &str) -> i64 {
+    with_advances(size, face, |advance| {
+        label
+            .split('\n')
+            .map(|line| line.chars().map(advance).sum::<i64>())
+            .max()
+            .unwrap_or(0)
+    })
+}
+
+fn with_advances<T>(size: i64, face: i64, layout: impl Fn(&dyn Fn(char) -> i64) -> T) -> T {
+    let size = size.clamp(1, 128);
+    let face = (face & 7) as u8;
+    let cell = (size * 3 + 2) / 5;
+    if face & 1 == 1 {
+        return layout(&|_| cell);
+    }
+    let measure = |base: &[Font], faces: &mut HashMap<u8, Option<Font>>| {
+        let variant = if face >= 2 {
+            faces
+                .entry(face)
+                .or_insert_with(|| styled_face(face))
+                .as_ref()
+        } else {
+            None
+        };
+        layout(&|ch| {
+            variant
+                .filter(|font| font.has_glyph(ch))
+                .or_else(|| base.iter().find(|font| font.has_glyph(ch)))
+                .or_else(|| base.first())
+                .map_or(cell, |font| {
+                    font.metrics(ch, size as f32).advance_width.round() as i64
+                })
+        })
+    };
+    CURRENT.with_borrow_mut(|slot| {
+        if let Some(s) = slot {
+            return measure(&s.fonts, &mut s.faces);
+        }
+        thread_local! {
+            static BASE: Vec<Font> = fonts().unwrap_or_default();
+            static FACES: RefCell<HashMap<u8, Option<Font>>> = RefCell::new(HashMap::new());
+        }
+        BASE.with(|base| FACES.with_borrow_mut(|faces| measure(base, faces)))
+    })
+}
+
+pub fn styled(x: i64, y: i64, width: i64, size: i64, color: i64, label: &str, style: i64) {
     draw(|s| {
         let size = size.clamp(1, 128);
+        let face = (style & 7) as u8;
+        let cell = if face & 1 == 1 { (size * 3 + 2) / 5 } else { 0 };
+        let variant = if face >= 2 {
+            s.faces
+                .entry(face)
+                .or_insert_with(|| styled_face(face))
+                .as_ref()
+        } else {
+            None
+        };
+        let font_for = |ch: char| {
+            variant
+                .filter(|f| f.has_glyph(ch))
+                .or_else(|| s.mono.as_ref().filter(|f| cell > 0 && f.has_glyph(ch)))
+                .or_else(|| s.fonts.iter().find(|f| f.has_glyph(ch)))
+                .unwrap_or(&s.fonts[0])
+        };
         let mut pen = x;
+        if style >= 8 {
+            let mut used = 0i64;
+            for ch in label.chars() {
+                let advance = if cell > 0 {
+                    cell
+                } else {
+                    font_for(ch).metrics(ch, size as f32).advance_width.round() as i64
+                };
+                used = used.saturating_add(advance);
+                if used >= width {
+                    break;
+                }
+            }
+            let remaining = width.saturating_sub(used).max(0);
+            pen = x.saturating_add(if style < 16 { remaining / 2 } else { remaining });
+        }
         for ch in label.chars() {
             if s.glyphs.len() >= 1024 {
                 s.glyphs.clear();
             }
             let (m, mask) = s
                 .glyphs
-                .entry((ch, size as u8, cell > 0))
-                .or_insert_with(|| {
-                    if cell > 0 {
-                        if let Some(mono) = s.mono.as_ref().filter(|font| font.has_glyph(ch)) {
-                            return mono.rasterize(ch, size as f32);
-                        }
-                    }
-                    let font = s
-                        .fonts
-                        .iter()
-                        .find(|f| f.has_glyph(ch))
-                        .unwrap_or(&s.fonts[0]);
-                    font.rasterize(ch, size as f32)
-                });
+                .entry((ch, size as u8, face))
+                .or_insert_with(|| font_for(ch).rasterize(ch, size as f32));
             let advance = if cell > 0 {
                 cell
             } else {
@@ -379,7 +853,13 @@ fn paint(x: i64, y: i64, width: i64, size: i64, color: i64, label: &str, cell: i
                 let px = pen.saturating_add(m.xmin as i64 + (i % m.width) as i64);
                 let py =
                     y.saturating_add(size - m.ymin as i64 - m.height as i64 + (i / m.width) as i64);
-                if px < 0 || py < 0 || px >= s.width as i64 || py >= s.height as i64 {
+                if px < 0
+                    || px < x
+                    || px >= x.saturating_add(width)
+                    || py < 0
+                    || px >= s.width as i64
+                    || py >= s.height as i64
+                {
                     continue;
                 }
                 let dst = &mut s.pixels[py as usize * s.width + px as usize];
@@ -436,6 +916,9 @@ fn wait_inner(milliseconds: i64, tracking: bool, motion: bool) -> io::Result<Str
         let s = slot
             .as_mut()
             .ok_or_else(|| io::Error::other("no open surface"))?;
+        if s.saved.is_some() {
+            return Err(io::Error::other("finish canvas before presenting"));
+        }
         loop {
             let w = &mut s.window;
             if !w.is_open() {
@@ -552,6 +1035,13 @@ fn wait_inner(milliseconds: i64, tracking: bool, motion: bool) -> io::Result<Str
                     {
                         return Ok(format!("down {} {} local", point.0, point.1));
                     }
+                    if tracking
+                        && kind == "down"
+                        && (w.is_key_down(Key::LeftCtrl) || w.is_key_down(Key::RightCtrl))
+                        && !w.is_key_down(Key::RightAlt)
+                    {
+                        return Ok(format!("down {} {} ctrl", point.0, point.1));
+                    }
                     return Ok(format!("{kind} {} {}", point.0, point.1));
                 }
             }
@@ -567,6 +1057,19 @@ fn wait_inner(milliseconds: i64, tracking: bool, motion: bool) -> io::Result<Str
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn paragraph_breaks() {
+        assert_eq!(
+            super::wrap_text(36, 10, 1, "one two  three"),
+            "one\ntwo\nthree"
+        );
+        assert_eq!(super::wrap_text(42, 10, 1, "one two"), "one two");
+        assert_eq!(super::text_width(10, 1, "é魚\na  b"), 24);
+        assert_eq!(super::text_width(10, 1, ""), 0);
+        assert_eq!(super::wrap_text(12, 10, 1, "é魚ab\n\nc"), "é魚\nab\n\nc");
+        assert_eq!(super::wrap_text(1, 10, 1, "ab"), "a\nb");
+    }
+
     use super::*;
 
     #[test]

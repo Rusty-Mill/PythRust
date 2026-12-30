@@ -1,0 +1,31 @@
+# PythRust Designer 1
+import ui
+
+
+def main():
+    board = ui.Artboard()
+    board.add("1|Panel|24|24|432|352|0|0|Schedule||0|8|2|14|0|3")
+    board.add("2|Heading|24|24|432|36|0|0|Studio agenda|1|~26,2,0")
+    board.add("3|Panel|24|74|432|192|1|0|Morning|1|:2,140,280")
+    board.add("4|Label|44|90|392|22|1|0|09:00   /   STUDIO A|3|0|2|~14,3,0")
+    board.add("5|Heading|44|118|392|36|0|0|Design review|3|0|2")
+    board.add("6|Button|44|214|140|36|1|0|Open notes|3|0|3")
+    board.add("7|Panel|24|280|432|96|2|0|Afternoon|1|:1,88,180")
+    board.add("8|Label|44|296|392|22|2|0|14:00   /   STUDIO B|7|0|2|~14,3,0")
+    board.add("9|Heading|44|324|392|36|0|0|Type workshop|7|0|2")
+    window = ui.Window("PythRust  /  Layout", 480, 400)
+    window.show()
+    while True:
+        ui.background(window.width, window.height)
+        board.fit_window(window.width, window.height)
+        board.draw(0, 0)
+        event = window.event(-1)
+        if event == "close" or event == "Escape":
+            break
+        action = board.update(event)
+        if action != "":
+            print(action)
+    window.close()
+
+
+main()

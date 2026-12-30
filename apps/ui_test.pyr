@@ -1,5 +1,6 @@
 # Run through either backend. No window or display is required.
 import ui
+import layout_html
 from logsum_desktop import report, Report, filtered
 
 
@@ -8,7 +9,1251 @@ def expect(actual, expected):
         raise ValueError(f"expected {expected}, got {actual}")
 
 
+def test_boards():
+    flow: ui.Storyboard = ui.Storyboard()
+    first: ui.Artboard = flow.current()
+    first.draw(11, 17)
+    first.snapshot()
+    if first.left != 11 or first.top != 17 or first.draw_comparison(0, 0, 100, 3, 50) != -1:
+        raise ValueError("headless snapshot or canvas position")
+    first.clear_snapshot()
+    try:
+        first.export_png("unused.png", 0, 50)
+        raise ValueError("export without window")
+    except OSError as error:
+        if str(error) == "":
+            raise ValueError("missing export error")
+    first.name = 'Intro "50%" \\ example'
+    if not first.restore(first.source()):
+        raise ValueError("single board name encoding")
+    copied: ui.Artboard = layout_html.parse(layout_html.markup(first))
+    if copied.name != first.name:
+        raise ValueError("HTML board name round trip")
+    flow.add("1|Button|16|16|120|36|1|11|Last")
+    for i in range(10):
+        if not flow.append_page(False):
+            raise ValueError("unexpected board count limit")
+        page: ui.Artboard = flow.current()
+        page.name = "Screen " + str(i + 2)
+    flow.add("1|Button|20|20|120|36|0|1|Return")
+    if not flow.move_page(0) or flow.move_page(-1):
+        raise ValueError("board reorder")
+    front: ui.Artboard = flow.pages[0]
+    back: ui.Layer = front.layers[0]
+    link: ui.Layer = first.layers[0]
+    if front.name != "Screen 11" or back.value != 2 or link.value != 1 or flow.index != 0:
+        raise ValueError("broken link after moving earlier")
+    if not flow.move_page(10) or link.value != 11 or back.value != 1:
+        raise ValueError("broken link after moving later")
+    saved = flow.source()
+    if not flow.restore(saved) or flow.source() != saved:
+        raise ValueError("named storyboard round trip")
+    flow.nav.place(0, 0, 240)
+    flow.update("down 224 16")
+    if flow.index != 1:
+        raise ValueError("overflow next")
+    flow.update("Ctrl+Left")
+    flow.update("down 16 16")
+    if flow.index != 10:
+        raise ValueError("overflow previous")
+    flow.remove_page()
+    restored: ui.Artboard = flow.pages[0]
+    cleared: ui.Layer = restored.layers[0]
+    if cleared.value != 0 or restored.name != first.name:
+        raise ValueError("name or removed link lost")
+
+
+def test_canvas():
+    flow: ui.Storyboard = ui.Storyboard()
+    flow.append_page(False)
+    first: ui.Artboard = flow.pages[0]
+    last: ui.Artboard = flow.pages[1]
+    view: ui.CanvasView = ui.CanvasView()
+    view.fit(flow, -1)
+    left, top, width, height = view.bounds(flow, 1)
+    if view.pick(flow, left + 2, top - 10) != 1 or view.pick(flow, left - 10, top) != -1:
+        raise ValueError("board hit targets")
+    view.zoom_at(left, top, 240)
+    x, y, w, h = view.bounds(flow, 1)
+    if abs(x - left) > 3 or abs(y - top) > 3 or w != 1152 or h != 960:
+        raise ValueError("pointer zoom")
+    first.locate(-320, -80)
+    last.locate(400, 160)
+    saved = flow.source()
+    if not flow.restore(saved) or flow.source() != saved:
+        raise ValueError("canvas source round trip")
+    if flow.restore(saved.replace("-320,-80", "0,print()")):
+        raise ValueError("bad canvas markup")
+    view.fit(flow, -1)
+    if view.locations[0] != (-320, -80) or view.locations[1] != (400, 160):
+        raise ValueError("board locations lost")
+    view.arrange(flow, True)
+    view.freeze(flow)
+    if view.locations[1] != (560, 0):
+        raise ValueError("automatic arrangement")
+    flow.select(0)
+    flow.add("1|Panel|20|20|300|144|0|0|Card")
+    flow.add("2|Button|40|40|96|36|1|2|Next|1")
+    flow.select(1)
+    flow.add("1|Label|20|20|200|24|1|0|Existing")
+    flow.select(0)
+    prior = flow.source()
+    if flow.transfer(0, 1, 60, 80, 1) or prior != flow.source():
+        raise ValueError("ID collision modified a page")
+    if not flow.transfer(0, 1, 60, 80, 10):
+        raise ValueError("transfer refused")
+    destination: ui.Artboard = flow.pages[1]
+    moved: ui.Layer = destination.layers[2]
+    if moved.parent != 10 or moved.key != 11 or moved.x != 80 or moved.y != 100 or moved.value != 2 or len(flow.current().layers) != 0:
+        raise ValueError("lost subtree during transfer")
+    if not flow.restore(flow.source()):
+        raise ValueError("transferred layout cannot reopen")
+
+
+def test_library_files():
+    flow: ui.Storyboard = ui.Storyboard()
+    flow.add("1|Panel|16|16|320|160|0|0|Card||1|0|~l1,cards.pyr")
+    flow.add("2|Label|32|32|192|24|0|0|Status|1|2|0|~l2,cards.pyr")
+    flow.append_page(False)
+    flow.add("3|Label|32|32|192|24|0|0|Title||3|0|~l3,headers.pyr")
+    flow.add("4|Label|32|96|192|24|0|0|Status||2|0|~l2,cards.pyr")
+    files = flow.library_files()
+    if len(files) != 2 or files[0] != "cards.pyr" or files[1] != "headers.pyr":
+        raise ValueError("watch list across pages")
+    page: ui.Artboard = flow.current()
+    flow.share(page.layers[0])
+    if len(flow.library_files()) != 1:
+        raise ValueError("watch list after detach")
+
+
+def test_library_reconcile():
+    source: ui.Storyboard = ui.Storyboard()
+    source.add("1|Panel|16|16|400|300|0|0|Card||1")
+    source.add("2|Panel|32|48|352|160|1|0|Group|1|2")
+    source.add("3|Button|48|64|200|36|1|0|Open|2|3")
+    flow: ui.Storyboard = ui.Storyboard()
+    flow.add("1|Panel|32|32|400|300|0|0|Card||1|0|~l1,cards.pyr")
+    flow.add("2|Button|48|48|200|36|1|1|My link|1|3|0|=1|~l3,cards.pyr")
+    flow.add("3|Label|48|112|200|24|0|0|Retired|1|4|0|~l4,cards.pyr")
+    flow.add("4|Button|48|244|200|36|0|1|Settings|1|5|0|~l5,cards.pyr")
+    flow.add("5|Label|48|288|200|24|0|0|Note|1")
+    saved = flow.source()
+    review, rows = flow.preview_library(source, "cards.pyr", True)
+    if review == "" or len(rows) != 4 or flow.source() != saved:
+        raise ValueError("reconcile preview isolation")
+    draft: ui.Storyboard = ui.Storyboard()
+    if not draft.restore(review):
+        raise ValueError("reconcile preview invalid")
+    board: ui.Artboard = draft.current()
+    retained: ui.Layer = board.layers[board.lookup(3)]
+    if retained.origin_id != 0 or retained.title != "Retired":
+        raise ValueError("keep removed layer locally")
+    result, rows = flow.preview_reconcile(source, "cards.pyr", True, True)
+    if result == "" or len(rows) != 4 or not flow.restore(result):
+        raise ValueError("reconcile removal")
+    board = flow.current()
+    moved: ui.Layer = board.layers[board.lookup(2)]
+    action: ui.Layer = board.layers[board.lookup(4)]
+    if len(board.layers) != 5 or board.lookup(3) >= 0 or board.lookup(5) < 0 or moved.parent != 6 or moved.x != 64 or moved.y != 80:
+        raise ValueError("move identity and geometry")
+    if moved.title != "My link" or moved.value != 1 or moved.overrides != 1 or action.origin_id != 0 or action.value != 1:
+        raise ValueError("protect local navigation and overrides")
+    again, rows = flow.preview_reconcile(source, "cards.pyr", True, True)
+    if again != result or len(rows) != 0:
+        raise ValueError("refresh removes local work on repeat")
+    if not flow.restore(saved):
+        raise ValueError("restore before failed move")
+    board = flow.current()
+    item: ui.Layer = board.layers[1]
+    item.locked = True
+    before = flow.source()
+    blocked, rows = flow.preview_library(source, "cards.pyr", True)
+    if blocked != "" or flow.source() != before:
+        raise ValueError("locked move rollback")
+
+
+def test_library_structure():
+    library: ui.Storyboard = ui.Storyboard()
+    library.add("1|Panel|24|24|360|240|0|0|Order||1")
+    library.add("2|Button|48|48|256|36|0|0|Track|1|2")
+    library.add("3|Label|48|96|256|24|0|0|Delivery|1|3")
+    flow: ui.Storyboard = ui.Storyboard()
+    if not flow.import_linked(library, 0, 1, "order.pyr"):
+        raise ValueError("link order")
+    home: ui.Artboard = flow.current()
+    root: ui.Layer = home.layers[0]
+    flow.append_page(False)
+    if not flow.instantiate(root, 4):
+        raise ValueError("linked order copy")
+    page: ui.Artboard = flow.current()
+    local: ui.Layer = page.layers[1]
+    local.value = 1
+    if not flow.set_overrides(local, 1):
+        raise ValueError("order override")
+    local.title = "My order"
+    flow.add("7|Label|48|224|256|24|0|0|Local note|4")
+    saved = flow.source()
+    library.add("4|Panel|48|132|280|72|1|0|Schedule|1|4")
+    library.add("5|Button|64|148|224|36|2|1|Change time|4|5")
+    original = library.source()
+    properties, rows = flow.preview_refresh(library, "order.pyr")
+    if properties != saved or len(rows) != 0:
+        raise ValueError("properties changed structure")
+    preview, rows = flow.preview_library(library, "order.pyr", True)
+    if len(rows) != 4 or flow.source() != saved or library.source() != original or not flow.restore(preview):
+        raise ValueError("nested import preview")
+    home = flow.current()
+    page = flow.pages[1]
+    first: ui.Layer = home.layers[4]
+    repeat: ui.Layer = page.layers[4]
+    local = page.layers[1]
+    if repeat.origin_id != 5 or repeat.component != first.component or repeat.parent != 10 or repeat.value != 0 or local.value != 1 or local.title != "My order" or page.lookup(7) < 0:
+        raise ValueError("nested import identity")
+    again, rows = flow.preview_library(library, "order.pyr", True)
+    if again != preview or len(rows) != 0:
+        raise ValueError("repeated nested import")
+    locked_card: ui.Layer = page.layers[0]
+    locked_card.locked = True
+    before = flow.source()
+    invalid, rows = flow.preview_library(library, "order.pyr", True)
+    if invalid != "" or flow.source() != before:
+        raise ValueError("locked structure rollback")
+
+
+def test_library_refresh():
+    source: ui.Storyboard = ui.Storyboard()
+    source.add("1|Panel|16|16|280|160|1|0|Card||1")
+    source.add("2|Button|32|32|192|36|0|0|Review|1|2")
+    source.add("3|Heading|32|112|224|36|0|0|Inbox|1|3")
+    flow: ui.Storyboard = ui.Storyboard()
+    if flow.import_linked(source, 0, 1, "../card.pyr") or not flow.import_linked(source, 0, 1, "card.pyr"):
+        raise ValueError("link file validation")
+    home: ui.Artboard = flow.current()
+    card: ui.Layer = home.layers[0]
+    flow.append_page(False)
+    if not flow.instantiate(card, 4):
+        raise ValueError("duplicate library card")
+    second: ui.Artboard = flow.current()
+    local: ui.Layer = second.layers[1]
+    if not flow.set_overrides(local, 1):
+        raise ValueError("refresh override")
+    local.title = "Local"
+    local.value = 1
+    saved = flow.source()
+    if not flow.restore(saved) or flow.restore(saved.replace("card.pyr", "../card.pyr")):
+        raise ValueError("library metadata")
+    original: ui.Artboard = source.current()
+    button: ui.Layer = original.layers[1]
+    button.title = "Approve"
+    button.tone = 2
+    preview, rows = flow.preview_refresh(source, "card.pyr")
+    if len(rows) != 2 or flow.source() != saved or not flow.restore(preview):
+        raise ValueError("preview isolation")
+    home = flow.current()
+    first: ui.Layer = home.layers[1]
+    second = flow.pages[1]
+    local = second.layers[1]
+    if first.title != "Approve" or local.title != "Local" or local.value != 1 or local.tone != 2:
+        raise ValueError("refresh local fields")
+    unchanged, rows = flow.preview_refresh(source, "card.pyr")
+    if unchanged != preview or len(rows) != 0:
+        raise ValueError("refresh changed twice")
+    title: ui.Layer = original.layers[2]
+    title.typography(64, 0, 0)
+    invalid, rows = flow.preview_refresh(source, "card.pyr")
+    if invalid != "" or flow.source() != preview:
+        raise ValueError("refresh overflow")
+    flow.share(first)
+    if first.origin_id != 0 or first.origin_file != "":
+        raise ValueError("unlink library")
+
+
+def test_library_import():
+    library: ui.Storyboard = ui.Storyboard()
+    origin: ui.Artboard = library.current()
+    origin.tokens.define(4, "Ocean", "124455", "EEEEEE", "EEEEEE", "124455")
+    origin.tokens.define(5, "Spare", "111111", "DDDDDD", "DDDDDD", "111111")
+    library.add("1|Panel|16|16|288|128|4|0|Card||1")
+    library.add("2|Button|32|32|160|36|4|1|Local|1|2|0|=1")
+    library.add("3|Button|32|84|160|36|4|1|Continue|1|2")
+    before = library.source()
+    flow: ui.Storyboard = ui.Storyboard()
+    flow.add("1|Label|24|256|180|24|0|0|Unrelated||1")
+    page: ui.Artboard = flow.current()
+    page.tokens.define(4, "Ocean", "334455", "AAAAAA", "EEEEEE", "334455")
+    if not flow.import_component(library, 0, 2) or library.source() != before:
+        raise ValueError("library snapshot")
+    card: ui.Layer = page.layers[1]
+    first: ui.Layer = page.layers[2]
+    second: ui.Layer = page.layers[3]
+    if card.component == 1 or first.component != second.component or first.parent != card.key or first.value != 0 or first.title != "Continue" or first.overrides != 0:
+        raise ValueError("component identity or defaults")
+    if first.tone != 5 or len(page.tokens.names) != 6 or page.tokens.names[5] != "Ocean 2" or page.tokens.light_ink[5] != origin.tokens.light_ink[4]:
+        raise ValueError("library colors")
+    first.title = "Changed"
+    flow.propagate(first)
+    if second.title != "Changed" or library.source() != before:
+        raise ValueError("cross-document edit")
+    saved = flow.source()
+    if flow.import_component(library, 0, 1) or flow.import_component(library, 3, 8) or flow.source() != saved or not flow.restore(saved):
+        raise ValueError("import rollback or round trip")
+
+
+def test_structure_sync():
+    flow: ui.Storyboard = ui.Storyboard()
+    flow.add("1|Panel|24|24|400|240|0|0|Order||1")
+    flow.add("2|Button|48|64|240|36|0|2|Review|1|2")
+    flow.add("3|Panel|48|128|280|96|2|0|Status|1")
+    flow.add("4|Label|64|144|240|24|0|0|Ready|3")
+    flow.append_page(False)
+    flow.add("5|Panel|32|32|400|240|0|0|Order||1")
+    flow.add("6|Button|56|72|240|36|0|1|Local|5|2|=1")
+    flow.add("7|Label|56|232|256|24|0|0|Old|5|3")
+    flow.add("8|Label|56|36|128|24|0|0|Mine|5")
+    flow.append_page(False)
+    flow.add("9|Panel|24|24|400|240|0|0|Order||1|0|~vOther")
+    flow.select(0)
+    before = flow.source()
+    preview, serial, copies, removed = flow.preview_structure(1, 10, False)
+    if preview == "" or serial != 12 or copies != 1 or removed != 0 or flow.source() != before:
+        raise ValueError("structure preview")
+    preview, serial, copies, removed = flow.preview_structure(1, 10, True)
+    if preview == "" or removed != 1 or not flow.restore(preview):
+        raise ValueError("structure apply")
+    peer: ui.Artboard = flow.pages[1]
+    button: ui.Layer = peer.layers[1]
+    label: ui.Layer = peer.layers[3]
+    if button.title != "Local" or button.value != 1 or label.parent != 10 or label.x != 72 or label.y != 152 or peer.lookup(8) < 0 or peer.lookup(7) >= 0:
+        raise ValueError("structure preserved properties")
+    again, serial, copies, removed = flow.preview_structure(1, 12, True)
+    if again != preview or serial != 12 or removed != 0:
+        raise ValueError("structure idempotence")
+    if not flow.restore(before):
+        raise ValueError("restore original structure")
+    flow.append_page(False)
+    flow.add("10|Panel|24|24|144|96|0|0|Too small||1")
+    flow.select(0)
+    saved = flow.source()
+    preview, serial, copies, removed = flow.preview_structure(1, 11, False)
+    if preview != "" or flow.source() != saved:
+        raise ValueError("structural rollback")
+
+
+def test_card_variants():
+    flow: ui.Storyboard = ui.Storyboard()
+    flow.add("1|Panel|24|24|400|220|0|0|Order||1")
+    flow.add("2|Panel|40|40|360|96|0|0|Inner|1|2")
+    flow.add("3|Heading|56|56|280|36|0|0|Standard|2|3")
+    flow.add("4|Button|40|156|240|36|0|2|Track|1|4")
+    home: ui.Artboard = flow.current()
+    original: ui.Layer = home.layers[0]
+    flow.append_page(False)
+    if not flow.instantiate(original, 5):
+        raise ValueError("copy card")
+    second: ui.Artboard = flow.current()
+    express: ui.Layer = second.layers[0]
+    if not flow.switch_variant(express, "Express"):
+        raise ValueError("fork card")
+    title: ui.Layer = second.layers[2]
+    button: ui.Layer = second.layers[3]
+    if title.variant != "Express" or button.variant != "Express":
+        raise ValueError("nested fork")
+    title.title = "Express"
+    title.tone = 2
+    button.title = "Live map"
+    flow.propagate(title)
+    flow.propagate(button)
+    flow.append_page(False)
+    if not flow.instantiate(original, 9):
+        raise ValueError("make local card")
+    third: ui.Artboard = flow.current()
+    card: ui.Layer = third.layers[0]
+    local: ui.Layer = third.layers[2]
+    action: ui.Layer = third.layers[3]
+    if not flow.set_overrides(local, 1):
+        raise ValueError("keep local text")
+    local.title = "Order 12"
+    action.value = 2
+    flow.add("13|Label|48|208|160|24|0|0|Local note|9")
+    saved = flow.source()
+    title.typography(64, 0, 0)
+    title.y = 48
+    local.y = 104
+    before = flow.source()
+    if flow.switch_variant(card, "Express") or flow.source() != before:
+        raise ValueError("overflow committed part of the card")
+    title.typography(26, 0, 0)
+    title.y = 64
+    local.y = 64
+    if not flow.switch_variant(card, "Express") or local.title != "Order 12" or local.tone != 2 or action.value != 2 or action.title != "Live map":
+        raise ValueError("switch card with local properties")
+    note: ui.Layer = third.layers[4]
+    if note.variant != "Default" or note.title != "Local note" or not flow.switch_variant(card, "Default") or flow.source() != saved:
+        raise ValueError("card variant return")
+    if not flow.restore(saved):
+        raise ValueError("card document round trip")
+
+
+def test_variants():
+    flow: ui.Storyboard = ui.Storyboard()
+    flow.add("1|Button|24|24|192|36|0|0|Save||1")
+    flow.add("2|Button|24|84|192|36|0|0|Save||1")
+    flow.add("3|Button|24|144|192|36|0|0|Save||1")
+    page: ui.Artboard = flow.current()
+    base: ui.Layer = page.layers[0]
+    danger: ui.Layer = page.layers[1]
+    local: ui.Layer = page.layers[2]
+    if not flow.switch_variant(danger, "Destructive") or flow.switch_variant(danger, "Bad|name"):
+        raise ValueError("variant naming")
+    danger.title = "Remove"
+    danger.tone = 2
+    flow.propagate(danger)
+    if base.title != "Save" or len(flow.components()) != 2:
+        raise ValueError("variant isolation")
+    if not flow.set_overrides(local, 1):
+        raise ValueError("local caption")
+    local.title = "My action"
+    if flow.switch_variant(base, "Destructive") or flow.switch_variant(local, "New"):
+        raise ValueError("orphaned shared value")
+    if not flow.switch_variant(local, "Destructive") or local.title != "My action" or local.tone != 2:
+        raise ValueError("variant switch")
+    if not flow.instantiate(local, 4):
+        raise ValueError("catalog variant")
+    fresh: ui.Layer = page.layers[3]
+    if fresh.variant != "Destructive" or fresh.title != "Remove":
+        raise ValueError("variant default")
+    if not flow.set_overrides(local, 0) or local.title != "Remove":
+        raise ValueError("reset from wrong variant")
+    if not flow.switch_variant(local, "Default") or local.title != "Save" or local.tone != 0:
+        raise ValueError("restore default")
+    saved = flow.source()
+    if not flow.restore(saved) or flow.source() != saved or flow.restore(saved.replace("|~vDestructive", "|~v")):
+        raise ValueError("variant round trip")
+
+
+def test_component_overrides():
+    flow: ui.Storyboard = ui.Storyboard()
+    flow.add("1|Heading|24|24|320|36|0|0|Weekly||1")
+    home: ui.Artboard = flow.current()
+    original: ui.Layer = home.layers[0]
+    if flow.set_overrides(original, 1):
+        raise ValueError("last shared property")
+    flow.append_page(False)
+    if not flow.instantiate(original, 2):
+        raise ValueError("linked copy")
+    page: ui.Artboard = flow.current()
+    copy: ui.Layer = page.layers[0]
+    if not flow.set_overrides(copy, 5) or flow.set_overrides(copy, 8):
+        raise ValueError("override mask")
+    copy.title = "Monthly"
+    copy.typography(18, 2, 1)
+    copy.tone = 2
+    flow.propagate(copy)
+    if original.title != "Weekly" or original.tone != 2 or original.font_size != 26:
+        raise ValueError("override leaked")
+    original.title = "Friday"
+    original.tone = 1
+    original.typography(22, 3, 0)
+    flow.propagate(original)
+    if copy.title != "Monthly" or copy.font_size != 18 or copy.tone != 1:
+        raise ValueError("overridden property overwritten")
+    saved = flow.source()
+    if not flow.restore(saved) or flow.restore(saved.replace("|=5", "|=8")) or flow.source() != saved:
+        raise ValueError("override round trip")
+    flow.select(1)
+    page = flow.current()
+    copy = page.layers[0]
+    if not flow.instantiate(copy, 3):
+        raise ValueError("new instance from override")
+    fresh: ui.Layer = page.layers[1]
+    if fresh.title != "Friday" or fresh.font_size != 22 or fresh.overrides != 0:
+        raise ValueError("local settings became defaults")
+    if not flow.set_overrides(copy, 4) or copy.title != "Friday" or copy.font_size != 18:
+        raise ValueError("partial reset")
+    if not flow.set_overrides(copy, 0) or copy.font_size != 22 or copy.face != 3:
+        raise ValueError("reset style")
+    flow.add("4|Checkbox|16|144|180|24|1|1|News||2")
+    flow.add("5|Checkbox|16|184|180|24|1|1|News||2")
+    first: ui.Layer = page.layers[2]
+    second: ui.Layer = page.layers[3]
+    if not flow.set_overrides(second, 10):
+        raise ValueError("value override")
+    first.value = 0
+    first.tone = 2
+    first.title = "Updates"
+    flow.propagate(first)
+    if not second.check.checked or second.tone != 1 or second.check.label != "Updates":
+        raise ValueError("control linkage")
+    if not flow.set_overrides(second, 0) or second.check.checked or second.tone != 2:
+        raise ValueError("reset control state")
+    flow.set_overrides(second, 1)
+    flow.share(second)
+    if second.component != 0 or second.overrides != 0:
+        raise ValueError("detach clears overrides")
+    small: ui.Storyboard = ui.Storyboard()
+    small.add("1|Heading|0|0|140|36|0|0|Shared||1")
+    base: ui.Layer = small.current().layers[0]
+    base.typography(64, 0, 0)
+    small.append_page(False)
+    small.add("2|Panel|0|0|160|48|0|0|Card||2")
+    small.add("3|Heading|0|0|140|36|0|0|Local|2|1")
+    card: ui.Artboard = small.current()
+    local: ui.Layer = card.layers[1]
+    if not small.set_overrides(local, 4):
+        raise ValueError("nested override")
+    saved = small.source()
+    if small.set_overrides(local, 0) or small.source() != saved:
+        raise ValueError("oversized reset changed the document")
+    if small.instantiate(card.layers[0], 4) or small.source() != saved:
+        raise ValueError("oversized shared default left a partial copy")
+
+
+def test_layer_range():
+    board: ui.Artboard = ui.Artboard()
+    board.add("1|Button|16|16|120|36|1|0|Start")
+    board.add("2|Panel|16|60|300|100|0|0|Form")
+    board.add("3|Label|24|68|96|24|0|0|Inside|2")
+    board.add("4|Button|16|170|120|36|1|0|Skip||@2Protected")
+    board.add("5|Label|16|220|120|24|0|0|Hidden||@1Private")
+    board.add("6|Button|16|260|120|36|0|0|Finish||@0End #")
+    selected: ui.LayerSelection = ui.LayerSelection()
+    rows = [0, 1, 2, 3, 4, 5]
+    if not selected.range_rows(board, rows, 5, 0) or len(selected.indices) != 3 or 2 in selected.indices or 3 in selected.indices or 4 in selected.indices:
+        raise ValueError("select visible roots only")
+    if selected.range_rows(board, [0, 1, 3, 4, 5], 0, 2) or selected.range_rows(board, rows, 0, 3):
+        raise ValueError("folded or locked endpoint")
+    saved = board.source()
+    pattern = "Step ## / {type} / {name}"
+    preview = selected.name_preview(board, pattern)
+    if preview[0][1] != "Step 01 / Button / End #" or preview[2][1] != "Step 03 / Button / Start" or board.source() != saved:
+        raise ValueError("front to back preview")
+    if selected.rename_layers(board, "X" * 60 + "{name}") or board.source() != saved:
+        raise ValueError("atomic name limits")
+    if not selected.rename_layers(board, pattern):
+        raise ValueError("rename batch")
+    last: ui.Layer = board.layers[5]
+    nested: ui.Layer = board.layers[2]
+    if last.title != "Finish" or last.name != preview[0][1] or nested.name != "" or layout_html.parse(layout_html.markup(board)).source() != board.source():
+        raise ValueError("renaming changed widget content")
+    if not selected.rename_layers(board, "") or last.name != "" or last.display_name() != "Finish":
+        raise ValueError("clear batch")
+    if not selected.range_rows(board, rows, 2, 5) or len(selected.indices) != 2 or 2 not in selected.indices:
+        raise ValueError("partial range")
+
+
+def test_layer_states():
+    board: ui.Artboard = ui.Artboard()
+    board.add("1|Button|24|24|144|36|0|0|Behind")
+    board.add("2|Panel|16|16|300|200|0|0|Container")
+    board.add("3|Button|24|24|144|36|1|0|Save|2")
+    panel: ui.Layer = board.layers[1]
+    button: ui.Layer = board.layers[2]
+    board.left = 12
+    board.top = 16
+    hits = board.layers_at(42, 46, True)
+    if len(hits) != 3 or hits[0] != 2 or hits[1] != 1 or hits[2] != 0 or board.pick(42, 46, True) != hits[0]:
+        raise ValueError("front-to-back hit list")
+    if len(board.layers_at(180, 46, True)) != 1 or len(board.layers_at(22, 30, True)) != 0:
+        raise ValueError("overlap boundaries")
+    board.left = 0
+    board.top = 0
+    panel.locked = True
+    if len(board.layers_at(30, 30, True)) != 1 or len(board.layers_at(30, 30, False)) != 3:
+        raise ValueError("overlap inherited lock")
+    button.name = 'Checkout | "submit" & 50%'
+    if board.pick(30, 30, True) != 0 or board.hit(30, 30) != 2:
+        raise ValueError("lock must affect the designer only")
+    if len(board.find_layers("CHECKOUT")) != 1 or button.title != "Save":
+        raise ValueError("layer search")
+    panel.hidden = True
+    if len(board.layers_at(30, 30, False)) != 1:
+        raise ValueError("overlap inherited visibility")
+    board.update("BackTab")
+    if board.focus != 0 or board.hit(30, 30) != 0:
+        raise ValueError("hidden panel accepted input")
+    selected: ui.LayerSelection = ui.LayerSelection()
+    selected.rectangle(board, 0, 0, 480, 400)
+    if len(selected.indices) != 1:
+        raise ValueError("hidden layer in marquee")
+    source = board.source()
+    if not board.restore(source) or layout_html.parse(layout_html.markup(board)).source() != source:
+        raise ValueError("layer metadata persistence")
+    only: ui.Layer = board.layers[0]
+    only.hidden = True
+    board.update("Tab")
+    if board.focus != -1:
+        raise ValueError("focus with all layers hidden")
+
+
+def test_stacks():
+    layout: ui.Artboard = ui.Artboard()
+    layout.add("1|Panel|16|16|320|240|1|0|Card||0|2")
+    layout.add("2|Panel|24|24|120|72|2|0|Header|1")
+    layout.add("3|Label|32|32|96|24|0|0|Name|2")
+    layout.add("4|Button|24|112|112|36|2|0|Submit|1")
+    card: ui.Layer = layout.layers[0]
+    header: ui.Layer = layout.layers[1]
+    label: ui.Layer = layout.layers[2]
+    button: ui.Layer = layout.layers[3]
+    if not layout.stack(header, 2, 4, 8, 3) or not layout.stack(card, 2, 16, 12, 3):
+        raise ValueError("stack setup")
+    if button.y != 116 or label.x != 36 or label.width != 280:
+        raise ValueError("nested stack")
+    layout.fit_window(640, 400)
+    if button.width != 456 or label.width != 440:
+        raise ValueError("stack resizing")
+    saved = layout.source()
+    if layout.stack(card, 1, 12, 12, 1) or saved != layout.source():
+        raise ValueError("overflow must be atomic")
+    if layout_html.parse(layout_html.markup(layout)).source() != saved or not layout.restore(saved):
+        raise ValueError("stack persistence")
+    row: ui.Artboard = ui.Artboard()
+    row.add("1|Panel|16|16|320|120|1|0|Actions")
+    row.add("2|Button|24|24|100|36|2|0|Cancel|1")
+    row.add("3|Button|150|24|100|36|2|0|Save|1")
+    actions: ui.Layer = row.layers[0]
+    save: ui.Layer = row.layers[2]
+    if not row.stack(actions, 1, 8, 16, 1) or save.x != 140 or save.y != 58:
+        raise ValueError("row alignment")
+
+
+def test_responsive():
+    flow: ui.Storyboard = ui.Storyboard()
+    flow.add("1|Panel|20|20|440|360|1|0|Frame||0|8")
+    flow.add("2|Panel|40|40|400|320|0|0|Inner|1|0|8")
+    flow.add("3|Button|264|300|140|36|1|2|Next|2|0|4")
+    board: ui.Artboard = flow.current()
+    outer: ui.Layer = board.layers[0]
+    inner: ui.Layer = board.layers[1]
+    button: ui.Layer = board.layers[2]
+    board.fit_window(640, 480)
+    if inner.width != 560 or button.x != 424 or button.y != 380:
+        raise ValueError("nested resize")
+    board.size("480x400")
+    start = board.source()
+    if board.reflow(-1, 240, 160) or board.source() != start:
+        raise ValueError("failed resize was not atomic")
+    board.resize_layer(outer, 400, 300)
+    if inner.width != 360 or button.x != 224 or button.y != 240:
+        raise ValueError("panel constraints")
+    flow.share(outer)
+    if len(flow.components()) != 1:
+        raise ValueError("shared panel catalog")
+    flow.append_page(False)
+    target: ui.Artboard = flow.current()
+    if flow.instantiate(outer, 9999999) or len(target.layers) != 0:
+        raise ValueError("partial insertion")
+    if not flow.instantiate(outer, 10) or len(target.layers) != 3:
+        raise ValueError("panel instances")
+    root: ui.Layer = target.layers[0]
+    child: ui.Layer = target.layers[2]
+    if child.parent != 11 or child.value != 0 or child.pins != 4 or child.x != 236:
+        raise ValueError("instance hierarchy")
+    child.title = "Finish"
+    flow.propagate(child)
+    if button.title != "Finish" or button.value != 2:
+        raise ValueError("nested propagation")
+    saved = flow.source()
+    flow.share(root)
+    if child.component != 0 or not flow.restore(saved) or flow.source() != saved:
+        raise ValueError("component tree persistence")
+
+
+def test_container_width():
+    board: ui.Artboard = ui.Artboard()
+    board.add("1|Panel|20|20|440|260|1|0|Card||0|1|2|12|16|0|1")
+    board.add("2|Label|36|36|120|24|0|0|Title|1")
+    board.add("3|Panel|36|72|360|80|2|0|Tools|1|0|0|1|8|10|1|1|?")
+    board.add("4|Label|46|88|80|24|1|0|XXXXXXXX|3|~16,1,0|?")
+    board.add("5|Button|134|82|170|36|1|0|Next|3|&1,96,300")
+    card: ui.Layer = board.layers[0]
+    tools: ui.Layer = board.layers[2]
+    status: ui.Layer = board.layers[3]
+    button: ui.Layer = board.layers[4]
+    if not board.fit_width(card, True) or tools.width != 204 or card.width != 236 or card.x != 224 or card.height != 124 or button.width != 96:
+        raise ValueError("nested row and column fit")
+    saved = board.source()
+    if layout_html.parse(layout_html.markup(board)).source() != saved:
+        raise ValueError("container HTML")
+    status.title = "XX"
+    if not board.reflow(-1, 480, 400) or card.x != 256 or card.width != 204 or tools.width != 172 or button.x != 338:
+        raise ValueError("nested caption change")
+    status.title = "X" * 48
+    if board.reflow(-1, 480, 400) or card.width != 204 or tools.width != 172:
+        raise ValueError("overflow must preserve the tree")
+    status.title = "XXXXXXXX"
+    if not board.reflow(-1, 480, 400) or board.source() != saved:
+        raise ValueError("nested fit drift")
+    if not board.stack(tools, 0, 0, 0, 0) or tools.hug_width or tools.hug_height:
+        raise ValueError("freeze free panel")
+    if not board.restore(saved) or board.source() != saved:
+        raise ValueError("container source")
+    strip: ui.Artboard = ui.Artboard()
+    strip.add("1|Panel|20|20|400|120|1|0|Wrap||0|0|3|8|10|0|1|?")
+    strip.add("2|Button|30|30|120|36|0|0|One|1")
+    strip.add("3|Button|158|30|120|36|0|0|Two|1")
+    wrap: ui.Layer = strip.layers[0]
+    if not strip.reflow(-1, 240, 400) or wrap.width != 220 or wrap.height != 100:
+        raise ValueError("bounded wrap width")
+    if not strip.reflow(-1, 480, 400) or wrap.width != 268 or wrap.height != 56:
+        raise ValueError("wrap expansion")
+
+
+def test_caption_width():
+    board: ui.Artboard = ui.Artboard()
+    board.add("1|Panel|20|20|440|60|1|0|Actions||0|2|1|10|0|0|1")
+    board.add("2|Label|20|20|100|24|0|0|XXXXXXXX|1|~16,1,0|?|@0Status")
+    board.add("3|Button|130|20|330|36|1|0|Send|1|&1,100,600")
+    status: ui.Layer = board.layers[1]
+    send: ui.Layer = board.layers[2]
+    if not board.reflow(-1, 480, 400) or status.width != 80 or send.x != 110 or send.width != 350:
+        raise ValueError("caption plus weighted fill")
+    status.title = "Check  this"
+    if not board.reflow(-1, 480, 400) or status.width != 110 or send.width != 320:
+        raise ValueError("remeasure spaces")
+    saved = board.source()
+    if layout_html.parse(layout_html.markup(board)).source() != saved or not board.restore(saved):
+        raise ValueError("caption metadata")
+    send = board.layers[2]
+    if not board.fit_caption(send, True) or send.share != 0 or send.width < 48:
+        raise ValueError("fill to hug")
+    if not board.row_width(send, 1, 100, 600) or board.source() != saved:
+        raise ValueError("restore fill")
+    board.add("4|Label|280|140|160|24|0|0|XXXXXXXX||0|1|~16,1,0")
+    tag: ui.Layer = board.layers[3]
+    if not board.fit_caption(tag, True) or tag.x != 360 or not board.reflow(-1, 500, 400) or tag.x != 380:
+        raise ValueError("right anchored caption")
+    tag.title = "X" * 80
+    if board.reflow(-1, 500, 400) or tag.x != 380 or tag.width != 80:
+        raise ValueError("caption overflow")
+
+
+def test_column_heights():
+    board: ui.Artboard = ui.Artboard()
+    board.add("1|Panel|20|20|440|360|1|0|Page||0|8|2|12|12|3")
+    board.add("2|Label|32|32|416|24|0|0|Today|1")
+    board.add("3|Panel|32|68|416|96|2|0|Top|1|:1,80,140")
+    board.add("4|Panel|32|176|416|192|1|0|Bottom|1|&1,48,320|:2,96,240|@0Body")
+    board.add("5|Button|48|316|112|36|0|0|Done|4|0|3")
+    page: ui.Layer = board.layers[0]
+    label: ui.Layer = board.layers[1]
+    top: ui.Layer = board.layers[2]
+    bottom: ui.Layer = board.layers[3]
+    done: ui.Layer = board.layers[4]
+    saved = board.source()
+    if not board.reflow(-1, 480, 300) or top.height != 80 or bottom.height != 108 or done.y != 216:
+        raise ValueError("minimum panel height")
+    if not board.reflow(-1, 480, 480) or top.height != 128 or bottom.height != 240 or bottom.y != 208:
+        raise ValueError("height redistribution")
+    page.justify = 2
+    if not board.reflow(-1, 480, 550) or top.height != 140 or bottom.height != 240 or done.y != 466:
+        raise ValueError("column residual alignment")
+    page.justify = 0
+    if not board.reflow(-1, 480, 400) or board.source() != saved or layout_html.parse(layout_html.markup(board)).source() != saved:
+        raise ValueError("column height round trip")
+    if board.column_height(label, 1, 2, 80) or board.column_height(top, 1, 220, 300) or board.source() != saved:
+        raise ValueError("invalid column height")
+    if board.restore(saved.replace(":1,80,140", ":1,0,140")) or board.source() != saved:
+        raise ValueError("height decode")
+    if not board.column_height(bottom, 0, 2, 1000) or not board.reflow(-1, 480, 430) or bottom.height != 192 or top.height != 126:
+        raise ValueError("freeze panel height")
+
+
+def test_row_widths():
+    board: ui.Artboard = ui.Artboard()
+    board.add("1|Panel|20|20|440|60|1|0|Row||0|2|1|10|0|0|1")
+    board.add("2|Button|20|20|90|36|1|0|Back|1")
+    board.add("3|Button|120|20|110|36|1|0|Save|1|&1,96,180")
+    board.add("4|Button|240|20|220|36|1|0|Publish|1|&2,100,300|@0Action")
+    panel: ui.Layer = board.layers[0]
+    save: ui.Layer = board.layers[2]
+    action: ui.Layer = board.layers[3]
+    if not board.reflow(-1, 480, 400) or save.width != 110 or action.width != 220:
+        raise ValueError("weighted row")
+    saved = board.source()
+    if not board.reflow(-1, 371, 400) or save.width != 96 or action.width != 125 or action.x != 226:
+        raise ValueError("minimum width")
+    if not board.reflow(-1, 610, 400) or action.width != 300 or save.width != 160:
+        raise ValueError("maximum width redistribution")
+    panel.justify = 2
+    if not board.reflow(-1, 680, 400) or save.width != 180 or action.x != 360:
+        raise ValueError("capped row alignment")
+    panel.justify = 0
+    if not board.reflow(-1, 480, 400) or board.source() != saved or layout_html.parse(layout_html.markup(board)).source() != saved:
+        raise ValueError("weighted round trip")
+    if board.row_width(action, 1, 250, 350) or board.reflow(-1, 300, 400) or board.source() != saved:
+        raise ValueError("atomic width bounds")
+    if board.restore(saved.replace("&1,96,180", "&1,96,85")) or board.source() != saved:
+        raise ValueError("invalid row width")
+    if not board.row_width(action, 0, 48, 1600) or action.share != 0 or action.width != 220:
+        raise ValueError("freeze current width")
+
+
+def test_grid_spans():
+    board: ui.Artboard = ui.Artboard()
+    board.add("1|Panel|20|20|320|240|1|0|Tiles||0|2|4|10|0|0|1|3")
+    board.add("2|Panel|20|20|210|100|2|0|Feature|1|^2,2|@0Spotlight")
+    board.add("3|Label|30|30|190|24|0|0|Title|2|0|2")
+    board.add("4|Button|240|20|100|36|1|0|First|1")
+    board.add("5|Button|240|84|100|36|1|0|Second|1")
+    board.add("6|Label|20|140|210|24|0|0|Footer|1|~16,2,0|^2,1")
+    panel: ui.Layer = board.layers[0]
+    feature: ui.Layer = board.layers[1]
+    title: ui.Layer = board.layers[2]
+    second: ui.Layer = board.layers[4]
+    footer: ui.Layer = board.layers[5]
+    if not board.reflow(-1, 480, 400) or feature.width != 210 or second.x != 240 or second.y != 75 or footer.y != 130 or panel.height != 134:
+        raise ValueError("row and column spans")
+    saved = board.source()
+    if layout_html.parse(layout_html.markup(board)).source() != saved:
+        raise ValueError("span HTML metadata")
+    if board.grid_span(feature, 13, 1) or board.grid_span(title, 1, 2) or board.source() != saved:
+        raise ValueError("invalid grid span")
+    if not board.grid(panel, 1, 10, 0, 0) or feature.column_span != 2 or feature.width != 320 or title.width != 300 or second.y != 176:
+        raise ValueError("responsive grid span")
+    if not board.grid(panel, 3, 10, 0, 0) or board.source() != saved:
+        raise ValueError("span resize drift")
+    panel.hug_height = False
+    fixed = board.source()
+    if board.grid_span(feature, 3, 2) or board.source() != fixed:
+        raise ValueError("span rollback")
+    if not board.restore(saved) or board.restore(saved.replace("^2,2", "^0,1")) or board.source() != saved:
+        raise ValueError("span decoding")
+
+
+def test_wrap_grid():
+    board: ui.Artboard = ui.Artboard()
+    board.add("1|Panel|20|20|240|210|1|0|Controls||0|2")
+    board.add("2|Button|30|30|100|36|1|0|First|1")
+    board.add("3|Label|30|80|112|24|0|0|Second|1")
+    board.add("4|Label|30|120|98|24|0|0|Third|1")
+    panel: ui.Layer = board.layers[0]
+    first: ui.Layer = board.layers[1]
+    second: ui.Layer = board.layers[2]
+    third: ui.Layer = board.layers[3]
+    panel.hug_height = True
+    if not board.stack(panel, 3, 8, 10, 1):
+        raise ValueError("wrap rejected")
+    if second.x != 138 or second.y != 36 or third.x != 30 or third.y != 74 or panel.height != 88:
+        raise ValueError("wrap boundary and alignment")
+    saved = board.source()
+    board.size("600x400")
+    if third.x != 258 or third.y != 36 or panel.height != 56:
+        raise ValueError("wide wrap")
+    board.size("480x400")
+    if board.source() != saved or layout_html.parse(layout_html.markup(board)).source() != saved:
+        raise ValueError("wrap round trip")
+    panel.justify = 1
+    if not board.reflow(-1, 480, 400) or third.x != 91:
+        raise ValueError("center partial wrap line")
+    if layout_html.parse(layout_html.markup(board)).source() != board.source():
+        raise ValueError("wrap alignment exchange")
+    panel.justify = 3
+    board.size("600x400")
+    if third.x + third.width != panel.x + panel.width - panel.inset:
+        raise ValueError("space between wrapped items")
+    board.size("480x400")
+    if not board.grid(panel, 2, 8, 10, 2) or first.width != 106 or second.x != 144 or second.y != 42 or third.y != 74:
+        raise ValueError("equal grid tracks")
+    fixed = board.source()
+    if board.grid(panel, 5, 8, 10, 1) or board.source() != fixed:
+        raise ValueError("grid rollback")
+    if layout_html.parse(layout_html.markup(board)).source() != fixed or not board.restore(fixed):
+        raise ValueError("grid round trip")
+    panel = board.layers[0]
+    third = board.layers[3]
+    if not board.grid(panel, 0, 8, 10, 0) or third.y != 106 or panel.height != 120:
+        raise ValueError("auto grid single column")
+    board.size("560x400")
+    if third.y != 74 or panel.height != 88:
+        raise ValueError("auto grid two columns")
+    board.size("701x400")
+    if third.y != 30 or third.x + third.width != panel.x + panel.width - 10:
+        raise ValueError("grid rounding")
+    if board.grid(panel, 13, 8, 10, 0):
+        raise ValueError("grid column limit")
+    column: ui.Artboard = ui.Artboard()
+    column.add("1|Panel|20|20|300|200|1|0|Stack||0|0|2|10|10|0|!3")
+    column.add("2|Button|30|30|80|36|1|0|One|1")
+    column.add("3|Button|30|174|80|36|1|0|Two|1")
+    host: ui.Layer = column.layers[0]
+    a: ui.Layer = column.layers[1]
+    b: ui.Layer = column.layers[2]
+    if not column.reflow(-1, 480, 400) or b.y != 174:
+        raise ValueError("space between column")
+    host.justify = 5
+    if not column.stack(host, 1, 10, 10, 0) or a.x != 66 or b.x != 193:
+        raise ValueError("even row spacing")
+
+
+def test_hug_height():
+    board: ui.Artboard = ui.Artboard()
+    board.add("1|Panel|20|20|160|180|1|0|Outer||0|2|2|8|10|3|1")
+    board.add("2|Panel|30|30|140|100|0|0|Inner|1|0|0|2|8|10|3|1")
+    board.add("3|Label|40|40|120|40|0|0|one two three four five six|2|~10,1,0,2,2,1")
+    board.add("4|Button|30|138|140|36|1|0|Continue|1")
+    outer: ui.Layer = board.layers[0]
+    inner: ui.Layer = board.layers[1]
+    button: ui.Layer = board.layers[3]
+    board.size("480x400")
+    if outer.height != 124 or inner.height != 60 or button.y != 98:
+        raise ValueError("nested hug height")
+    saved = board.source()
+    if layout_html.parse(layout_html.markup(board)).source() != saved:
+        raise ValueError("hug metadata")
+    board.size("420x400")
+    if outer.height != 144 or inner.height != 80 or button.y != 118:
+        raise ValueError("nested hug remeasurement")
+    before = board.source()
+    if board.reflow(-1, 420, 160) or board.source() != before:
+        raise ValueError("nested hug overflow")
+    board.size("480x400")
+    if board.source() != saved or not board.restore(saved):
+        raise ValueError("nested hug round trip")
+
+
+def test_auto_height():
+    board: ui.Artboard = ui.Artboard()
+    board.add("1|Panel|20|20|140|160|1|0|Card||0|0|2|8|10|3")
+    board.add("2|Label|30|30|120|40|0|0|one two three four five six|1|~10,1,0,2,2,1")
+    board.add("3|Button|30|78|120|36|1|0|Continue|1")
+    card: ui.Layer = board.layers[0]
+    body: ui.Layer = board.layers[1]
+    button: ui.Layer = board.layers[2]
+    saved = board.source()
+    if layout_html.parse(layout_html.markup(board)).source() != saved:
+        raise ValueError("auto height HTML")
+    board.resize_layer(card, 80, 160)
+    if body.width != 60 or body.line_count != 3 or body.height != 60 or button.y != 98:
+        raise ValueError("column remeasurement")
+    narrow = board.source()
+    if board.reflow(1, 80, 100) or board.source() != narrow:
+        raise ValueError("auto height overflow must be atomic")
+    board.resize_layer(card, 240, 160)
+    if body.line_count != 1 or body.height != 20 or button.y != 58:
+        raise ValueError("shrinking moves siblings")
+    if not board.restore(narrow) or board.source() != narrow or board.restore(narrow.replace("~10,1,0,3,2,1", "~10,1,0,3,2,0")):
+        raise ValueError("auto height restore")
+    anchor: ui.Artboard = ui.Artboard()
+    anchor.add("1|Label|10|300|120|40|0|0|one two three four five six||0|5|~10,1,0,2,2,1")
+    anchored: ui.Layer = anchor.layers[0]
+    anchor.fit_window(420, 440)
+    if anchored.width != 60 or anchored.y != 320 or anchored.height != 60:
+        raise ValueError("bottom anchored paragraph")
+    anchor.fit_window(480, 400)
+    if anchored.y != 300 or anchored.height != 40:
+        raise ValueError("bottom anchor drift")
+    anchor.resize_layer(anchored, 240, 100)
+    if anchored.height != 20 or anchored.y != 320:
+        raise ValueError("direct auto text resizing")
+    row: ui.Artboard = ui.Artboard()
+    row.add("1|Panel|20|20|300|160|1|0|Row||0|0|1|8|10|1")
+    row.add("2|Label|30|80|120|40|0|0|one two three four five six|1|~10,1,0,2,2,1")
+    centered: ui.Layer = row.layers[1]
+    row.resize_layer(centered, 60, 40)
+    if centered.y != 70 or centered.height != 60:
+        raise ValueError("row centers measured text")
+
+
+def test_paragraph():
+    editor: ui.TextBox = ui.TextBox("one two three\n\nfour", True)
+    editor.soft_wrap = True
+    editor.focused = True
+    editor.place(0, 0, 85, 112)
+    if len(editor.visual_rows()) != 5 or editor.index(2, 0) != 8 or editor.index(4, 0) != 15:
+        raise ValueError("soft wrap offsets")
+    editor.select(8, False)
+    editor.update("Backspace")
+    if editor.text != "one twothree\n\nfour":
+        raise ValueError("soft wrap deletion")
+    editor.update("Ctrl+Z")
+    editor.update("Down")
+    if editor.cursor != 14 or editor.left != 0:
+        raise ValueError("soft wrap navigation")
+    lines = ui.wrap_text("one two three", 42, 10, 1)
+    if len(lines) != 2 or lines[0] != "one two" or lines[1] != "three":
+        raise ValueError("word boundaries")
+    board: ui.Artboard = ui.Artboard()
+    board.add("1|Label|20|20|60|60|0|0|one two three four|~10,1,0,3,2")
+    item: ui.Layer = board.layers[0]
+    if item.line_height() != 20 or len(item.text_lines()) != 2:
+        raise ValueError("paragraph metrics")
+    saved = board.source()
+    if layout_html.parse(layout_html.markup(board)).source() != saved:
+        raise ValueError("paragraph HTML")
+    board.resize_layer(item, 120, 40)
+    if item.line_count != 2 or len(item.text_lines()) != 1 or item.height != 40:
+        raise ValueError("paragraph resize")
+    if not board.restore(saved) or board.restore(saved.replace("3,2", "0,2")) or board.source() != saved:
+        raise ValueError("paragraph restore")
+    imported: ui.Artboard = layout_html.parse('<p style="font-family:monospace;font-size:10px;width:60px;line-height:20px">one two three four</p>')
+    text: ui.Layer = imported.layers[0]
+    if text.height != 40 or text.line_count != 2 or text.line_extra != 2:
+        raise ValueError("HTML text reflow")
+    text.title = "North%0A & #10;\nSouth|&#10;\n\nLast"
+    text.paragraph(6, 2)
+    hard = imported.source()
+    if not imported.restore(hard) or layout_html.parse(layout_html.markup(imported)).source() != hard:
+        raise ValueError("hard breaks and literal entities")
+    restored: ui.Layer = imported.layers[0]
+    if restored.title != text.title:
+        raise ValueError("hard break decoding")
+
+
+def test_typography():
+    flow: ui.Storyboard = ui.Storyboard()
+    board: ui.Artboard = flow.current()
+    board.add("1|Label|32|24|380|42|0|0|Launch|~30,7,2|@0Headline")
+    label: ui.Layer = board.layers[0]
+    saved = board.source()
+    if layout_html.parse(layout_html.markup(board)).source() != saved:
+        raise ValueError("large label HTML")
+    if not board.restore(saved) or board.restore(saved.replace("~30,7,2", "~30,8,2")) or board.source() != saved:
+        raise ValueError("text metadata validation")
+    label = board.layers[0]
+    flow.share(label)
+    flow.append_page(True)
+    label.typography(18, 6, 1)
+    flow.propagate(label)
+    peer: ui.Layer = flow.current().layers[0]
+    if peer.face != 6 or peer.align != 1 or peer.height != 26 or peer.font_size != 18:
+        raise ValueError("linked typography")
+    pasted: ui.Artboard = layout_html.parse('<h2 style="font-size:18px;font-style:italic;font-weight:bold;text-align:center">Title</h2>')
+    heading: ui.Layer = pasted.layers[0]
+    if heading.kind != "Heading" or heading.face != 6 or heading.align != 1 or heading.height != 26:
+        raise ValueError("CSS typography")
+
+
+def test_tokens():
+    flow: ui.Storyboard = ui.Storyboard()
+    board: ui.Artboard = flow.current()
+    colors: ui.ColorTokens = board.tokens
+    colors.define(4, "Orchid", "#7944a4", "F1E3FC", "DDB4FF", "41245D")
+    colors.dark = True
+    board.add("1|Button|20|20|144|36|4|0|Continue")
+    saved = board.source()
+    other: ui.Artboard = ui.Artboard()
+    if not other.restore(saved) or other.source() != saved or ui.rgb_hex(other.tokens.ink(4)) != "#DDB4FF":
+        raise ValueError("color persistence")
+    if layout_html.parse(layout_html.markup(board)).source() != saved:
+        raise ValueError("HTML colors")
+    flow.append_page(True)
+    colors.define(4, "Brand", "102030", "FFFFFF", "ABCDEF", "000000")
+    if flow.current().tokens.names[4] != "Brand":
+        raise ValueError("shared color")
+    story = flow.source()
+    if not flow.restore(story) or flow.source() != story:
+        raise ValueError("story colors")
+    imported: ui.Artboard = layout_html.parse('<section style="background:#abc"><span style="color:#123456">One</span><button style="background:#aabbcc">Two</button></section>')
+    if len(imported.tokens.names) != 6 or ui.rgb_hex(imported.tokens.fill(4)) != "#AABBCC" or ui.rgb_hex(imported.tokens.ink(5)) != "#123456":
+        raise ValueError("CSS color import")
+    before = colors.encode()
+    for bad in ["#FFF", "G00000", "FFFFFFF"]:
+        rejected = False
+        try:
+            colors.define(4, "Invalid", "000000", "000000", "000000", bad)
+        except ValueError:
+            rejected = True
+        if not rejected or colors.encode() != before:
+            raise ValueError("atomic color validation")
+    other.tokens.define(4, "Brand", "100000", "000000", "000000", "000000")
+    mapping = colors.merge(other.tokens)
+    if mapping[4] != 5 or colors.names[5] != "Brand 2" or colors.names[4] != "Brand":
+        raise ValueError("color conflict")
+    draft: ui.ColorTokens = ui.ColorTokens()
+    draft.decode(flow.current().tokens.encode())
+    draft.define(5, "Backup", "123456", "ABCDEF", "ABCDEF", "123456")
+    slots = [0, 1, 2, 3, 4]
+    replacement = draft.remove_slot(4, 5, slots)
+    if replacement != 4 or draft.names[4] != "Backup":
+        raise ValueError("color removal order")
+    draft.remove_slot(4, 2, slots)
+    flow.remap_colors(draft.encode(), slots)
+    for page_no in range(len(flow.pages)):
+        page: ui.Artboard = flow.pages[page_no]
+        layer: ui.Layer = page.layers[0]
+        if layer.tone != 2 or len(page.tokens.names) != 4:
+            raise ValueError("page color remap")
+
+
 def test():
+    test_container_width()
+    test_caption_width()
+    test_column_heights()
+    test_row_widths()
+    test_grid_spans()
+    test_wrap_grid()
+    test_hug_height()
+    test_auto_height()
+    test_paragraph()
+    test_typography()
+    test_tokens()
+    test_responsive()
+    test_stacks()
+    test_component_overrides()
+    test_variants()
+    test_card_variants()
+    test_structure_sync()
+    test_library_import()
+    test_library_refresh()
+    test_library_structure()
+    test_library_reconcile()
+    test_library_files()
+    test_layer_range()
+    test_layer_states()
+    test_canvas()
+    test_boards()
+    page: ui.Artboard = layout_html.parse('<section style="background:teal; padding:20px; gap:8px"><h2>A &amp; B</h2><input type="text" value="Hello"><button style="background:blue">Go</button></section>')
+    if len(page.layers) != 4:
+        raise ValueError("HTML import")
+    control: ui.Layer = page.layers[3]
+    if control.kind != "Button" or control.parent != 1 or control.tone != 2 or control.x != 36 or control.y != 124:
+        raise ValueError("HTML positioning")
+    page.add("5|Slider|48|200|224|24|0|54|Volume||0|2")
+    page.add("6|Checkbox|48|248|224|24|0|1|Always")
+    page.add("7|Progress|48|284|224|8|0|20|Loading")
+    page.add("8|Rule|48|308|224|2|0|0|Divider")
+    page.add("9|Label|48|336|224|24|2|0|%22%7C%5C<script>")
+    markup = layout_html.markup(page)
+    restored: ui.Artboard = layout_html.parse(markup)
+    if "<script>" in markup or restored.source() != page.source():
+        raise ValueError("HTML round trip")
+    for bad in ["<script>ignored()</script>", '<input onclick="x">', '<p style="background:url(x)">A</p>', '<section><button>Missing</section>', '<div style="width:99999px"></div>']:
+        rejected = False
+        try:
+            layout_html.parse(bad)
+        except ValueError:
+            rejected = True
+        if not rejected:
+            raise ValueError("unsafe or malformed HTML accepted")
+    group: ui.LayerSelection = ui.LayerSelection()
+    align: ui.Artboard = ui.Artboard()
+    align.add("1|Button|0|16|64|36|0|0|One")
+    align.add("2|Button|108|72|64|36|0|0|Two")
+    align.add("3|Button|320|84|64|36|0|0|Three")
+    group.rectangle(align, 0, 0, 400, 180)
+    if len(group.indices) != 3 or not group.arrange(align, 6) or not group.arrange(align, 3):
+        raise ValueError("selection arrangement failed")
+    middle: ui.Layer = align.layers[1]
+    if middle.x != 160 or middle.y != 16:
+        raise ValueError("selection spacing")
+    group.translate(align, -200, 460)
+    if middle.x != 160 or middle.y != 364:
+        raise ValueError("selection distorted at edge")
+    if group.duplicate(align, 4) != 7 or len(align.layers) != 6:
+        raise ValueError("duplicate multi")
+    group.delete(align)
+    if len(align.layers) != 3:
+        raise ValueError("delete multi")
+    align.add("4|Panel|48|120|420|120|1|0|Target")
+    group.toggle(align, 0)
+    group.toggle(align, 1)
+    if not group.drop(align, 3, "inside") or middle.parent != 4 or middle.y != 204:
+        raise ValueError("group drop lost spacing")
+    if not group.drop(align, -1, "root") or middle.parent != -1:
+        raise ValueError("unparent selection")
+    if not group.drop(align, 0, "below") or not align.restore(align.source()):
+        raise ValueError("reorder broke paint order")
+    grouped: ui.Artboard = ui.Artboard()
+    grouped.add("1|Panel|8|8|400|280|0|0|Page")
+    grouped.add("2|Panel|32|32|300|128|1|0|Card")
+    grouped.add("3|Label|64|64|144|24|0|0|Content")
+    outer: ui.Layer = grouped.layers[0]
+    inner: ui.Layer = grouped.layers[1]
+    child: ui.Layer = grouped.layers[2]
+    grouped.group_panel(inner)
+    grouped.group_panel(outer)
+    if child.parent != 2 or inner.parent != 1:
+        raise ValueError("nested panel hierarchy")
+    group.indices = []
+    group.toggle(grouped, 0)
+    if group.drop(grouped, 1, "inside"):
+        raise ValueError("cyclic reparent")
+    group.toggle(grouped, 2)
+    if len(group.indices) != 1 or group.indices[0] != 2:
+        raise ValueError("descendant selected twice")
+    grouped.move_layer(outer, 24, 24)
+    if child.x != 80 or inner.y != 48:
+        raise ValueError("group move")
+    grouped.resize_layer(inner, 48, 2)
+    if inner.width != 176 or inner.height != 56:
+        raise ValueError("panel clipped a child")
+    grouped.move_layer(child, -100, 900)
+    if child.x != 48 or child.y != 80:
+        raise ValueError("child escaped parent")
+    if grouped.copy_layer(outer, 4) != 7 or len(grouped.layers) != 6:
+        raise ValueError("duplicate subtree")
+    copied: ui.Layer = grouped.layers[5]
+    if copied.parent != 5 or copied.x != 64:
+        raise ValueError("duplicate retained original parent")
+    grouped.stack_layer(outer, "Delete")
+    if not grouped.restore(grouped.source()) or len(grouped.layers) != 3:
+        raise ValueError("deleted a sibling subtree")
+    if grouped.restore(grouped.source().replace("|Content|5", "|Content|6")):
+        raise ValueError("cyclic parent accepted")
+    library: ui.Storyboard = ui.Storyboard()
+    library.add("1|Button|16|32|128|36|1|2|Next")
+    home: ui.Artboard = library.current()
+    master: ui.Layer = home.layers[0]
+    library.share(master)
+    library.append_page(False)
+    if not library.instantiate(master, 2):
+        raise ValueError("component insertion")
+    other_page: ui.Artboard = library.current()
+    instance: ui.Layer = other_page.layers[0]
+    instance.title = "Continue"
+    instance.tone = 2
+    library.propagate(instance)
+    if master.title != "Continue" or master.tone != 2 or master.x != 16 or master.value != 2 or instance.value != 0:
+        raise ValueError("component link or local override")
+    stored = library.source()
+    library.share(instance)
+    instance.title = "Detached"
+    library.propagate(instance)
+    if master.title != "Continue" or not library.restore(stored) or len(library.components()) != 1:
+        raise ValueError("component detach and persistence")
+    story: ui.Storyboard = ui.Storyboard()
+    story.add("1|Button|32|40|160|36|1|2|Continue")
+    story.append_page(False)
+    story.size("640x352")
+    story.add("1|Heading|32|40|360|36|0|0|Welcome")
+    story.append_page(True)
+    exported = story.source()
+    if not story.restore(exported) or story.index != 0 or len(story.pages) != 3:
+        raise ValueError("storyboard restore")
+    screen: ui.Artboard = story.pages[2]
+    if screen.width != 640 or screen.height != 352 or "640, 436" not in exported:
+        raise ValueError("cloned board size")
+    if story.restore(exported.replace("640x352", "241x352")):
+        raise ValueError("oversized content accepted")
+    story.interact("Tab")
+    story.interact("Enter")
+    if story.index != 1:
+        raise ValueError("linked button navigation")
+    story.remove_page()
+    if story.restore(exported.replace("|1|2|Continue", "|1|8|Continue")) or len(story.pages) != 2:
+        raise ValueError("invalid storyboard replaced current document")
+    story.remove_page()
+    if story.remove_page() or not story.source().startswith("# PythRust Designer 1") or "|1|0|Continue" not in story.source():
+        raise ValueError("deleted page left a dangling link")
+    canvas: ui.Artboard = ui.Artboard()
+    canvas.add("1|Panel|8|8|300|100|1|0|Card")
+    canvas.add("2|Button|24|24|120|36|1|0|A%22B%5C%7C%25")
+    serialized = canvas.source()
+    if not canvas.restore(serialized) or canvas.source() != serialized:
+        raise ValueError("artboard round trip")
+    if canvas.restore(serialized + "print(42)\n") or canvas.restore(serialized.replace("24|24", "481|24")):
+        raise ValueError("custom source or outside layout accepted")
+    if canvas.source() != serialized or canvas.hit(25, 25) != 1 or canvas.hit(12, 12) != 0:
+        raise ValueError("invalid import mutated the board or lost stacking")
+    canvas.update("Tab")
+    if canvas.update("Enter") != 'A"B\\|%':
+        raise ValueError("preview activation or title escaping")
+    canvas.add("3|Input|40|128|120|36|0|0|Draft")
+    canvas.update("Tab")
+    canvas.update("text:X")
+    if canvas.update("Enter") != "" or "DraftX" in canvas.source():
+        raise ValueError("preview leaked into design")
     buttons = ui.Buttons(10, 20, 80, ["One", "Two"])
     expect(buttons.hit(9, 20), -1)
     expect(buttons.hit(10, 20), 0)

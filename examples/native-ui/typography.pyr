@@ -1,0 +1,29 @@
+# PythRust Designer 1
+import ui
+
+
+def main():
+    board = ui.Artboard()
+    board.add("1|Panel|24|24|432|352|0|0|Specimen||0|8")
+    board.add("2|Label|48|50|384|22|1|0|FIELD NOTES   /   04|1|~14,3,0")
+    board.add("3|Rule|48|90|384|2|1|0|Divider|1")
+    board.add("5|Label|48|286|384|22|1|0|48.4 N   124.7 W|1|~14,1,2")
+    board.add("6|Label|48|318|384|24|0|0|September edition|1|~16,2,2")
+    board.add("7|Heading|48|112|384|53|0|0|Beyond the tide|1|~38,2,1")
+    board.add("4|Label|58|178|364|81|0|0|At low tide, follow the basalt ledges past the kelp beds. Look for anemones in the pools left by the retreating sea.|1|~17,4,1,3,2")
+    window = ui.Window("PythRust  /  Layout", 480, 400)
+    window.show()
+    while True:
+        ui.background(window.width, window.height)
+        board.fit_window(window.width, window.height)
+        board.draw(0, 0)
+        event = window.event(-1)
+        if event == "close" or event == "Escape":
+            break
+        action = board.update(event)
+        if action != "":
+            print(action)
+    window.close()
+
+
+main()

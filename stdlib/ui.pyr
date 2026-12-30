@@ -53,6 +53,8 @@ class Buttons:
         self.disabled = -1
         self.inactive: list[int] = []
         self.primary = -1
+        self.fill = -1
+        self.ink = -1
 
     def hit(self, x, y):
         if y < self.y or y >= self.y + 36:
@@ -102,6 +104,10 @@ class Buttons:
             ink = theme.ink
             if i == self.primary:
                 bg = 12646296
+            if self.fill >= 0:
+                bg = self.fill
+            if self.ink >= 0:
+                ink = self.ink
             if i == selected or i == self.pressed:
                 bg = theme.accent
                 ink = theme.on_accent
@@ -218,6 +224,14 @@ def caption(x, y, width, size, color, text):
     surface.text(x, y, width, size, color, text)
 
 
+def wrap_text(text: str, width: int, size: int, face: int):
+    return surface.wrap_text(width, size, face, text).split("\n")
+
+
+def styled_text(x: int, y: int, width: int, size: int, color: int, text: str, face: int, align: int):
+    surface.styled(x, y, width, size, color, text, face + align * 8)
+
+
 def code(x, y, width, color, text):
     surface.mono(x, y, width, color, text)
 
@@ -231,6 +245,7 @@ class TextBox:
     def __init__(self, text: str, multiline: bool):
         self.text = text
         self.multiline = multiline
+        self.soft_wrap = False
         self.source = False
         self.dragging = False
         self.cursor = 0
@@ -252,7 +267,7 @@ class TextBox:
         if self.height != height or self.width != width:
             self.width = width
             self.height = height
-            self.top = min(self.top, max(0, len(self.text.split("\n")) - self.lines()))
+            self.top = min(self.top, max(0, len(self.visual_rows()) - self.lines()))
             self.reveal()
 
     def lines(self):
@@ -261,22 +276,58 @@ class TextBox:
     def columns(self):
         return max(1, (self.width - 22) // 9)
 
+    def visual_rows(self):
+        parts = self.text.split("\n")
+        if not self.soft_wrap:
+            return parts
+        rows: list[str] = []
+        width = max(1, self.columns() - 1)
+        for part in parts:
+            start = 0
+            while len(part) - start > width:
+                stop = start + width
+                space = part[start:stop].rfind(" ")
+                if space >= 0:
+                    stop = start + space + 1
+                rows.append(part[start:stop])
+                start = stop
+            rows.append(part[start:])
+        return rows
+
+    def after_row(self, end: int):
+        if not self.soft_wrap or self.text[end:end + 1] == "\n":
+            return end + 1
+        return end
+
     def position(self):
+        if self.soft_wrap:
+            rows = self.visual_rows()
+            offset = 0
+            for row in range(len(rows)):
+                following = self.after_row(offset + len(rows[row]))
+                if self.cursor < following or row == len(rows) - 1:
+                    return row, self.cursor - offset
+                offset = following
         prefix = self.text[:self.cursor]
         return len(prefix.split("\n")) - 1, len(prefix) - prefix.rfind("\n") - 1
 
     def index(self, row_number, column):
-        parts = self.text.split("\n")
+        parts = self.visual_rows()
         line = min(max(0, row_number), len(parts) - 1)
         start = 0
         for i in range(line):
-            start += len(parts[i]) + 1
-        return start + min(max(0, column), len(parts[line]))
+            start = self.after_row(start + len(parts[i]))
+        limit = len(parts[line])
+        if self.soft_wrap and line + 1 < len(parts) and self.after_row(start + limit) == start + limit:
+            limit = max(0, limit - 1)
+        return start + min(max(0, column), limit)
 
     def reveal(self):
         line, column = self.position()
         self.top = max(0, min(self.top, line), line - self.lines() + 1)
         self.left = max(0, min(self.left, column), column - self.columns() + 1)
+        if self.soft_wrap:
+            self.left = 0
 
     def select(self, pos, extend):
         self.cursor = max(0, min(len(self.text), pos))
@@ -369,7 +420,7 @@ class TextBox:
             change = 3
             if event == "WheelUp":
                 change = -3
-            self.top = max(0, min(len(self.text.split("\n")) - self.lines(), self.top + change))
+            self.top = max(0, min(len(self.visual_rows()) - self.lines(), self.top + change))
         else:
             extend = event.startswith("Shift+")
             key = event
@@ -398,7 +449,7 @@ class TextBox:
             border = theme.accent
         panel(self.x, self.y, self.width, self.height, border)
         panel(self.x + 1, self.y + 1, self.width - 2, self.height - 2, theme.paper)
-        parts = self.text.split("\n")
+        parts = self.visual_rows()
         line, column = self.position()
         start = self.index(self.top, 0)
         for i in range(self.top, min(len(parts), self.top + self.lines())):
@@ -423,7 +474,7 @@ class TextBox:
             code(x, y, self.width - 16, ink, fragment)
             if self.focused and line == i and self.left <= column and column <= self.left + self.columns():
                 panel(x + 9 * (column - self.left), y, 2, 19, theme.accent)
-            start += len(parts[i]) + 1
+            start = self.after_row(start + len(parts[i]))
 
 
 class Window:
@@ -2050,3 +2101,3092 @@ class PaneTree:
                     node.divider.draw()
         x, y, w, h = self.pane(self.active)
         panel(x, y, w, 2, theme.focus)
+
+
+# A small retained layout. The same controls run in preview and standalone.
+def rgb_hex(value: int):
+    digits = "0123456789ABCDEF"
+    text = ""
+    number = value
+    for i in range(6):
+        text = digits[number % 16] + text
+        number = number // 16
+    return "#" + text
+
+
+def rgb_value(text: str):
+    code = text.strip().lower()
+    if code.startswith("#"):
+        code = code[1:]
+    if len(code) != 6:
+        raise ValueError("Enter a six-digit hex color")
+    result = 0
+    for digit in code:
+        value = "0123456789abcdef".find(digit)
+        if value < 0:
+            raise ValueError("Use digits 0-9 and letters A-F")
+        result = result * 16 + value
+    return result
+
+
+def contrast_ink(color: int):
+    brightness = (color // 65536) * 299 + (color // 256 % 256) * 587 + (color % 256) * 114
+    if brightness >= 148000:
+        return 1119009
+    return 16777215
+
+
+class ColorTokens:
+    # Stable slots keep bindings independent of display names.
+    def __init__(self):
+        self.dark = False
+        self.names = ["Neutral", "Accent", "Indigo", "Clay"]
+        self.light_ink = [1912109, 1864291, 5138084, 10900276]
+        self.light_fill = [14739687, 14153452, 15197183, 16771794]
+        self.dark_ink = [rgb_value("E7F1F0"), rgb_value("66DBC1"), rgb_value("B5B4FF"), rgb_value("FFAE8E")]
+        self.dark_fill = [rgb_value("273638"), rgb_value("153E38"), rgb_value("302D52"), rgb_value("4A2F29")]
+
+    def ink(self, index: int):
+        if self.dark:
+            return self.dark_ink[index]
+        return self.light_ink[index]
+
+    def fill(self, index: int):
+        if self.dark:
+            return self.dark_fill[index]
+        return self.light_fill[index]
+
+    def paper(self):
+        if self.dark:
+            return 1119009
+        return 16777215
+
+    def define(self, index: int, name: str, ink: str, fill: str, night_ink: str, night_fill: str):
+        label = name.strip()
+        if index < 0 or index > len(self.names) or index >= 32:
+            raise ValueError("Up to 32 color tokens")
+        if len(label) < 1 or len(label) > 24:
+            raise ValueError("Name must have 1 to 24 characters")
+        for char in label.lower():
+            if char not in "abcdefghijklmnopqrstuvwxyz0123456789 -_./":
+                raise ValueError("Use letters, numbers, spaces, dots, dashes or slashes")
+        for n in range(len(self.names)):
+            if n != index and self.names[n].lower() == label.lower():
+                raise ValueError("That token name is already used")
+        a = rgb_value(ink)
+        b = rgb_value(fill)
+        c = rgb_value(night_ink)
+        d = rgb_value(night_fill)
+        if index == len(self.names):
+            self.names.append(label)
+            self.light_ink.append(a)
+            self.light_fill.append(b)
+            self.dark_ink.append(c)
+            self.dark_fill.append(d)
+        else:
+            self.names[index] = label
+            self.light_ink[index] = a
+            self.light_fill[index] = b
+            self.dark_ink[index] = c
+            self.dark_fill[index] = d
+
+    def encode(self):
+        result = "light"
+        if self.dark:
+            result = "dark"
+        for i in range(len(self.names)):
+            result += "|" + self.names[i] + "," + rgb_hex(self.light_ink[i]) + "," + rgb_hex(self.light_fill[i]) + "," + rgb_hex(self.dark_ink[i]) + "," + rgb_hex(self.dark_fill[i])
+        return result
+
+    def decode(self, text: str):
+        rows = text.split("|")
+        if len(rows) < 5 or len(rows) > 33 or rows[0] not in ["light", "dark"]:
+            raise ValueError("Invalid color tokens")
+        draft: ColorTokens = ColorTokens()
+        draft.names = []
+        draft.light_ink = []
+        draft.light_fill = []
+        draft.dark_ink = []
+        draft.dark_fill = []
+        for i in range(1, len(rows)):
+            fields = rows[i].split(",")
+            if len(fields) != 5:
+                raise ValueError("Expected name and four colors")
+            draft.define(i - 1, fields[0], fields[1], fields[2], fields[3], fields[4])
+        self.dark = rows[0] == "dark"
+        self.names = draft.names
+        self.light_ink = draft.light_ink
+        self.light_fill = draft.light_fill
+        self.dark_ink = draft.dark_ink
+        self.dark_fill = draft.dark_fill
+
+    def merge(self, incoming):
+        slots: list[int] = []
+        for i in range(len(incoming.names)):
+            slots.append(i)
+        return self.merge_slots(incoming, slots)
+
+    def merge_slots(self, incoming, slots: list[int]):
+        # Prepare a complete remapping first. An error leaves the saved tokens alone.
+        draft: ColorTokens = ColorTokens()
+        draft.decode(self.encode())
+        mapping: list[int] = []
+        for i in range(len(incoming.names)):
+            if i not in slots:
+                mapping.append(-1)
+                continue
+            name = incoming.names[i]
+            target = -1
+            for j in range(len(draft.names)):
+                if draft.names[j] == name and draft.light_ink[j] == incoming.light_ink[i] and draft.light_fill[j] == incoming.light_fill[i] and draft.dark_ink[j] == incoming.dark_ink[i] and draft.dark_fill[j] == incoming.dark_fill[i]:
+                    target = j
+            if target < 0:
+                target = len(draft.names)
+                taken: list[str] = []
+                for entry in draft.names:
+                    taken.append(entry.lower())
+                suffix = 2
+                unique = name
+                while unique.lower() in taken:
+                    unique = name[:20] + " " + str(suffix)
+                    suffix += 1
+                    for k in range(len(draft.names)):
+                        if draft.names[k] == unique and draft.light_ink[k] == incoming.light_ink[i] and draft.light_fill[k] == incoming.light_fill[i] and draft.dark_ink[k] == incoming.dark_ink[i] and draft.dark_fill[k] == incoming.dark_fill[i]:
+                            target = k
+                            break
+                    if target < len(draft.names):
+                        break
+                if target == len(draft.names):
+                    draft.define(target, unique, rgb_hex(incoming.light_ink[i]), rgb_hex(incoming.light_fill[i]), rgb_hex(incoming.dark_ink[i]), rgb_hex(incoming.dark_fill[i]))
+            mapping.append(target)
+        self.decode(draft.encode())
+        return mapping
+
+    def remove_slot(self, slot: int, replacement: int, mapping: list[int]):
+        if slot < 4 or slot >= len(self.names) or replacement < 0 or replacement >= len(self.names) or replacement == slot:
+            raise ValueError("Choose another token to replace this custom color")
+        for i in range(len(mapping)):
+            if mapping[i] == slot:
+                mapping[i] = replacement
+            if mapping[i] > slot:
+                mapping[i] -= 1
+        self.names = self.names[:slot] + self.names[slot + 1:]
+        self.light_ink = self.light_ink[:slot] + self.light_ink[slot + 1:]
+        self.light_fill = self.light_fill[:slot] + self.light_fill[slot + 1:]
+        self.dark_ink = self.dark_ink[:slot] + self.dark_ink[slot + 1:]
+        self.dark_fill = self.dark_fill[:slot] + self.dark_fill[slot + 1:]
+        if replacement > slot:
+            return replacement - 1
+        return replacement
+
+    def line(self, owner: str):
+        if not self.dark and len(self.names) == 4:
+            defaults: ColorTokens = ColorTokens()
+            if self.names == defaults.names and self.light_ink == defaults.light_ink and self.light_fill == defaults.light_fill and self.dark_ink == defaults.dark_ink and self.dark_fill == defaults.dark_fill:
+                return ""
+        return "    " + owner + '.colors("' + self.encode() + '")\n'
+
+
+def row_sizing(spec: str) -> list[int]:
+    return stack_bounds(spec, 48, 1600)
+
+
+def stack_bounds(spec: str, lower: int, upper: int) -> list[int]:
+    parts = spec.split(",")
+    if len(parts) != 3:
+        raise ValueError("Expected weight, minimum and maximum")
+    for part in parts:
+        if len(part) < 1 or len(part) > 4:
+            raise ValueError("Invalid width setting")
+        for digit in part:
+            if digit not in "0123456789":
+                raise ValueError("Expected positive integers")
+    share = int(parts[0])
+    minimum = int(parts[1])
+    maximum = int(parts[2])
+    if share < 1 or share > 12 or minimum < lower or maximum > upper or minimum > maximum:
+        raise ValueError("Invalid stack size range")
+    return [share, minimum, maximum]
+
+
+class Layer:
+    def __init__(self, key: int, kind: str, x: int, y: int, width: int, height: int, tone: int, value: int, title: str):
+        self.key = key
+        self.parent = -1
+        self.component = 0
+        self.variant = "Default"
+        self.origin_file = ""
+        self.origin_id = 0
+        self.overrides = 0
+        self.pins = 0
+        self.hidden = False
+        self.locked = False
+        self.name = ""
+        self.hug_height = False
+        self.grid_columns = 0
+        self.hug_width = False
+        self.height_share = 0
+        self.min_height = 2
+        self.max_height = 1000
+        self.share = 0
+        self.min_width = 48
+        self.max_width = 1600
+        self.column_span = 1
+        self.row_span = 1
+        self.justify = 0
+        self.axis = 0
+        self.gap = 8
+        self.inset = 12
+        self.cross = 0
+        self.kind = kind
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.tone = tone
+        self.value = value
+        self.title = title
+        self.font_size = 16
+        if kind == "Heading":
+            self.font_size = 26
+        self.face = 0
+        self.align = 0
+        self.auto_height = False
+        self.line_count = 1
+        self.line_extra = 0
+        self.entry: TextBox = TextBox(title, False)
+        self.button: Buttons = Buttons(0, 0, width, [title])
+        self.button.focused = False
+        self.check: CheckBox = CheckBox(title, value > 0)
+        self.slider: Slider = Slider(100, value)
+
+    def typography(self, size: int, face: int, align: int):
+        if self.kind not in ["Heading", "Label"] or size < 8 or size > 64 or face < 0 or face > 7 or align < 0 or align > 2:
+            raise ValueError("Invalid text style")
+        self.font_size = size
+        self.face = face
+        self.align = align
+        self.height = self.line_count * self.line_height()
+
+    def valid_origin(self, name: str):
+        if len(name) < 5 or len(name) > 120 or not name.endswith(".pyr") or name != name.strip():
+            return False
+        for ch in name:
+            if ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._- ":
+                return False
+        return True
+
+    def valid_variant(self, name: str):
+        if self.component <= 0 or len(name) < 1 or len(name) > 24 or name != name.strip():
+            return False
+        for ch in name:
+            if ch in ["|", '"', "\\", "\n", "\r", "\t"]:
+                return False
+        return True
+
+    def link_fields(self) -> list[int]:
+        fields = [1, 2]
+        if self.kind in ["Heading", "Label"]:
+            fields.append(4)
+        if self.kind in ["Checkbox", "Slider", "Progress"]:
+            fields.append(8)
+        return fields
+
+    def valid_overrides(self, mask: int):
+        if self.component == 0 or mask < 0:
+            return False
+        rest = mask
+        for bit in self.link_fields():
+            if mask // bit % 2 == 1:
+                rest -= bit
+        return rest == 0
+
+    def natural_width(self):
+        if not self.hug_width:
+            return self.width
+        if self.kind == "Button":
+            return max(48, 28 + surface.text_width(16, 0, self.title))
+        if self.kind == "Checkbox":
+            return max(48, 30 + surface.text_width(15, 0, self.title))
+        return max(48, surface.text_width(self.font_size, self.face, self.title))
+
+    def line_height(self):
+        return self.font_size + max(8, (self.font_size * 3 + 7) // 8) + self.line_extra
+
+    def paragraph(self, lines: int, extra: int):
+        if self.kind not in ["Label", "Heading"] or lines < 1 or lines > 32 or extra < 0 or extra > 32:
+            raise ValueError("Expected 1 to 32 lines and 0 to 32 px of extra spacing")
+        self.line_count = lines
+        self.line_extra = extra
+        self.height = lines * self.line_height()
+
+    def text_lines(self):
+        if self.line_count == 1 and not self.auto_height:
+            return [self.title.split("\n")[0]]
+        return wrap_text(self.title, self.width, self.font_size, self.face)
+
+    def display_name(self):
+        if self.name != "":
+            return self.name
+        if self.title != "":
+            return self.title.replace("\n", " ")
+        return self.kind
+
+    def row(self):
+        text = self.title.replace("%", "%25").replace("\\", "%5C").replace('"', "%22").replace("|", "%7C").replace("\r", " ")
+        if self.kind in ["Heading", "Label"]:
+            text = text.replace("\n", "%0A")
+        else:
+            text = text.replace("\n", " ")
+        if self.parent >= 0:
+            text += "|" + str(self.parent)
+        elif self.component > 0 or self.pins > 0 or self.axis > 0:
+            text += "|"
+        if self.component > 0 or self.pins > 0 or self.axis > 0:
+            text += "|" + str(self.component)
+        if self.pins > 0 or self.axis > 0:
+            text += "|" + str(self.pins)
+        if self.axis > 0:
+            text += f"|{self.axis}|{self.gap}|{self.inset}|{self.cross}"
+            if self.hug_height:
+                text += "|1"
+            elif self.axis == 4 and self.grid_columns > 0:
+                text += "|0"
+            if self.axis == 4 and self.grid_columns > 0:
+                text += "|" + str(self.grid_columns)
+            if self.justify != 0 and self.axis != 4:
+                text += "|!" + str(self.justify)
+        if self.kind in ["Heading", "Label"] and (self.auto_height or self.line_count > 1 or self.line_extra > 0 or self.face != 0 or self.align != 0 or self.kind == "Heading" and self.font_size != 26 or self.kind == "Label" and self.font_size != 16):
+            text += f"|~{self.font_size},{self.face},{self.align}"
+            if self.auto_height or self.line_count > 1 or self.line_extra > 0:
+                text += f",{self.line_count},{self.line_extra}"
+                if self.auto_height:
+                    text += ",1"
+        if self.column_span != 1 or self.row_span != 1:
+            text += f"|^{self.column_span},{self.row_span}"
+        if self.share > 0:
+            text += f"|&{self.share},{self.min_width},{self.max_width}"
+        if self.height_share > 0:
+            text += f"|:{self.height_share},{self.min_height},{self.max_height}"
+        if self.hug_width:
+            text += "|?"
+        if self.overrides > 0:
+            text += f"|={self.overrides}"
+        if self.variant != "Default":
+            text += "|~v" + self.variant
+        if self.origin_id > 0:
+            text += "|~l" + str(self.origin_id) + "," + self.origin_file
+        if self.name != "" or self.hidden or self.locked:
+            flags = 0
+            if self.hidden:
+                flags += 1
+            if self.locked:
+                flags += 2
+            name = self.name.replace("%", "%25").replace("\\", "%5C").replace('"', "%22").replace("|", "%7C").replace("\n", " ").replace("\r", " ")
+            text += "|@" + str(flags) + name
+        return f"{self.key}|{self.kind}|{self.x}|{self.y}|{self.width}|{self.height}|{self.tone}|{self.value}|{text}"
+
+    def draw(self, left, top):
+        defaults: ColorTokens = ColorTokens()
+        defaults.light_ink[0] = theme.ink
+        defaults.light_ink[1] = theme.accent
+        defaults.light_fill[0] = theme.control
+        self.paint(left, top, defaults)
+
+    def paint(self, left, top, tokens: ColorTokens):
+        x = left + self.x
+        y = top + self.y
+        w = self.width
+        color = tokens.ink(self.tone)
+        if self.kind == "Panel":
+            panel(x, y, w, self.height, tokens.fill(self.tone))
+        elif self.kind in ["Heading", "Label"]:
+            lines = self.text_lines()
+            for row in range(min(self.line_count, len(lines))):
+                styled_text(x, y + row * self.line_height(), w, self.font_size, color, lines[row], self.face, self.align)
+        elif self.kind == "Button":
+            self.button.x = x
+            self.button.y = y
+            self.button.width = w
+            self.button.captions[0] = self.title
+            self.button.fill = color
+            self.button.ink = contrast_ink(color)
+            self.button.draw(-1)
+        elif self.kind == "Input":
+            self.entry.place(x, y, w, 36)
+            self.entry.draw()
+        elif self.kind == "Checkbox":
+            self.check.draw(x, y, w)
+        elif self.kind == "Slider":
+            self.slider.draw(x, y, w)
+        elif self.kind == "Progress":
+            progress(x, y, w, self.value, 100)
+        else:
+            panel(x, y, w, self.height, color)
+
+    def update(self, event):
+        if self.kind == "Button":
+            if self.button.update(event) == 0:
+                return self.title
+        elif self.kind == "Input":
+            self.entry.update(event)
+        elif self.kind == "Checkbox":
+            self.check.update(event)
+        elif self.kind == "Slider":
+            self.slider.update(event)
+        return ""
+
+
+class Artboard:
+    def __init__(self):
+        self.layers: list[Layer] = []
+        self.name = ""
+        self.tokens: ColorTokens = ColorTokens()
+        self.placed = False
+        self.world_x = 0
+        self.world_y = 0
+        self.width = 480
+        self.height = 400
+        self.kinds = ["Heading", "Label", "Input", "Button", "Checkbox", "Slider", "Progress", "Panel", "Rule"]
+        self.heights = [36, 24, 36, 36, 24, 24, 8, 96, 2]
+        self.left = 0
+        self.top = 0
+        self.focus = -1
+
+    def size(self, spec):
+        dims = spec.split("x")
+        if len(dims) != 2:
+            raise ValueError("Expected WIDTHxHEIGHT")
+        for part in dims:
+            if len(part) < 1 or len(part) > 4:
+                raise ValueError("Invalid artboard dimensions")
+            for digit in part:
+                if digit not in "0123456789":
+                    raise ValueError("Invalid artboard dimensions")
+        width = int(dims[0])
+        height = int(dims[1])
+        if width < 240 or width > 1600 or height < 160 or height > 1000:
+            raise ValueError("Artboard dimensions out of range")
+        if not self.reflow(-1, width, height):
+            raise ValueError("Move layers inside the new bounds first")
+
+    def responsive(self):
+        for i in range(len(self.layers)):
+            node: Layer = self.layers[i]
+            if node.pins != 0 or node.axis != 0 or node.auto_height or node.hug_width:
+                return True
+        return False
+
+    def has_auto_text(self):
+        for i in range(len(self.layers)):
+            item: Layer = self.layers[i]
+            if item.auto_height or item.hug_width:
+                return True
+        return False
+
+    def fit_window(self, width, height):
+        w = max(240, min(width, 1600))
+        h = max(160, min(height, 1000))
+        if (w != self.width or h != self.height or self.has_auto_text()) and self.responsive():
+            if not self.reflow(-1, w, h):
+                self.reflow(-1, w, self.height)
+                self.reflow(-1, self.width, h)
+
+    def stack(self, panel: Layer, axis: int, gap: int, inset: int, cross: int):
+        if panel.kind != "Panel" or axis < 0 or axis > 4 or gap < 0 or gap > 128 or inset < 0 or inset > 128 or cross < 0 or cross > 3:
+            return False
+        previous = (panel.axis, panel.gap, panel.inset, panel.cross)
+        was_hug = panel.hug_height
+        was_fit = panel.hug_width
+        if axis in [0, 4]:
+            panel.hug_width = False
+        previous_columns = panel.grid_columns
+        previous_justify = panel.justify
+        if axis == 0 or axis == 4:
+            panel.justify = 0
+        if axis != 4:
+            panel.grid_columns = 0
+        if axis == 0:
+            panel.hug_height = False
+        panel.axis = axis
+        panel.gap = gap
+        panel.inset = inset
+        panel.cross = cross
+        if self.reflow(-1, self.width, self.height):
+            return True
+        a, g, p, c = previous
+        panel.axis = a
+        panel.gap = g
+        panel.inset = p
+        panel.cross = c
+        panel.hug_height = was_hug
+        panel.hug_width = was_fit
+        panel.grid_columns = previous_columns
+        panel.justify = previous_justify
+        return False
+
+    def grid(self, panel: Layer, columns: int, gap: int, inset: int, cross: int):
+        if columns < 0 or columns > 12:
+            return False
+        previous = panel.grid_columns
+        panel.grid_columns = columns
+        if self.stack(panel, 4, gap, inset, cross):
+            return True
+        panel.grid_columns = previous
+        return False
+
+    def main_offset(self, mode: int, free: int, index: int, count: int):
+        if mode == 1:
+            return free // 2
+        if mode == 2:
+            return free
+        if mode == 3 and count > 1:
+            return free * index // (count - 1)
+        if mode == 4:
+            return free * (2 * index + 1) // (2 * count)
+        if mode == 5:
+            return free * (index + 1) // (count + 1)
+        return 0
+
+    def in_row(self, child: Layer):
+        index = self.lookup(child.parent)
+        if index < 0:
+            return False
+        parent: Layer = self.layers[index]
+        return parent.axis == 1
+
+    def can_hug_width(self, child: Layer):
+        if child.kind == "Panel":
+            if child.axis not in [1, 2, 3]:
+                return False
+        elif child.kind not in ["Label", "Heading", "Button", "Checkbox"]:
+            return False
+        index = self.lookup(child.parent)
+        if index < 0:
+            return True
+        parent: Layer = self.layers[index]
+        return parent.axis != 4 and not (parent.axis == 2 and parent.cross == 3)
+
+    def fit_caption(self, child: Layer, enabled: bool):
+        if child.kind == "Panel":
+            return False
+        return self.fit_width(child, enabled)
+
+    def fit_width(self, child: Layer, enabled: bool):
+        if not self.can_hug_width(child):
+            return False
+        previous = (child.hug_width, child.share, child.min_width, child.max_width, child.pins)
+        child.hug_width = enabled
+        if enabled:
+            child.share = 0
+            child.min_width = 48
+            child.max_width = 1600
+            if child.pins % 3 == 2:
+                child.pins -= 2
+        if self.reflow(-1, self.width, self.height):
+            return True
+        child.hug_width = previous[0]
+        child.share = previous[1]
+        child.min_width = previous[2]
+        child.max_width = previous[3]
+        child.pins = previous[4]
+        return False
+
+    def row_width(self, child: Layer, share: int, minimum: int, maximum: int):
+        if not self.in_row(child) or share < 0 or share > 12 or minimum < 48 or maximum > 1600 or maximum < minimum:
+            return False
+        previous = (child.share, child.min_width, child.max_width, child.hug_width)
+        child.hug_width = False
+        child.share = share
+        child.min_width = minimum
+        child.max_width = maximum
+        if share == 0:
+            child.min_width = 48
+            child.max_width = 1600
+        if self.reflow(-1, self.width, self.height):
+            return True
+        child.share = previous[0]
+        child.min_width = previous[1]
+        child.max_width = previous[2]
+        child.hug_width = previous[3]
+        return False
+
+    def can_fill_height(self, child: Layer):
+        if child.kind not in ["Panel", "Rule"] or child.hug_height:
+            return False
+        index = self.lookup(child.parent)
+        if index < 0:
+            return False
+        parent: Layer = self.layers[index]
+        return parent.axis == 2 and not parent.hug_height
+
+    def column_height(self, child: Layer, share: int, minimum: int, maximum: int):
+        if not self.can_fill_height(child) or share < 0 or share > 12 or minimum < 2 or maximum > 1000 or maximum < minimum:
+            return False
+        previous = (child.height_share, child.min_height, child.max_height)
+        child.height_share = share
+        child.min_height = minimum
+        child.max_height = maximum
+        if share == 0:
+            child.min_height = 2
+            child.max_height = 1000
+        if self.reflow(-1, self.width, self.height):
+            return True
+        child.height_share = previous[0]
+        child.min_height = previous[1]
+        child.max_height = previous[2]
+        return False
+
+    def content_width(self, node: Layer, available: int) -> int:
+        if node.kind != "Panel":
+            return node.natural_width()
+        if not node.hug_width or node.axis not in [1, 2, 3]:
+            return node.width
+        # Children follow their parents in document order. An intrinsic row
+        # has no spare space yet, so Fill children contribute their minimum.
+        extent = 0
+        for i in range(self.lookup(node.key) + 1, len(self.layers)):
+            child: Layer = self.layers[i]
+            if child.parent == node.key:
+                child_width = self.content_width(child, max(0, available - 2 * node.inset))
+                if node.axis == 2:
+                    extent = max(extent, child_width)
+                else:
+                    if node.axis == 1 and child.share > 0:
+                        child_width = child.min_width
+                    if extent > 0:
+                        extent += node.gap
+                    extent += child_width
+        result = max(48, extent + 2 * node.inset)
+        if node.axis == 3:
+            return min(result, available)
+        return result
+
+    def column_heights(self, panel: Layer, width: int, height: int, sizes: dict[int, int]):
+        remaining = height - 2 * panel.inset + panel.gap
+        flex: list[tuple[int, int, int, int]] = []
+        for i in range(len(self.layers)):
+            member: Layer = self.layers[i]
+            if member.parent == panel.key:
+                remaining -= panel.gap
+                if member.height_share > 0 and not member.hug_height:
+                    flex.append((member.key, member.height_share, member.min_height, member.max_height))
+                else:
+                    w = self.content_width(member, width - 2 * panel.inset)
+                    if panel.cross == 3:
+                        w = width - 2 * panel.inset
+                    measured = self.content_height(member, w)
+                    if measured < 0:
+                        return False
+                    remaining -= measured
+        return self.allocate_space(remaining, flex, sizes)
+
+    def row_widths(self, panel: Layer, width: int, sizes: dict[int, int]):
+        remaining = width - 2 * panel.inset + panel.gap
+        flex: list[tuple[int, int, int, int]] = []
+        for i in range(len(self.layers)):
+            member: Layer = self.layers[i]
+            if member.parent == panel.key:
+                remaining -= panel.gap
+                if member.share == 0:
+                    remaining -= self.content_width(member, width - 2 * panel.inset)
+                else:
+                    flex.append((member.key, member.share, member.min_width, member.max_width))
+        return self.allocate_space(remaining, flex, sizes)
+
+    def allocate_space(self, remaining: int, flex: list[tuple[int, int, int, int]], sizes: dict[int, int]):
+        if len(flex) == 0:
+            return True
+        floor = 0
+        for index in range(len(flex)):
+            floor += flex[index][2]
+        if remaining < floor:
+            return False
+        # Find the largest common unit that fits after clamping each child.
+        # At 12 ticks per pixel even the largest weight steps by at most 1 px.
+        low = 0
+        high = 1600 * 12 + 1
+        while high - low > 1:
+            mid = (low + high) // 2
+            total = 0
+            for j in range(len(flex)):
+                key, weight, lower, upper = flex[j]
+                total += max(lower, min(upper, mid * weight // 12))
+            if total > remaining:
+                high = mid
+            else:
+                low = mid
+        for k in range(len(flex)):
+            key, weight, lower, upper = flex[k]
+            size = max(lower, min(upper, low * weight // 12))
+            sizes[key] = size
+            remaining -= size
+        for n in range(len(flex)):
+            key, weight, lower, upper = flex[n]
+            if remaining > 0 and sizes[key] < min(upper, high * weight // 12):
+                sizes[key] = sizes[key] + 1
+                remaining -= 1
+        return True
+
+    def distribute(self, panel: Layer, width: int, height: int, offsets: dict[int, int], sizes: dict[int, int]):
+        keys: list[int] = []
+        free = width - 2 * panel.inset
+        if panel.axis == 2:
+            free = height - 2 * panel.inset
+        for i in range(len(self.layers)):
+            member: Layer = self.layers[i]
+            if member.parent == panel.key:
+                if len(keys) > 0:
+                    free -= panel.gap
+                keys.append(member.key)
+                if member.key in sizes:
+                    free -= sizes[member.key]
+                elif panel.axis == 1:
+                    free -= self.content_width(member, width - 2 * panel.inset)
+                else:
+                    w = self.content_width(member, width - 2 * panel.inset)
+                    if panel.cross == 3:
+                        w = width - 2 * panel.inset
+                    free -= self.content_height(member, w)
+        for j in range(len(keys)):
+            offsets[keys[j]] = self.main_offset(panel.justify, max(0, free), j, len(keys))
+
+    def in_grid(self, child: Layer):
+        index = self.lookup(child.parent)
+        if index < 0:
+            return False
+        parent: Layer = self.layers[index]
+        return parent.axis == 4
+
+    def grid_span(self, child: Layer, columns: int, rows: int):
+        if not self.in_grid(child) or columns < 1 or columns > 12 or rows < 1 or rows > 12:
+            return False
+        old_columns = child.column_span
+        old_rows = child.row_span
+        child.column_span = columns
+        child.row_span = rows
+        if self.reflow(-1, self.width, self.height):
+            return True
+        child.column_span = old_columns
+        child.row_span = old_rows
+        return False
+
+    def grid_tracks(self, panel: Layer, room: int, children: list[Layer], plan: dict[int, tuple[int, int, int, int]]) -> int:
+        gap = panel.gap
+        columns = panel.grid_columns
+        demand = 0
+        for i in range(len(children)):
+            child: Layer = children[i]
+            if child.column_span < 1 or child.column_span > 12 or child.row_span < 1 or child.row_span > 12:
+                return -1
+            demand += child.column_span
+        if columns == 0:
+            columns = max(1, min(demand, (room + gap) // (128 + gap)))
+        usable = room - (columns - 1) * gap
+        if columns < 1 or columns > 12 or usable < 48 * columns:
+            return -1
+        # Each column records the first row free after an earlier item.
+        # Keep layer order, including holes at the ends of partial rows.
+        occupied: list[int] = []
+        for c in range(columns):
+            occupied.append(0)
+        heights: list[int] = []
+        row = 0
+        slot = 0
+        for i in range(len(children)):
+            entry: Layer = children[i]
+            span = min(columns, entry.column_span)
+            searching = True
+            while searching:
+                if slot + span > columns:
+                    row += 1
+                    slot = 0
+                searching = False
+                for c in range(slot, slot + span):
+                    if occupied[c] > row:
+                        slot = c + 1
+                        searching = True
+                        break
+            last = row + entry.row_span
+            for c in range(slot, slot + span):
+                occupied[c] = last
+            while len(heights) < last:
+                heights.append(2)
+            left = usable * slot // columns
+            right = usable * (slot + span) // columns
+            w = right - left + (span - 1) * gap
+            h = self.content_height(entry, w)
+            if h < 0:
+                return -1
+            plan[entry.key] = (panel.inset + left + slot * gap, row, w, h)
+            if entry.row_span == 1:
+                heights[row] = max(heights[row], h)
+            slot += span
+        # Grow only tracks that need more space after single-row sizing.
+        for i in range(len(children)):
+            tile: Layer = children[i]
+            if tile.row_span > 1:
+                tx, first, tw, required = plan[tile.key]
+                remaining = required - gap * (tile.row_span - 1)
+                for j in range(first, first + tile.row_span):
+                    remaining -= heights[j]
+                if remaining > 0:
+                    for k in range(tile.row_span):
+                        heights[first + k] = heights[first + k] + remaining * (k + 1) // tile.row_span - remaining * k // tile.row_span
+        starts = [panel.inset]
+        for h in heights:
+            starts.append(starts[-1] + h + gap)
+        for i in range(len(children)):
+            member: Layer = children[i]
+            x, line, size, height = plan[member.key]
+            y = starts[line]
+            available = starts[line + member.row_span] - gap - y
+            if panel.cross == 1:
+                y += (available - height) // 2
+            elif panel.cross == 2:
+                y += available - height
+            elif panel.cross == 3 and member.kind in ["Panel", "Rule"] and not member.hug_height:
+                height = available
+            plan[member.key] = (x, y, size, height)
+        return max(2, starts[-1] + panel.inset - gap)
+
+    def arrange_rows(self, panel: Layer, width: int, plan: dict[int, tuple[int, int, int, int]]) -> int:
+        # Measure a whole line before aligning its children. Entries stay
+        # relative to the panel until the parent-first placement pass.
+        pad = panel.inset
+        gap = panel.gap
+        room = width - 2 * pad
+        children: list[Layer] = []
+        for i in range(len(self.layers)):
+            child: Layer = self.layers[i]
+            if child.parent == panel.key:
+                children.append(child)
+        if panel.axis == 4:
+            if len(children) == 0:
+                return max(2, 2 * pad)
+            return self.grid_tracks(panel, room, children, plan)
+        start = 0
+        top = pad
+        while start < len(children):
+            stop = start
+            line_height = 0
+            cursor = 0
+            while stop < len(children):
+                entry: Layer = children[stop]
+                w = self.content_width(entry, room)
+                if w < 48 or w > room:
+                    return -1
+                if cursor + w > room:
+                    break
+                h = self.content_height(entry, w)
+                if h < 0:
+                    return -1
+                plan[entry.key] = (pad + cursor, top, w, h)
+                line_height = max(line_height, h)
+                cursor += w + gap
+                stop += 1
+            if stop == start:
+                return -1
+            for j in range(start, stop):
+                member: Layer = children[j]
+                x, y, size, height = plan[member.key]
+                if panel.axis == 3:
+                    x += self.main_offset(panel.justify, room - cursor + gap, j - start, stop - start)
+                if panel.cross == 1:
+                    y += (line_height - height) // 2
+                elif panel.cross == 2:
+                    y += line_height - height
+                elif panel.cross == 3 and member.kind in ["Rule", "Panel"] and not member.hug_height:
+                    height = line_height
+                plan[member.key] = (x, y, size, height)
+            top += line_height
+            if stop < len(children):
+                top += gap
+            start = stop
+        return max(2, top + pad)
+
+    def content_height(self, layer: Layer, width: int) -> int:
+        if width < 48:
+            return -1
+        if layer.auto_height:
+            if layer.kind not in ["Label", "Heading"]:
+                return -1
+            lines = len(wrap_text(layer.title, width, layer.font_size, layer.face))
+            if lines > 32:
+                return -1
+            return lines * layer.line_height()
+        if not layer.hug_height:
+            return layer.height
+        if layer.kind != "Panel" or layer.axis == 0:
+            return -1
+        if layer.axis >= 3:
+            measured_rows: dict[int, tuple[int, int, int, int]] = {}
+            return self.arrange_rows(layer, width, measured_rows)
+        widths: dict[int, int] = {}
+        if layer.axis == 1 and not self.row_widths(layer, width, widths):
+            return -1
+        extent = 0
+        for idx in range(len(self.layers)):
+            child: Layer = self.layers[idx]
+            if child.parent == layer.key:
+                w = self.content_width(child, width - 2 * layer.inset)
+                if child.key in widths:
+                    w = widths[child.key]
+                if layer.axis == 2 and layer.cross == 3:
+                    w = width - layer.inset * 2
+                measured = self.content_height(child, w)
+                if measured < 0:
+                    return -1
+                if layer.axis == 1:
+                    extent = max(extent, measured)
+                else:
+                    if extent > 0:
+                        extent += layer.gap
+                    extent += measured
+        return max(2, extent + layer.inset * 2)
+
+    def reflow(self, root: int, width: int, height: int):
+        # Plan parent-first in artboard coordinates. Never partially resize a tree.
+        boxes: dict[int, tuple[int, int, int, int]] = {}
+        boxes[-1] = (0, 0, width, height)
+        sizes: dict[int, int] = {}
+        cursors: dict[int, int] = {}
+        tracks: dict[int, tuple[int, int, int, int]] = {}
+        offsets: dict[int, int] = {}
+        for i in range(len(self.layers)):
+            layer: Layer = self.layers[i]
+            if layer.key == root:
+                boxes[root] = (layer.x, layer.y, width, height)
+            elif layer.key in tracks:
+                px, py, pw, ph = boxes[layer.parent]
+                tx, ty, tw, th = tracks[layer.key]
+                boxes[layer.key] = (px + tx, py + ty, tw, th)
+            elif layer.parent in boxes and (root < 0 or layer.parent >= 0):
+                px, py, pw, ph = boxes[layer.parent]
+                left, top, right, bottom = self.limits(layer)
+                dw = pw - (right - left)
+                dh = ph - (bottom - top)
+                x = layer.x + px - left
+                y = layer.y + py - top
+                available = pw - (x - px)
+                if layer.pins % 3 == 1:
+                    available = pw - (right - layer.x - layer.width)
+                if layer.hug_width and layer.axis == 3 and layer.parent >= 0:
+                    outer: Layer = self.layers[self.lookup(layer.parent)]
+                    if outer.axis != 0:
+                        available = pw - 2 * outer.inset
+                intrinsic = self.content_width(layer, available)
+                w = intrinsic
+                h = layer.height
+                if layer.pins % 3 == 1:
+                    x += dw + layer.width - w
+                if layer.pins % 3 == 2 and not layer.hug_width:
+                    w += dw
+                if layer.pins // 3 == 1:
+                    y += dh
+                if layer.pins // 3 == 2:
+                    h += dh
+                # Resolve the final column width before measuring text or
+                # advancing a stack cursor. Keep the plan atomic on overflow.
+                if layer.auto_height or layer.hug_height:
+                    stacked = False
+                    if layer.parent >= 0:
+                        container: Layer = self.layers[self.lookup(layer.parent)]
+                        stacked = container.axis != 0
+                        if stacked:
+                            w = intrinsic
+                        if layer.key in sizes:
+                            w = sizes[layer.key]
+                        if container.axis == 2 and container.cross == 3:
+                            w = pw - container.inset * 2
+                    h = self.content_height(layer, w)
+                    if h < 0:
+                        return False
+                    if not stacked and layer.pins // 3 == 1:
+                        y += layer.height - h
+                if layer.parent >= 0:
+                    group: Layer = self.layers[self.lookup(layer.parent)]
+                    if group.axis != 0:
+                        pad = group.inset
+                        if group.key not in cursors:
+                            cursors[group.key] = pad
+                        x = px + pad
+                        y = py + pad
+                        w = intrinsic
+                        if not layer.auto_height and not layer.hug_height:
+                            h = layer.height
+                        if group.axis == 1:
+                            if layer.key in sizes:
+                                w = sizes[layer.key]
+                            x = px + cursors[group.key]
+                            cursors[group.key] = cursors[group.key] + w + group.gap
+                            if group.cross == 1:
+                                y = py + (ph - h) // 2
+                            if group.cross == 2:
+                                y = py + ph - pad - h
+                            if group.cross == 3 and not layer.hug_height and layer.kind in ["Panel", "Rule"]:
+                                h = ph - pad * 2
+                        else:
+                            if layer.key in sizes:
+                                h = sizes[layer.key]
+                            y = py + cursors[group.key]
+                            cursors[group.key] = cursors[group.key] + h + group.gap
+                            if group.cross == 1:
+                                x = px + (pw - w) // 2
+                            if group.cross == 2:
+                                x = px + pw - pad - w
+                            if group.cross == 3:
+                                w = pw - pad * 2
+                        if layer.key in offsets:
+                            if group.axis == 1:
+                                x += offsets[layer.key]
+                            else:
+                                y += offsets[layer.key]
+                        if x < px + pad or y < py + pad or x + w > px + pw - pad or y + h > py + ph - pad:
+                            return False
+                if x < px or y < py or w < 48 or h < 2 or x + w > px + pw or y + h > py + ph:
+                    return False
+                boxes[layer.key] = (x, y, w, h)
+            if layer.axis == 1 and layer.key in boxes:
+                if not self.row_widths(layer, boxes[layer.key][2], sizes):
+                    return False
+            if layer.axis == 2 and not layer.hug_height and layer.key in boxes:
+                if not self.column_heights(layer, boxes[layer.key][2], boxes[layer.key][3], sizes):
+                    return False
+            if layer.axis in [1, 2] and layer.justify > 0 and layer.key in boxes:
+                left_edge, top_edge, available_width, available_height = boxes[layer.key]
+                self.distribute(layer, available_width, available_height, offsets, sizes)
+            if layer.axis >= 3 and layer.key in boxes:
+                gx, gy, gw, gh = boxes[layer.key]
+                needed = self.arrange_rows(layer, gw, tracks)
+                if needed < 0 or needed > gh:
+                    return False
+        if root < 0:
+            self.width = width
+            self.height = height
+        for j in range(len(self.layers)):
+            item: Layer = self.layers[j]
+            if item.key in boxes:
+                nx, ny, nw, nh = boxes[item.key]
+                item.x = nx
+                item.y = ny
+                item.width = nw
+                item.height = nh
+                if item.auto_height:
+                    item.line_count = nh // item.line_height()
+        return True
+
+    def locate(self, x: int, y: int):
+        self.world_x = max(-10000000, min(10000000, x))
+        self.world_y = max(-10000000, min(10000000, y))
+        self.placed = True
+
+    def read_position(self, spec: str):
+        parts = spec.split(",")
+        if len(parts) != 2:
+            raise ValueError("Expected two canvas coordinates")
+        for value in parts:
+            digits = value
+            if value.startswith("-"):
+                digits = value[1:]
+            if len(digits) == 0 or len(digits) > 8:
+                raise ValueError("Invalid canvas position")
+            for digit in digits:
+                if digit not in "0123456789":
+                    raise ValueError("Expected integer coordinates")
+        self.locate(int(parts[0]), int(parts[1]))
+
+    def colors(self, text: str):
+        count = len(text.split("|")) - 1
+        for i in range(len(self.layers)):
+            bound: Layer = self.layers[i]
+            if bound.tone >= count:
+                raise ValueError("Missing layer color")
+        self.tokens.decode(text)
+
+    def display_title(self, index: int):
+        if self.name != "":
+            return self.name
+        return "Artboard " + str(index + 1)
+
+    def read_name(self, encoded: str):
+        value = encoded.replace("%22", '"').replace("%5C", "\\").replace("%25", "%")
+        if len(value) > 64 or "\n" in value or "\r" in value or "\t" in value:
+            raise ValueError("Invalid artboard name")
+        self.name = value
+
+    def name_line(self, owner: str):
+        if self.name == "":
+            return ""
+        encoded = self.name.replace("%", "%25").replace("\\", "%5C").replace('"', "%22")
+        return "    " + owner + '.read_name("' + encoded + '")\n'
+
+    def position_line(self):
+        if self.placed:
+            return f"    # canvas {self.world_x},{self.world_y}\n"
+        return ""
+
+    def dimensions(self, name):
+        if self.width == 480 and self.height == 400:
+            return ""
+        return "    " + name + '.size("' + str(self.width) + "x" + str(self.height) + '")\n'
+
+    def add(self, row):
+        cells = row.split("|")
+        flags = 0
+        name = ""
+        if len(cells) > 9 and cells[-1].startswith("@"):
+            meta = cells.pop()
+            if len(meta) < 2 or meta[1] not in "0123":
+                raise ValueError("Invalid layer flags")
+            flags = int(meta[1])
+            name = meta[2:].replace("%7C", "|").replace("%22", '"').replace("%5C", "\\").replace("%25", "%")
+            if len(name) > 64 or "\n" in name or "\r" in name or "\t" in name:
+                raise ValueError("Invalid layer name")
+        origin_id = 0
+        origin_file = ""
+        if len(cells) > 9 and cells[-1].startswith("~l"):
+            link = cells.pop()[2:].split(",")
+            if len(link) != 2 or len(link[0]) < 1 or len(link[0]) > 7:
+                raise ValueError("Invalid library link")
+            for digit in link[0]:
+                if digit not in "0123456789":
+                    raise ValueError("Invalid library link")
+            origin_id = int(link[0])
+            origin_file = link[1]
+            if origin_id == 0:
+                raise ValueError("Invalid library component")
+        variant = "Default"
+        if len(cells) > 9 and cells[-1].startswith("~v"):
+            variant = cells.pop()[2:]
+            if variant == "Default":
+                raise ValueError("Redundant variant name")
+        overrides = 0
+        if len(cells) > 9 and cells[-1].startswith("="):
+            raw_mask = cells.pop()[1:]
+            if len(raw_mask) < 1 or len(raw_mask) > 2:
+                raise ValueError("Invalid component overrides")
+            for digit in raw_mask:
+                if digit not in "0123456789":
+                    raise ValueError("Invalid component overrides")
+            overrides = int(raw_mask)
+            if overrides == 0:
+                raise ValueError("Empty override mask")
+        hug_width = len(cells) > 9 and cells[-1] == "?"
+        if hug_width:
+            cells.pop()
+            if cells[1] not in ["Label", "Heading", "Button", "Checkbox", "Panel"]:
+                raise ValueError("Expected a caption or stack for Hug width")
+        vertical = [0, 2, 1000]
+        if len(cells) > 9 and cells[-1].startswith(":"):
+            if cells[1] not in ["Panel", "Rule"]:
+                raise ValueError("Only panels and rules can fill height")
+            vertical = stack_bounds(cells.pop()[1:], 2, 1000)
+        sizing = [0, 48, 1600]
+        if len(cells) > 9 and cells[-1].startswith("&"):
+            sizing = row_sizing(cells.pop()[1:])
+        column_span = 1
+        row_span = 1
+        if len(cells) > 9 and cells[-1].startswith("^"):
+            spans = cells.pop()[1:].split(",")
+            if len(spans) != 2:
+                raise ValueError("Expected column and row spans")
+            for span in spans:
+                if span not in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]:
+                    raise ValueError("Grid spans must be between 1 and 12")
+            column_span = int(spans[0])
+            row_span = int(spans[1])
+        typography: list[str] = []
+        if len(cells) > 9 and cells[-1].startswith("~"):
+            typography = cells.pop()[1:].split(",")
+            if len(typography) not in [3, 5, 6]:
+                raise ValueError("Invalid text style")
+            for part in typography:
+                if len(part) < 1 or len(part) > 2:
+                    raise ValueError("Invalid text style")
+                for digit in part:
+                    if digit not in "0123456789":
+                        raise ValueError("Invalid text style")
+        justify = 0
+        if len(cells) in [17, 18] and cells[-1].startswith("!"):
+            raw_justify = cells.pop()
+            if cells[12] not in ["1", "2", "3"] or raw_justify not in ["!1", "!2", "!3", "!4", "!5"]:
+                raise ValueError("Invalid main axis alignment")
+            justify = int(raw_justify[1:])
+        hug = False
+        columns = 0
+        if len(cells) == 18:
+            raw_columns = cells.pop()
+            if cells[12] != "4" or raw_columns not in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]:
+                raise ValueError("Invalid grid columns")
+            columns = int(raw_columns)
+        if len(cells) == 17 and (cells[-1] == "1" or columns > 0 and cells[-1] == "0"):
+            hug = cells.pop() == "1"
+        if len(cells) not in [9, 10, 11, 12, 16] or cells[1] not in self.kinds or len(self.layers) >= 64:
+            raise ValueError("Invalid layout")
+        numeric = [0, 2, 3, 4, 5, 6, 7]
+        if len(cells) >= 10 and cells[9] != "":
+            numeric.append(9)
+        if len(cells) >= 11:
+            numeric.append(10)
+        if len(cells) >= 12:
+            numeric.append(11)
+        if len(cells) == 16:
+            numeric += [12, 13, 14, 15]
+        for i in numeric:
+            if len(cells[i]) > 7 or cells[i] == "":
+                raise ValueError("Invalid number")
+            for digit in cells[i]:
+                if digit not in "0123456789":
+                    raise ValueError("Invalid digit")
+        text = cells[8]
+        if cells[1] in ["Label", "Heading"]:
+            text = text.replace("%0A", "\n")
+        text = text.replace("%7C", "|").replace("%22", '"').replace("%5C", "\\").replace("%25", "%")
+        item: Layer = Layer(int(cells[0]), cells[1], int(cells[2]), int(cells[3]), int(cells[4]), int(cells[5]), int(cells[6]), int(cells[7]), text)
+        if len(typography) >= 3:
+            item.typography(int(typography[0]), int(typography[1]), int(typography[2]))
+            if len(typography) >= 5:
+                item.paragraph(int(typography[3]), int(typography[4]))
+            if len(typography) == 6:
+                if typography[5] != "1":
+                    raise ValueError("Invalid text sizing")
+                item.auto_height = True
+            if item.height != int(cells[5]):
+                raise ValueError("Invalid text height")
+        item.name = name
+        if hug_width and sizing[0] > 0:
+            raise ValueError("Choose Fill or Hug width")
+        item.hug_width = hug_width
+        item.height_share = vertical[0]
+        item.min_height = vertical[1]
+        item.max_height = vertical[2]
+        item.share = sizing[0]
+        item.min_width = sizing[1]
+        item.max_width = sizing[2]
+        item.column_span = column_span
+        item.row_span = row_span
+        item.hidden = flags % 2 == 1
+        item.locked = flags >= 2
+        if item.width < 48 or item.height < 2 or item.x + item.width > self.width or item.y + item.height > self.height or item.tone >= len(self.tokens.names) or item.kind != "Button" and item.value > 100 or len(text) > 1024 or len(text) > 100 and item.kind not in ["Label", "Heading"]:
+            raise ValueError("Layer out of range")
+        for j in range(len(self.kinds)):
+            if len(typography) == 0 and self.kinds[j] == item.kind and item.kind not in ["Panel", "Rule"] and item.height != self.heights[j]:
+                raise ValueError("Invalid control height")
+        for idx in range(len(self.layers)):
+            other: Layer = self.layers[idx]
+            if other.key == item.key:
+                raise ValueError("Duplicate layer")
+        if len(cells) >= 11:
+            item.component = int(cells[10])
+        if overrides > 0 and not item.valid_overrides(overrides):
+            raise ValueError("Invalid overrides for this widget")
+        if variant != "Default" and not item.valid_variant(variant):
+            raise ValueError("Invalid component variant")
+        if origin_id > 0 and (item.component == 0 or not item.valid_origin(origin_file)):
+            raise ValueError("Invalid library source")
+        item.origin_id = origin_id
+        item.origin_file = origin_file
+        item.variant = variant
+        item.overrides = overrides
+        if len(cells) >= 12:
+            item.pins = int(cells[11])
+            if item.pins > 8 or item.pins >= 6 and item.kind not in ["Panel", "Rule"]:
+                raise ValueError("Invalid resize constraints")
+        if len(cells) == 16:
+            item.hug_height = hug
+            item.grid_columns = columns
+            item.justify = justify
+            item.axis = int(cells[12])
+            item.gap = int(cells[13])
+            item.inset = int(cells[14])
+            item.cross = int(cells[15])
+            if item.kind != "Panel" or item.axis not in [1, 2, 3, 4] or item.gap > 128 or item.inset > 128 or item.cross > 3:
+                raise ValueError("Invalid stack layout")
+        if item.hug_width and item.kind == "Panel" and item.axis not in [1, 2, 3]:
+            raise ValueError("Hug width needs a row, column or wrap panel")
+        if len(cells) >= 10 and cells[9] != "":
+            item.parent = int(cells[9])
+            index = self.lookup(item.parent)
+            if index < 0:
+                raise ValueError("Missing parent panel")
+            parent: Layer = self.layers[index]
+            if parent.kind != "Panel" or not self.encloses(parent, item):
+                raise ValueError("Layer must fit inside its parent")
+        self.layers.append(item)
+
+    def lookup(self, key):
+        for i in range(len(self.layers)):
+            node: Layer = self.layers[i]
+            if node.key == key:
+                return i
+        return -1
+
+    def encloses(self, outer: Layer, inner: Layer):
+        return outer.x <= inner.x and outer.y <= inner.y and outer.x + outer.width >= inner.x + inner.width and outer.y + outer.height >= inner.y + inner.height
+
+    def limits(self, node: Layer):
+        i = self.lookup(node.parent)
+        if i < 0:
+            return 0, 0, self.width, self.height
+        parent: Layer = self.layers[i]
+        return parent.x, parent.y, parent.x + parent.width, parent.y + parent.height
+
+    def family(self, node: Layer):
+        # Parents always precede their descendants in paint order.
+        keys = [node.key]
+        for i in range(len(self.layers)):
+            child: Layer = self.layers[i]
+            if child.parent in keys:
+                keys.append(child.key)
+        return keys
+
+    def move_layer(self, node: Layer, x, y):
+        left, top, right, bottom = self.limits(node)
+        dx = max(left, min(right - node.width, x)) - node.x
+        dy = max(top, min(bottom - node.height, y)) - node.y
+        keys = self.family(node)
+        for i in range(len(self.layers)):
+            child: Layer = self.layers[i]
+            if child.key in keys:
+                child.x += dx
+                child.y += dy
+
+    def resize_layer(self, node: Layer, width, height):
+        left, top, right, bottom = self.limits(node)
+        if node.hug_width:
+            width = node.width
+        if node.hug_height:
+            old_width = node.width
+            node.width = max(48, min(right - node.x, width))
+            if not self.reflow(-1, self.width, self.height):
+                node.width = old_width
+            return
+        if node.kind == "Panel" and self.responsive():
+            self.reflow(node.key, max(48, min(right - node.x, width)), max(2, min(bottom - node.y, height)))
+            return
+        w = 48
+        h = 2
+        for i in range(len(self.layers)):
+            child: Layer = self.layers[i]
+            if child.parent == node.key:
+                w = max(w, child.x + child.width - node.x)
+                h = max(h, child.y + child.height - node.y)
+        previous_width = node.width
+        node.width = max(w, min(right - node.x, width))
+        if node.auto_height:
+            if not self.reflow(-1, self.width, self.height):
+                node.width = previous_width
+            return
+        if node.kind in ["Panel", "Rule"]:
+            node.height = max(h, min(bottom - node.y, height))
+        elif node.kind in ["Heading", "Label"]:
+            step = node.line_height()
+            lines = min(32, (bottom - node.y) // step, (height + step // 2) // step)
+            node.paragraph(max(1, lines), node.line_extra)
+
+    def stack_layer(self, node: Layer, action):
+        keys = self.family(node)
+        block: list[Layer] = []
+        others: list[Layer] = []
+        start = 0
+        for i in range(len(self.layers)):
+            child: Layer = self.layers[i]
+            if child.key in keys:
+                block.append(child)
+            else:
+                others.append(child)
+                if child.key == node.parent:
+                    start = len(others)
+        self.focus = -1
+        if action == "Delete":
+            self.layers = others
+        elif action == "front":
+            self.layers = others + block
+        else:
+            self.layers = others[:start] + block + others[start:]
+
+    def group_panel(self, panel_node: Layer):
+        if panel_node.kind != "Panel":
+            return
+        if len(self.family(panel_node)) > 1:
+            for i in range(len(self.layers)):
+                child: Layer = self.layers[i]
+                if child.parent == panel_node.key:
+                    child.parent = panel_node.parent
+            return
+        captured: list[int] = []
+        for j in range(len(self.layers)):
+            sibling: Layer = self.layers[j]
+            if sibling.key != panel_node.key and sibling.parent == panel_node.parent and self.encloses(panel_node, sibling):
+                captured.append(sibling.key)
+        if len(captured) > 0:
+            self.stack_layer(panel_node, "back")
+            for k in range(len(self.layers)):
+                member: Layer = self.layers[k]
+                if member.key in captured:
+                    member.parent = panel_node.key
+
+    def copy_layer(self, node: Layer, serial):
+        keys = self.family(node)
+        if len(self.layers) + len(keys) > 64 or serial + len(keys) > 10000000:
+            return serial
+        mapping: dict[int, int] = {}
+        for i in range(len(self.layers)):
+            original: Layer = self.layers[i]
+            if original.key in keys:
+                copy: Layer = Layer(serial, original.kind, original.x, original.y, original.width, original.height, original.tone, original.value, original.title)
+                copy.component = original.component
+                copy.variant = original.variant
+                copy.origin_id = original.origin_id
+                copy.origin_file = original.origin_file
+                copy.overrides = original.overrides
+                copy.pins = original.pins
+                if original.kind in ["Heading", "Label"]:
+                    copy.typography(original.font_size, original.face, original.align)
+                    copy.paragraph(original.line_count, original.line_extra)
+                    copy.auto_height = original.auto_height
+                copy.hidden = original.hidden
+                copy.locked = original.locked
+                copy.name = original.name
+                copy.hug_height = original.hug_height
+                copy.grid_columns = original.grid_columns
+                copy.hug_width = original.hug_width
+                copy.height_share = original.height_share
+                copy.min_height = original.min_height
+                copy.max_height = original.max_height
+                copy.share = original.share
+                copy.min_width = original.min_width
+                copy.max_width = original.max_width
+                copy.column_span = original.column_span
+                copy.row_span = original.row_span
+                copy.justify = original.justify
+                copy.axis = original.axis
+                copy.gap = original.gap
+                copy.inset = original.inset
+                copy.cross = original.cross
+                copy.parent = original.parent
+                if original.parent in mapping:
+                    copy.parent = mapping[original.parent]
+                mapping[original.key] = serial
+                serial += 1
+                self.layers.append(copy)
+        root: Layer = self.layers[self.lookup(mapping[node.key])]
+        self.move_layer(root, root.x + 16, root.y + 16)
+        return serial
+
+    def source(self):
+        result = "# PythRust Designer 1\nimport ui\n\n\ndef main():\n    board = ui.Artboard()\n"
+        result += self.tokens.line("board")
+        result += self.position_line()
+        result += self.name_line("board")
+        result += self.dimensions("board")
+        for idx in range(len(self.layers)):
+            item: Layer = self.layers[idx]
+            result += '    board.add("' + item.row() + '")\n'
+        adapt = ""
+        if self.responsive():
+            adapt = "        board.fit_window(window.width, window.height)\n"
+        return result + '    window = ui.Window("PythRust  /  Layout", ' + str(self.width) + ', ' + str(self.height) + ')\n    window.show()\n    while True:\n        ui.background(window.width, window.height)\n' + adapt + '        board.draw(0, 0)\n        event = window.event(-1)\n        if event == "close" or event == "Escape":\n            break\n        action = board.update(event)\n        if action != "":\n            print(action)\n    window.close()\n\n\nmain()\n'
+
+    def restore(self, source):
+        # Decode only canonical output. Never execute or overwrite custom code.
+        draft: Artboard = Artboard()
+        if not source.startswith("# PythRust Designer 1\n") or len(source) > 65536:
+            return False
+        try:
+            for line in source.split("\n"):
+                if line.startswith("    # canvas "):
+                    draft.read_position(line[13:])
+                if line.startswith('    board.colors("') and line.endswith('")'):
+                    draft.colors(line[18:-2])
+                if line.startswith('    board.read_name("') and line.endswith('")'):
+                    draft.read_name(line[21:-2])
+                if line.startswith('    board.size("') and line.endswith('")'):
+                    draft.size(line[16:-2])
+                if line.startswith('    board.add("') and line.endswith('")'):
+                    draft.add(line[15:-2])
+        except ValueError:
+            return False
+        if draft.source() != source:
+            return False
+        self.layers = draft.layers
+        self.width = draft.width
+        self.height = draft.height
+        self.tokens = draft.tokens
+        self.name = draft.name
+        self.placed = draft.placed
+        self.world_x = draft.world_x
+        self.world_y = draft.world_y
+        self.focus = -1
+        return True
+
+    def available(self, index: int, editing: bool):
+        while index >= 0 and index < len(self.layers):
+            node: Layer = self.layers[index]
+            if node.hidden or editing and node.locked:
+                return False
+            if node.parent < 0:
+                return True
+            index = self.lookup(node.parent)
+        return False
+
+    def find_layers(self, query: str):
+        results: list[int] = []
+        for k in range(len(self.layers)):
+            i = len(self.layers) - 1 - k
+            item: Layer = self.layers[i]
+            if query.strip().lower() in (item.name + " " + item.kind + " " + item.title + " " + str(item.key)).lower():
+                results.append(i)
+        return results
+
+    def hit(self, x, y):
+        return self.pick(x, y, False)
+
+    def layers_at(self, x: int, y: int, editing: bool) -> list[int]:
+        hits: list[int] = []
+        for k in range(len(self.layers)):
+            i = len(self.layers) - 1 - k
+            item: Layer = self.layers[i]
+            if contains(self.left + item.x, self.top + item.y, item.width, item.height, x, y) and self.available(i, editing):
+                hits.append(i)
+        return hits
+
+    def pick(self, x, y, editing):
+        for k in range(len(self.layers)):
+            i = len(self.layers) - 1 - k
+            item: Layer = self.layers[i]
+            if contains(self.left + item.x, self.top + item.y, item.width, item.height, x, y) and self.available(i, editing):
+                return i
+        return -1
+
+    def draw(self, x, y):
+        self.left = x
+        self.top = y
+        prior_ink = theme.ink
+        prior_accent = theme.accent
+        prior_control = theme.control
+        prior_paper = theme.paper
+        prior_on = theme.on_accent
+        prior_selection = theme.selection
+        theme.paper = self.tokens.paper()
+        theme.ink = self.tokens.ink(0)
+        theme.control = self.tokens.fill(0)
+        theme.selection = self.tokens.fill(2)
+        panel(x, y, self.width, self.height, theme.paper)
+        for i in range(len(self.layers)):
+            item: Layer = self.layers[i]
+            if self.available(i, False):
+                theme.accent = self.tokens.ink(1)
+                if item.kind in ["Checkbox", "Slider", "Progress", "Input"] and item.tone > 0:
+                    theme.accent = self.tokens.ink(item.tone)
+                theme.on_accent = contrast_ink(theme.accent)
+                item.paint(x, y, self.tokens)
+        theme.ink = prior_ink
+        theme.accent = prior_accent
+        theme.control = prior_control
+        theme.paper = prior_paper
+        theme.on_accent = prior_on
+        theme.selection = prior_selection
+
+    def snapshot(self):
+        left = self.left
+        top = self.top
+        surface.begin_canvas(self.width, self.height)
+        self.draw(0, 0)
+        surface.snapshot(False)
+        self.left = left
+        self.top = top
+
+    def load_snapshot(self, path):
+        return surface.snapshot_png(path, True)
+
+    def save_snapshot(self, path):
+        return surface.snapshot_png(path, False)
+
+    def export_png(self, path, mode, amount):
+        left = self.left
+        top = self.top
+        surface.begin_canvas(self.width, self.height)
+        self.draw(0, 0)
+        self.left = left
+        self.top = top
+        surface.export_canvas(path, mode, amount)
+
+    def clear_snapshot(self):
+        surface.snapshot(True)
+
+    def draw_comparison(self, x, y, percent, mode, amount):
+        surface.begin_canvas(self.width, self.height)
+        self.draw(0, 0)
+        changed = surface.compare_canvas(mode, amount)
+        surface.end_canvas(x, y, percent)
+        return changed
+
+    def draw_scaled(self, x, y, percent):
+        if percent == 100:
+            self.draw(x, y)
+        else:
+            surface.begin_canvas(self.width, self.height)
+            self.draw(0, 0)
+            surface.end_canvas(x, y, percent)
+
+    def update(self, event):
+        if event.startswith("down ") or event in ["Tab", "BackTab", "blur"]:
+            if self.focus >= 0:
+                previous: Layer = self.layers[self.focus]
+                previous.update("blur")
+                previous.button.focused = False
+                previous.entry.focused = False
+                previous.check.focused = False
+                previous.slider.focused = False
+            if event.startswith("down "):
+                parts = event.split(" ")
+                self.focus = self.hit(int(parts[1]), int(parts[2]))
+            elif event == "blur":
+                self.focus = -1
+            else:
+                step = 1
+                if event == "BackTab":
+                    step = -1
+                    if self.focus < 0:
+                        self.focus = 0
+                found = False
+                for i in range(len(self.layers)):
+                    self.focus = (self.focus + step) % len(self.layers)
+                    candidate: Layer = self.layers[self.focus]
+                    if candidate.kind in ["Button", "Input", "Checkbox", "Slider"] and self.available(self.focus, False):
+                        found = True
+                        break
+                if not found:
+                    self.focus = -1
+        if self.focus >= 0 and not self.available(self.focus, False):
+            self.focus = -1
+        if self.focus >= 0:
+            active: Layer = self.layers[self.focus]
+            active.button.focused = True
+            active.entry.focused = True
+            active.check.focused = True
+            active.slider.focused = True
+            if event not in ["Tab", "BackTab"]:
+                return active.update(event)
+        return ""
+
+
+# Native multi-screen prototypes. Button values are one-based destinations.
+class Storyboard:
+    def __init__(self):
+        self.pages: list[Artboard] = [Artboard()]
+        self.index = 0
+        self.nav: Tabs = Tabs(["1"], 60)
+
+    def current(self) -> Artboard:
+        return self.pages[self.index]
+
+    def colors(self, text: str):
+        first: Artboard = self.pages[0]
+        if len(text.split("|")) - 1 < len(first.tokens.names):
+            for j in range(len(self.pages)):
+                page: Artboard = self.pages[j]
+                for i in range(len(page.layers)):
+                    layer: Layer = page.layers[i]
+                    if layer.tone >= len(text.split("|")) - 1:
+                        raise ValueError("Missing layer color")
+        first.colors(text)
+
+    def remap_colors(self, text: str, mapping: list[int]):
+        palette: ColorTokens = ColorTokens()
+        palette.decode(text)
+        if len(mapping) != len(self.current().tokens.names):
+            raise ValueError("Expected one replacement per token")
+        for target in mapping:
+            if target < 0 or target >= len(palette.names):
+                raise ValueError("Missing replacement color")
+        for j in range(len(self.pages)):
+            page: Artboard = self.pages[j]
+            for i in range(len(page.layers)):
+                layer: Layer = page.layers[i]
+                layer.tone = mapping[layer.tone]
+        self.colors(text)
+
+    def transfer(self, index: int, destination: int, x: int, y: int, serial: int):
+        # Preflight the entire subtree before changing either page. Artboard
+        # keys are local, so the destination receives a fresh block of IDs.
+        if destination < 0 or destination >= len(self.pages) or destination == self.index:
+            return False
+        source: Artboard = self.pages[self.index]
+        target: Artboard = self.pages[destination]
+        if not source.available(index, True) or serial < 0:
+            return False
+        root: Layer = source.layers[index]
+        keys = source.family(root)
+        if root.width > target.width or root.height > target.height or len(target.layers) + len(keys) > 64 or serial + len(keys) > 10000000:
+            return False
+        ids: dict[int, int] = {}
+        moving: list[Layer] = []
+        for i in range(len(source.layers)):
+            entry: Layer = source.layers[i]
+            if entry.key in keys:
+                if target.lookup(serial) >= 0:
+                    return False
+                ids[entry.key] = serial
+                moving.append(entry)
+                serial += 1
+        dx = max(0, min(target.width - root.width, x)) - root.x
+        dy = max(0, min(target.height - root.height, y)) - root.y
+        source.stack_layer(root, "Delete")
+        for j in range(len(moving)):
+            node: Layer = moving[j]
+            node.key = ids[node.key]
+            if node.parent in ids:
+                node.parent = ids[node.parent]
+            else:
+                node.parent = -1
+            node.x += dx
+            node.y += dy
+            target.layers.append(node)
+        source.reflow(-1, source.width, source.height)
+        return True
+
+    def variants(self, node: Layer) -> list[str]:
+        names: list[str] = []
+        if node.component > 0:
+            for i in range(len(self.pages)):
+                owner: Artboard = self.pages[i]
+                for j in range(len(owner.layers)):
+                    peer: Layer = owner.layers[j]
+                    if peer.component == node.component and peer.kind == node.kind and peer.variant not in names:
+                        names.append(peer.variant)
+        return names
+
+    def variant_plan(self, node: Layer, name: str) -> dict[int, str]:
+        # Match each occurrence within its own parent. Unlinked additions stay local.
+        page: Artboard = self.current()
+        plan: dict[int, str] = {}
+        plan[node.key] = name
+        if node.kind != "Panel":
+            return plan
+        for i in range(len(self.pages)):
+            owner: Artboard = self.pages[i]
+            for j in range(len(owner.layers)):
+                root: Layer = owner.layers[j]
+                if root.component != node.component or root.variant != name or root.kind != node.kind:
+                    continue
+                parents: dict[int, int] = {}
+                parents[node.key] = root.key
+                used: list[int] = []
+                for k in range(len(page.layers)):
+                    child: Layer = page.layers[k]
+                    if child.parent not in parents or child.component == 0:
+                        continue
+                    for n in range(len(owner.layers)):
+                        candidate: Layer = owner.layers[n]
+                        if candidate.parent == parents[child.parent] and candidate.component == child.component and candidate.kind == child.kind and candidate.key not in used:
+                            parents[child.key] = candidate.key
+                            plan[child.key] = candidate.variant
+                            used.append(candidate.key)
+                            break
+                return plan
+        # Fork the linked subtree without accidentally joining an unrelated child variant.
+        for k in range(len(page.layers)):
+            child: Layer = page.layers[k]
+            if child.parent in plan and child.component > 0:
+                if name in self.variants(child):
+                    empty: dict[int, str] = {}
+                    return empty
+                plan[child.key] = name
+        return plan
+
+    def variant_defaults(self, node: Layer, previous: str, plan: dict[int, str]):
+        # Read all defaults before publishing any changes, including sibling swaps.
+        for bit in node.link_fields():
+            remaining = 0
+            donors = 0
+            target = 0
+            for i in range(len(self.pages)):
+                page: Artboard = self.pages[i]
+                for j in range(len(page.layers)):
+                    peer: Layer = page.layers[j]
+                    if peer.component != node.component or peer.kind != node.kind:
+                        continue
+                    after = peer.variant
+                    if i == self.index and peer.key in plan:
+                        after = plan[peer.key]
+                    if after == previous:
+                        remaining += 1
+                        if peer.overrides // bit % 2 == 0:
+                            donors += 1
+                    if peer.variant == node.variant and peer.overrides // bit % 2 == 0:
+                        if target == 0 and node.overrides // bit % 2 == 0:
+                            self.copy_field(node, peer, bit)
+                        target += 1
+            if remaining > 0 and donors == 0:
+                return False
+            if target == 0 and node.overrides // bit % 2 == 1:
+                return False
+        return True
+
+    def switch_variant(self, node: Layer, name: str):
+        if not node.valid_variant(name):
+            return False
+        if node.variant == name:
+            return True
+        page: Artboard = self.current()
+        if page.lookup(node.key) < 0:
+            return False
+        plan = self.variant_plan(node, name)
+        if len(plan) == 0:
+            return False
+        # Validate the entire layout once. Intermediate stack sizes may not fit.
+        draft: Artboard = Artboard()
+        draft.width = page.width
+        draft.height = page.height
+        draft.tokens = page.tokens
+        for k in range(len(page.layers)):
+            original: Layer = page.layers[k]
+            draft.add(original.row())
+            staged: Layer = draft.layers[k]
+            if original.key in plan and plan[original.key] != original.variant:
+                staged.variant = plan[original.key]
+                if not self.variant_defaults(staged, original.variant, plan):
+                    return False
+        if not draft.reflow(-1, draft.width, draft.height):
+            return False
+        for k in range(len(page.layers)):
+            current: Layer = page.layers[k]
+            result: Layer = draft.layers[k]
+            if result.variant != current.variant:
+                current.variant = result.variant
+                for bit in current.link_fields():
+                    if current.overrides // bit % 2 == 0:
+                        self.copy_field(current, result, bit)
+            current.x = result.x
+            current.y = result.y
+            current.width = result.width
+            current.height = result.height
+            current.line_count = result.line_count
+        return True
+
+    def components(self):
+        ids: list[str] = []
+        entries: list[Layer] = []
+        for i in range(len(self.pages)):
+            page: Artboard = self.pages[i]
+            for j in range(len(page.layers)):
+                node: Layer = page.layers[j]
+                identifier = str(node.component) + "|" + node.kind + "|" + node.variant
+                if node.component > 0 and identifier not in ids:
+                    if node.parent >= 0:
+                        parent: Layer = page.layers[page.lookup(node.parent)]
+                        if parent.component > 0:
+                            continue
+                    entries.append(node)
+                    ids.append(identifier)
+        return entries
+
+    def share(self, node: Layer):
+        page: Artboard = self.current()
+        keys = page.family(node)
+        detach = node.component > 0
+        key = 1
+        for i in range(len(self.pages)):
+            owner: Artboard = self.pages[i]
+            for j in range(len(owner.layers)):
+                entry: Layer = owner.layers[j]
+                key = max(key, entry.component + 1)
+        if not detach and key + len(keys) > 10000000:
+            return
+        for k in range(len(page.layers)):
+            member: Layer = page.layers[k]
+            if member.key in keys:
+                if detach:
+                    member.component = 0
+                    member.variant = "Default"
+                    member.origin_id = 0
+                    member.origin_file = ""
+                    member.overrides = 0
+                elif member.component == 0:
+                    member.component = key
+                    key += 1
+
+    def copy_field(self, node: Layer, source: Layer, bit: int):
+        if bit == 1:
+            node.title = source.title
+            node.entry = TextBox(source.title, False)
+            node.check.label = source.title
+            node.button.captions[0] = source.title
+        elif bit == 2:
+            node.tone = source.tone
+        elif bit == 4:
+            previous_height = node.height
+            node.typography(source.font_size, source.face, source.align)
+            node.paragraph(node.line_count, source.line_extra)
+            if node.auto_height:
+                node.height = previous_height
+        elif bit == 8:
+            node.value = source.value
+            node.check.checked = source.value > 0
+            node.slider.value = source.value
+
+    def restore_shared(self, node: Layer, bit: int):
+        for i in range(len(self.pages)):
+            owner: Artboard = self.pages[i]
+            for j in range(len(owner.layers)):
+                peer: Layer = owner.layers[j]
+                if peer.component == node.component and peer.kind == node.kind and peer.variant == node.variant and peer.overrides // bit % 2 == 0:
+                    self.copy_field(node, peer, bit)
+                    return
+
+    def set_overrides(self, node: Layer, mask: int):
+        if not node.valid_overrides(mask):
+            return False
+        # One linked instance must retain the shared value for each field.
+        for bit in node.link_fields():
+            if mask // bit % 2 == 1 and node.overrides // bit % 2 == 0:
+                linked = 0
+                for i in range(len(self.pages)):
+                    owner: Artboard = self.pages[i]
+                    for j in range(len(owner.layers)):
+                        peer: Layer = owner.layers[j]
+                        if peer.component == node.component and peer.kind == node.kind and peer.variant == node.variant and peer.overrides // bit % 2 == 0:
+                            linked += 1
+                if linked < 2:
+                    return False
+        backup: Layer = Layer(node.key, node.kind, node.x, node.y, node.width, node.height, node.tone, node.value, node.title)
+        backup.font_size = node.font_size
+        backup.face = node.face
+        backup.align = node.align
+        backup.line_count = node.line_count
+        backup.line_extra = node.line_extra
+        for field in node.link_fields():
+            if node.overrides // field % 2 == 1 and mask // field % 2 == 0:
+                self.restore_shared(node, field)
+        page: Artboard = self.current()
+        if not page.reflow(-1, page.width, page.height):
+            for prop in node.link_fields():
+                self.copy_field(node, backup, prop)
+            node.height = backup.height
+            return False
+        node.overrides = mask
+        return True
+
+    def propagate(self, source: Layer):
+        if source.component == 0:
+            return
+        for i in range(len(self.pages)):
+            page: Artboard = self.pages[i]
+            for j in range(len(page.layers)):
+                node: Layer = page.layers[j]
+                if node.component == source.component and node.kind == source.kind and node.variant == source.variant:
+                    for bit in source.link_fields():
+                        if source.overrides // bit % 2 == 0 and node.overrides // bit % 2 == 0:
+                            self.copy_field(node, source, bit)
+
+    def align_instance(self, owner: Artboard, root: Layer, page: Artboard, target: Layer, serial: int, prune: bool):
+        changes: list[str] = []
+        return self.reconcile_instance(owner, root, page, target, serial, prune, "", changes, 0)
+
+    def reconcile_instance(self, owner: Artboard, root: Layer, page: Artboard, target: Layer, serial: int, prune: bool, filename: str, changes: list[str], number: int):
+        mapping: dict[int, int] = {}
+        mapping[root.key] = target.key
+        parents: dict[int, int] = {}
+        parents[root.key] = 0
+        ordered: list[Layer] = [target]
+        taken = [target.key]
+        family = page.family(target)
+        # Limit move and deletion candidates to continuous links from this root.
+        linked = [target.key]
+        if filename != "":
+            for i in range(len(page.layers)):
+                member: Layer = page.layers[i]
+                if member.parent in linked and member.origin_file == filename:
+                    linked.append(member.key)
+        start = serial
+        for k in range(len(owner.layers)):
+            child: Layer = owner.layers[k]
+            if child.parent not in mapping:
+                continue
+            found = -1
+            for j in range(len(page.layers)):
+                peer: Layer = page.layers[j]
+                if peer.parent == mapping[child.parent] and peer.kind == child.kind and peer.component == child.component and peer.key not in taken:
+                    if filename == "" or peer.key in linked and peer.origin_id == child.origin_id:
+                        found = j
+                        break
+            if found < 0 and filename != "":
+                for j in range(len(page.layers)):
+                    candidate: Layer = page.layers[j]
+                    if candidate.key in linked and candidate.key not in taken and candidate.origin_id == child.origin_id and candidate.kind == child.kind and candidate.variant == child.variant:
+                        if found >= 0:
+                            return -1, 0
+                        found = j
+                if found >= 0:
+                    # A repeated source identity has no unambiguous move target.
+                    for n in range(len(owner.layers)):
+                        sibling: Layer = owner.layers[n]
+                        if sibling.key != child.key and sibling.origin_id == child.origin_id and sibling.kind == child.kind and sibling.variant == child.variant:
+                            return -1, 0
+                    moved: Layer = page.layers[found]
+                    destination: Layer = ordered[parents[child.parent]]
+                    old_parent: Layer = page.layers[page.lookup(moved.parent)]
+                    reference: Layer = owner.layers[owner.lookup(child.parent)]
+                    if moved.locked or destination.locked or old_parent.locked:
+                        return -1, 0
+                    dx = destination.x + child.x - reference.x - moved.x
+                    dy = destination.y + child.y - reference.y - moved.y
+                    if child.pins % 3 == 1:
+                        dx += destination.width - reference.width
+                    if child.pins // 3 == 1:
+                        dy += destination.height - reference.height
+                    if child.pins % 3 == 2 and not child.hug_width:
+                        moved.width = child.width + destination.width - reference.width
+                    if child.pins // 3 == 2:
+                        moved.height = child.height + destination.height - reference.height
+                    descendants = page.family(moved)
+                    if destination.key in descendants:
+                        return -1, 0
+                    for d in range(len(page.layers)):
+                        part: Layer = page.layers[d]
+                        if part.key in descendants:
+                            part.x += dx
+                            part.y += dy
+                    moved.parent = destination.key
+                    changes.append(str(number) + "  /  Move " + moved.display_name()[:22] + " to " + destination.display_name()[:22])
+            if found >= 0:
+                existing: Layer = page.layers[found]
+                mapping[child.key] = existing.key
+                taken.append(existing.key)
+                ordered.append(existing)
+            else:
+                if serial >= 10000000 or page.lookup(serial) >= 0:
+                    return -1, 0
+                outer: Layer = ordered[parents[child.parent]]
+                source_parent: Layer = owner.layers[owner.lookup(child.parent)]
+                added: Layer = self.instance_layer(child, serial, outer.x - source_parent.x, outer.y - source_parent.y)
+                added.parent = outer.key
+                if child.pins % 3 == 1:
+                    added.x += outer.width - source_parent.width
+                elif child.pins % 3 == 2:
+                    added.width += outer.width - source_parent.width
+                if child.pins // 3 == 1:
+                    added.y += outer.height - source_parent.height
+                elif child.pins // 3 == 2:
+                    added.height += outer.height - source_parent.height
+                for bit in child.link_fields():
+                    if child.overrides // bit % 2 == 1:
+                        self.restore_shared(added, bit)
+                mapping[child.key] = serial
+                ordered.append(added)
+                serial += 1
+            parents[child.key] = len(ordered) - 1
+        # Keep complete unmatched branches containing local work or navigation.
+        keep: list[int] = []
+        for k in range(len(page.layers)):
+            extra: Layer = page.layers[k]
+            if extra.key in family and extra.key not in taken:
+                protected = extra.component == 0 or extra.overrides > 0 or extra.locked or extra.kind == "Button" and extra.value > 0
+                if filename != "":
+                    if extra.key not in linked:
+                        protected = True
+                    for n in range(len(owner.layers)):
+                        counterpart: Layer = owner.layers[n]
+                        if counterpart.origin_id == extra.origin_id and counterpart.kind == extra.kind:
+                            protected = True
+                if not prune or protected:
+                    ancestor = extra.key
+                    while ancestor not in taken and ancestor not in keep:
+                        keep.append(ancestor)
+                        parent: Layer = page.layers[page.lookup(ancestor)]
+                        ancestor = parent.parent
+        removed = 0
+        for k in range(len(page.layers)):
+            leftover: Layer = page.layers[k]
+            if leftover.key in family and leftover.key not in taken:
+                if leftover.key in keep or leftover.parent in keep:
+                    if filename != "" and leftover.key in linked:
+                        present = False
+                        for n in range(len(owner.layers)):
+                            retained: Layer = owner.layers[n]
+                            if retained.origin_id == leftover.origin_id and retained.kind == leftover.kind:
+                                present = True
+                        if not present:
+                            changes.append(str(number) + "  /  Keep local    " + leftover.display_name()[:38])
+                            leftover.origin_file = ""
+                            leftover.origin_id = 0
+                    ordered.append(leftover)
+                    keep.append(leftover.key)
+                else:
+                    if filename != "":
+                        changes.append(str(number) + "  /  Remove    " + leftover.display_name()[:38])
+                    removed += 1
+        if len(page.layers) + serial - start - removed > 64:
+            return -1, 0
+        rebuilt: list[Layer] = []
+        cursor = 0
+        slots = len(family)
+        for k in range(len(page.layers)):
+            item: Layer = page.layers[k]
+            if item.key in family:
+                slots -= 1
+                if cursor < len(ordered):
+                    rebuilt.append(ordered[cursor])
+                    cursor += 1
+                if slots == 0:
+                    while cursor < len(ordered):
+                        rebuilt.append(ordered[cursor])
+                        cursor += 1
+            else:
+                rebuilt.append(item)
+        page.layers = rebuilt
+        return serial, removed
+
+    def preview_structure(self, key: int, serial: int, prune: bool):
+        # Never mutate live layers while planning across multiple artboards.
+        draft: Storyboard = Storyboard()
+        if not draft.restore(self.source()):
+            return "", serial, 0, 0
+        owner: Artboard = draft.pages[self.index]
+        if owner.lookup(key) < 0:
+            return "", serial, 0, 0
+        root: Layer = owner.layers[owner.lookup(key)]
+        if root.kind != "Panel" or root.component == 0:
+            return "", serial, 0, 0
+        source_keys = owner.family(root)
+        component = 1
+        for i in range(len(draft.pages)):
+            board: Artboard = draft.pages[i]
+            for k in range(len(board.layers)):
+                layer: Layer = board.layers[k]
+                component = max(component, layer.component + 1)
+                if layer.key >= serial:
+                    return "", serial, 0, 0
+        for k in range(len(owner.layers)):
+            child: Layer = owner.layers[k]
+            if child.key in source_keys and child.component == 0:
+                if component >= 10000000:
+                    return "", serial, 0, 0
+                child.component = component
+                component += 1
+        copies = 0
+        removed = 0
+        next_key = serial
+        for i in range(len(draft.pages)):
+            page: Artboard = draft.pages[i]
+            targets: list[int] = []
+            for k in range(len(page.layers)):
+                candidate: Layer = page.layers[k]
+                if candidate.kind == "Panel" and candidate.component == root.component and candidate.variant == root.variant:
+                    if i == self.index and candidate.key == root.key:
+                        continue
+                    if i == self.index and (candidate.key in source_keys or root.key in page.family(candidate)):
+                        return "", serial, 0, 0
+                    targets.append(candidate.key)
+            for target_key in targets:
+                if page.lookup(target_key) < 0:
+                    return "", serial, 0, 0
+                target: Layer = page.layers[page.lookup(target_key)]
+                if target.locked:
+                    return "", serial, 0, 0
+                next_key, count = draft.align_instance(owner, root, page, target, next_key, prune)
+                if next_key < 0:
+                    return "", serial, 0, 0
+                copies += 1
+                removed += count
+            if len(targets) > 0 and not page.reflow(-1, page.width, page.height):
+                return "", serial, 0, 0
+        if copies == 0:
+            return self.source(), serial, 0, 0
+        result = draft.source()
+        check: Storyboard = Storyboard()
+        if not check.restore(result):
+            return "", serial, 0, 0
+        return result, next_key, copies, removed
+
+    def instance_layer(self, original: Layer, serial: int, dx: int, dy: int) -> Layer:
+        value = original.value
+        if original.kind == "Button":
+            value = 0
+        node: Layer = Layer(serial, original.kind, original.x + dx, original.y + dy, original.width, original.height, original.tone, value, original.title)
+        node.component = original.component
+        node.variant = original.variant
+        node.origin_id = original.origin_id
+        node.origin_file = original.origin_file
+        node.pins = original.pins
+        if original.kind in ["Heading", "Label"]:
+            node.typography(original.font_size, original.face, original.align)
+            node.paragraph(original.line_count, original.line_extra)
+            node.auto_height = original.auto_height
+        node.hidden = original.hidden
+        node.locked = original.locked
+        node.name = original.name
+        node.hug_height = original.hug_height
+        node.grid_columns = original.grid_columns
+        node.hug_width = original.hug_width
+        node.height_share = original.height_share
+        node.min_height = original.min_height
+        node.max_height = original.max_height
+        node.share = original.share
+        node.min_width = original.min_width
+        node.max_width = original.max_width
+        node.column_span = original.column_span
+        node.row_span = original.row_span
+        node.justify = original.justify
+        node.axis = original.axis
+        node.gap = original.gap
+        node.inset = original.inset
+        node.cross = original.cross
+        return node
+
+    def import_component(self, library, slot: int, serial: int):
+        return self.import_linked(library, slot, serial, "")
+
+    def import_linked(self, library, slot: int, serial: int, filename: str):
+        # Resolve a catalog entry to its owning page. Layer keys are page-local.
+        entries = library.components()
+        if slot < 0 or slot >= len(entries) or serial < 1:
+            return False
+        prototype: Layer = entries[slot]
+        if filename != "" and not prototype.valid_origin(filename):
+            return False
+        page: Artboard = self.current()
+        component = 1
+        for i in range(len(self.pages)):
+            board: Artboard = self.pages[i]
+            for j in range(len(board.layers)):
+                item: Layer = board.layers[j]
+                component = max(component, item.component + 1)
+                if item.key >= serial:
+                    return False
+        for i in range(len(library.pages)):
+            owner: Artboard = library.pages[i]
+            for j in range(len(owner.layers)):
+                root: Layer = owner.layers[j]
+                if root.component != prototype.component or root.variant != prototype.variant or root.kind != prototype.kind or root.key != prototype.key:
+                    continue
+                if root.parent >= 0:
+                    parent: Layer = owner.layers[owner.lookup(root.parent)]
+                    if parent.component > 0:
+                        continue
+                keys = owner.family(root)
+                if len(page.layers) + len(keys) > 64 or serial + len(keys) > 10000000 or root.width > page.width or root.height > page.height:
+                    return False
+                dx = min(32, page.width - root.width) - root.x
+                dy = min(32, page.height - root.height) - root.y
+                mapping: dict[int, int] = {}
+                components: dict[int, int] = {}
+                incoming: list[Layer] = []
+                slots: list[int] = []
+                for k in range(len(owner.layers)):
+                    original: Layer = owner.layers[k]
+                    if original.key not in keys:
+                        continue
+                    node: Layer = self.instance_layer(original, serial, dx, dy)
+                    node.origin_id = 0
+                    node.origin_file = ""
+                    if filename != "" and original.component > 0:
+                        node.origin_file = filename
+                        node.origin_id = original.component
+                    if original.parent in mapping:
+                        node.parent = mapping[original.parent]
+                    else:
+                        node.hidden = False
+                        node.locked = False
+                    for bit in original.link_fields():
+                        if original.overrides // bit % 2 == 1:
+                            library.restore_shared(node, bit)
+                    if original.component > 0:
+                        if original.component not in components:
+                            if component >= 10000000:
+                                return False
+                            components[original.component] = component
+                            component += 1
+                        node.component = components[original.component]
+                    mapping[original.key] = serial
+                    incoming.append(node)
+                    slots.append(node.tone)
+                    serial += 1
+                palette: ColorTokens = ColorTokens()
+                palette.decode(page.tokens.encode())
+                try:
+                    colors = palette.merge_slots(owner.tokens, slots)
+                except ValueError:
+                    return False
+                size = len(page.layers)
+                for n in range(len(incoming)):
+                    layer: Layer = incoming[n]
+                    layer.tone = colors[layer.tone]
+                    page.layers.append(layer)
+                if not page.reflow(-1, page.width, page.height):
+                    page.layers = page.layers[:size]
+                    return False
+                self.colors(palette.encode())
+                return True
+        return False
+
+    def library_files(self) -> list[str]:
+        names: list[str] = []
+        for i in range(len(self.pages)):
+            page: Artboard = self.pages[i]
+            for j in range(len(page.layers)):
+                layer: Layer = page.layers[j]
+                if layer.origin_file != "" and layer.origin_file not in names:
+                    names.append(layer.origin_file)
+        return names
+
+    def library_structure(self, library, filename: str, changes: list[str], prune: bool):
+        # Plan against a private storyboard. One local identity per imported
+        # component family keeps independent imports separate across artboards.
+        document: Storyboard = library
+        identities: dict[str, int] = {}
+        component = 1
+        serial = 1
+        for i in range(len(self.pages)):
+            page: Artboard = self.pages[i]
+            for j in range(len(page.layers)):
+                node: Layer = page.layers[j]
+                serial = max(serial, node.key + 1)
+                component = max(component, node.component + 1)
+                if node.origin_file != filename:
+                    continue
+                root_id = node.component
+                parent_key = node.parent
+                while parent_key >= 0:
+                    parent: Layer = page.layers[page.lookup(parent_key)]
+                    if parent.origin_file != filename:
+                        break
+                    root_id = parent.component
+                    parent_key = parent.parent
+                identity = str(root_id) + "/" + str(node.origin_id) + "/" + node.kind
+                identities[identity] = node.component
+        first_new = serial
+        for i in range(len(self.pages)):
+            board: Artboard = self.pages[i]
+            roots: list[int] = []
+            for j in range(len(board.layers)):
+                candidate: Layer = board.layers[j]
+                if candidate.origin_file == filename and candidate.kind == "Panel":
+                    if candidate.parent >= 0:
+                        container: Layer = board.layers[board.lookup(candidate.parent)]
+                        if container.origin_file == filename:
+                            continue
+                    roots.append(candidate.key)
+            for key in roots:
+                target: Layer = board.layers[board.lookup(key)]
+                if target.locked:
+                    return -1
+                matched = False
+                for n in range(len(document.pages)):
+                    owner: Artboard = document.pages[n]
+                    for k in range(len(owner.layers)):
+                        root: Layer = owner.layers[k]
+                        if root.component != target.origin_id or root.kind != target.kind or root.variant != target.variant:
+                            continue
+                        template: Artboard = Artboard()
+                        included = [root.key]
+                        for pos in range(len(owner.layers)):
+                            original: Layer = owner.layers[pos]
+                            if original.component == 0 or original.key != root.key and original.parent not in included:
+                                continue
+                            clone: Layer = self.instance_layer(original, original.key, 0, 0)
+                            clone.origin_file = filename
+                            clone.origin_id = original.component
+                            if original.key != root.key:
+                                clone.parent = original.parent
+                                included.append(original.key)
+                            token = str(target.component) + "/" + str(original.component) + "/" + original.kind
+                            if token not in identities:
+                                if component >= 10000000:
+                                    return -1
+                                identities[token] = component
+                                component += 1
+                            clone.component = identities[token]
+                            template.layers.append(clone)
+                        before = board.family(target)
+                        prototype: Layer = template.layers[0]
+                        prior = serial
+                        change_count = len(changes)
+                        serial, removed = self.reconcile_instance(template, prototype, board, target, serial, prune, filename, changes, i + 1)
+                        if serial < 0:
+                            return -1
+                        if serial == prior and removed == 0 and len(changes) == change_count:
+                            after = board.family(target)
+                            for p in range(len(after)):
+                                if before[p] != after[p]:
+                                    changes.append(str(i + 1) + "  /  " + target.display_name()[:24] + "    Reorder layers")
+                                    break
+                        matched = True
+                        break
+                    if matched:
+                        break
+                if not matched:
+                    # Keep a removed root in the document as a local component.
+                    branch = board.family(target)
+                    for pos in range(len(board.layers)):
+                        orphan: Layer = board.layers[pos]
+                        if orphan.key in branch and orphan.origin_file == filename:
+                            changes.append(str(i + 1) + "  /  Keep local    " + orphan.display_name()[:38])
+                            orphan.origin_id = 0
+                            orphan.origin_file = ""
+        return first_new
+
+    def preview_refresh(self, library, filename: str):
+        return self.preview_library(library, filename, False)
+
+    def preview_library(self, library, filename: str, structure: bool):
+        return self.preview_reconcile(library, filename, structure, False)
+
+    def preview_reconcile(self, library, filename: str, structure: bool, prune: bool):
+        # Never load a path from a document here.
+        draft: Storyboard = Storyboard()
+        changes: list[str] = []
+        if filename == "" or not draft.restore(self.source()):
+            return "", changes
+        document: Storyboard = library
+        first_new = 10000000
+        if structure:
+            first_new = draft.library_structure(document, filename, changes, prune)
+            if first_new < 0:
+                return "", changes
+        origin: Artboard = document.pages[0]
+        palette: ColorTokens = ColorTokens()
+        palette.decode(self.current().tokens.encode())
+        for i in range(len(draft.pages)):
+            page: Artboard = draft.pages[i]
+            touched = False
+            for j in range(len(page.layers)):
+                node: Layer = page.layers[j]
+                if node.origin_file != filename:
+                    continue
+                touched = True
+                if structure:
+                    exists = False
+                    for b in range(len(document.pages)):
+                        upstream: Artboard = document.pages[b]
+                        for h in range(len(upstream.layers)):
+                            definition: Layer = upstream.layers[h]
+                            if definition.component == node.origin_id and definition.kind == node.kind and definition.variant == node.variant:
+                                exists = True
+                                break
+                        if exists:
+                            break
+                    if not exists:
+                        changes.append(str(i + 1) + "  /  Keep local    " + node.display_name()[:38])
+                        node.origin_id = 0
+                        node.origin_file = ""
+                        continue
+                before = node.row()
+                old_name = node.display_name()
+                fields = ""
+                for bit in node.link_fields():
+                    if node.overrides // bit % 2 == 1:
+                        continue
+                    found = False
+                    prior = node.row()
+                    for k in range(len(document.pages)):
+                        source: Artboard = document.pages[k]
+                        for n in range(len(source.layers)):
+                            peer: Layer = source.layers[n]
+                            if peer.component == node.origin_id and peer.kind == node.kind and peer.variant == node.variant and peer.overrides // bit % 2 == 0:
+                                if bit == 2:
+                                    slots = [peer.tone]
+                                    try:
+                                        mapping = palette.merge_slots(origin.tokens, slots)
+                                    except ValueError:
+                                        return "", changes
+                                    node.tone = mapping[peer.tone]
+                                else:
+                                    draft.copy_field(node, peer, bit)
+                                found = True
+                                break
+                        if found:
+                            break
+                    if not found:
+                        return "", changes
+                    if prior != node.row():
+                        if bit == 1:
+                            fields += "to " + node.title.replace("\n", " ")[:22] + "  "
+                        elif bit == 2:
+                            fields += "Color " + palette.names[node.tone] + " "
+                        elif bit == 4:
+                            fields += "Type " + str(node.font_size) + "px "
+                        else:
+                            fields += "Value " + str(node.value) + " "
+                if node.key >= first_new:
+                    changes.append(str(i + 1) + "  /  Add " + node.kind + "    " + node.display_name()[:38])
+                elif before != node.row():
+                    changes.append(str(i + 1) + "  /  " + old_name.replace("\n", " ")[:24] + "    " + fields.strip())
+            if touched and not page.reflow(-1, page.width, page.height):
+                return "", changes
+        draft.colors(palette.encode())
+        result = draft.source()
+        check: Storyboard = Storyboard()
+        if not check.restore(result):
+            return "", changes
+        return result, changes
+
+    def instantiate(self, prototype: Layer, serial: int):
+        page: Artboard = self.pages[self.index]
+        if prototype.component == 0:
+            return False
+        for i in range(len(self.pages)):
+            owner: Artboard = self.pages[i]
+            for j in range(len(owner.layers)):
+                root: Layer = owner.layers[j]
+                if root.component != prototype.component or root.variant != prototype.variant or root.key != prototype.key:
+                    continue
+                keys = owner.family(root)
+                if len(page.layers) + len(keys) > 64 or serial + len(keys) > 10000000:
+                    return False
+                if root.width > page.width or root.height > page.height:
+                    return False
+                for offset in range(len(keys)):
+                    if page.lookup(serial + offset) >= 0:
+                        return False
+                dx = min(32, page.width - root.width) - root.x
+                dy = min(32, page.height - root.height) - root.y
+                mapping: dict[int, int] = {}
+                previous_count = len(page.layers)
+                restored = False
+                for k in range(len(owner.layers)):
+                    original: Layer = owner.layers[k]
+                    if original.key in keys:
+                        node: Layer = self.instance_layer(original, serial, dx, dy)
+                        if original.parent in mapping:
+                            node.parent = mapping[original.parent]
+                        for bit in original.link_fields():
+                            if original.overrides // bit % 2 == 1:
+                                self.restore_shared(node, bit)
+                                restored = True
+                        mapping[original.key] = serial
+                        page.layers.append(node)
+                        serial += 1
+                if restored and not page.reflow(-1, page.width, page.height):
+                    page.layers = page.layers[:previous_count]
+                    return False
+                return True
+        return False
+
+    def select(self, index):
+        if index >= 0 and index < len(self.pages):
+            old: Artboard = self.pages[self.index]
+            old.update("blur")
+            self.index = index
+            self.nav.selected = index
+
+    def read_name(self, encoded: str):
+        board: Artboard = self.current()
+        board.read_name(encoded)
+
+    def move_page(self, destination: int):
+        origin = self.index
+        if destination == origin or destination < 0 or destination >= len(self.pages):
+            return False
+        ordered: list[Artboard] = []
+        for i in range(len(self.pages)):
+            prior = i
+            if i == destination:
+                prior = origin
+            elif origin < destination and i >= origin and i < destination:
+                prior = i + 1
+            elif destination < origin and i > destination and i <= origin:
+                prior = i - 1
+            page: Artboard = self.pages[prior]
+            ordered.append(page)
+            for j in range(len(page.layers)):
+                item: Layer = page.layers[j]
+                if item.kind == "Button" and item.value > 0:
+                    link = item.value - 1
+                    if link == origin:
+                        item.value = destination + 1
+                    elif origin < link and link <= destination:
+                        item.value -= 1
+                    elif destination <= link and link < origin:
+                        item.value += 1
+        self.pages = ordered
+        self.index = destination
+        self.nav.selected = destination
+        return True
+
+    def append_page(self, duplicate):
+        page: Artboard = Artboard()
+        if duplicate:
+            original: Artboard = self.pages[self.index]
+            if not page.restore(original.source()):
+                return False
+            page.placed = False
+            if original.name != "":
+                page.name = original.name[:59] + " copy"
+        base: Artboard = self.pages[0]
+        page.tokens = base.tokens
+        self.pages.append(page)
+        self.nav.labels.append(str(len(self.pages)))
+        self.select(len(self.pages) - 1)
+        return True
+
+    def remove_page(self):
+        if len(self.pages) < 2:
+            return False
+        removed = self.index
+        self.pages = self.pages[:removed] + self.pages[removed + 1:]
+        self.nav.labels.pop()
+        for i in range(len(self.pages)):
+            page: Artboard = self.pages[i]
+            for j in range(len(page.layers)):
+                node: Layer = page.layers[j]
+                if node.kind == "Button":
+                    if node.value == removed + 1:
+                        node.value = 0
+                    elif node.value > removed + 1:
+                        node.value -= 1
+        self.index = min(removed, len(self.pages) - 1)
+        self.nav.selected = self.index
+        return True
+
+    def size(self, spec):
+        page: Artboard = self.pages[self.index]
+        page.size(spec)
+
+    def add(self, row):
+        page: Artboard = self.pages[self.index]
+        page.add(row)
+
+    def source(self):
+        first: Artboard = self.pages[0]
+        if len(self.pages) == 1:
+            return first.source()
+        result = "# PythRust Designer 2\nimport ui\n\n\ndef main():\n    flow = ui.Storyboard()\n"
+        result += first.tokens.line("flow")
+        width = 240
+        height = 160
+        adapt = ""
+        for i in range(len(self.pages)):
+            page: Artboard = self.pages[i]
+            if i > 0:
+                result += "    flow.append_page(False)\n"
+            result += page.position_line()
+            result += page.name_line("flow")
+            result += page.dimensions("flow")
+            if page.responsive():
+                adapt = "        page: ui.Artboard = flow.current()\n        page.fit_window(window.width, window.height - 36)\n"
+            width = max(width, page.width)
+            height = max(height, page.height)
+            for j in range(len(page.layers)):
+                node: Layer = page.layers[j]
+                result += '    flow.add("' + node.row() + '")\n'
+        return result + '    flow.select(0)\n    window = ui.Window("PythRust  /  Prototype", ' + str(width) + ', ' + str(height + 36) + ')\n    window.show()\n    while True:\n        ui.background(window.width, window.height)\n' + adapt + '        flow.draw(0, 0)\n        event = window.event(-1)\n        if event == "close" or event == "Escape":\n            break\n        action = flow.update(event)\n        if action != "":\n            print(action)\n    window.close()\n\n\nmain()\n'
+
+    def restore(self, source):
+        draft: Storyboard = Storyboard()
+        if source.startswith("# PythRust Designer 1\n"):
+            first: Artboard = draft.pages[0]
+            if not first.restore(source):
+                return False
+        elif source.startswith("# PythRust Designer 2\n") and len(source) <= 1048576:
+            try:
+                for line in source.split("\n"):
+                    if line == "    flow.append_page(False)":
+                        if not draft.append_page(False):
+                            return False
+                    elif line.startswith("    # canvas "):
+                        current: Artboard = draft.current()
+                        current.read_position(line[13:])
+                    elif line.startswith('    flow.colors("') and line.endswith('")'):
+                        draft.colors(line[17:-2])
+                    elif line.startswith('    flow.read_name("') and line.endswith('")'):
+                        draft.read_name(line[20:-2])
+                    elif line.startswith('    flow.size("') and line.endswith('")'):
+                        draft.size(line[15:-2])
+                    elif line.startswith('    flow.add("') and line.endswith('")'):
+                        draft.add(line[14:-2])
+            except ValueError:
+                return False
+            if draft.source() != source:
+                return False
+            for i in range(len(draft.pages)):
+                page: Artboard = draft.pages[i]
+                for j in range(len(page.layers)):
+                    node: Layer = page.layers[j]
+                    if node.kind == "Button" and node.value > len(draft.pages):
+                        return False
+        else:
+            return False
+        self.pages = draft.pages
+        self.nav = draft.nav
+        self.index = 0
+        self.nav.selected = 0
+        return True
+
+    def draw(self, x, y):
+        page: Artboard = self.pages[self.index]
+        self.nav.place(x, y, page.width)
+        if self.nav.item < 44 or page.name != "":
+            panel(x, y, page.width, 36, theme.chrome)
+            caption(x + 14, y + 7, 24, 16, theme.signal, "<")
+            caption(x + page.width - 26, y + 7, 24, 16, theme.signal, ">")
+            caption(x + 44, y + 7, page.width - 88, 14, theme.chrome_text, str(self.index + 1) + " / " + str(len(self.pages)) + "    " + page.display_title(self.index))
+        else:
+            self.nav.draw("")
+        page.draw(x, y + 36)
+
+    def interact(self, event):
+        page: Artboard = self.pages[self.index]
+        action = page.update(event)
+        if action != "" and page.focus >= 0:
+            button: Layer = page.layers[page.focus]
+            if button.kind == "Button" and button.value > 0 and button.value <= len(self.pages):
+                self.select(button.value - 1)
+                return ""
+        return action
+
+    def update(self, event):
+        current: Artboard = self.current()
+        if event in ["Ctrl+Left", "Ctrl+Right"]:
+            step = 1
+            if event == "Ctrl+Left":
+                step = len(self.pages) - 1
+            self.select((self.index + step) % len(self.pages))
+            return ""
+        if self.nav.item < 44 or current.name != "":
+            if event.startswith("down "):
+                parts = event.split(" ")
+                x = int(parts[1]) - self.nav.x
+                y = int(parts[2]) - self.nav.y
+                if contains(0, 0, self.nav.width, 36, x, y):
+                    if x < 40:
+                        self.select((self.index + len(self.pages) - 1) % len(self.pages))
+                    elif x >= self.nav.width - 40:
+                        self.select((self.index + 1) % len(self.pages))
+                    return ""
+            return self.interact(event)
+        tab = self.nav.update(event)
+        if tab >= 0:
+            self.select(tab)
+            return ""
+        return self.interact(event)
+
+# A transient selection belongs to one board and never enters its saved source.
+class CanvasView:
+    # Translation is in screen pixels. Positions belong to the document.
+    def __init__(self):
+        self.zoom = 100
+        self.x = 0
+        self.y = 0
+        self.width = 1120
+        self.height = 720
+        self.locations: list[tuple[int, int]] = []
+
+    def arrange(self, flow: Storyboard, reset: bool):
+        self.locations = []
+        column = 0
+        row = 0
+        bottom = 0
+        for i in range(len(flow.pages)):
+            page: Artboard = flow.pages[i]
+            if i > 0 and i % 3 == 0:
+                column = 0
+                row = bottom + 112
+            x = column
+            y = row
+            if page.placed and not reset:
+                x = page.world_x
+                y = page.world_y
+            column = max(column, x + page.width + 80)
+            bottom = max(bottom, y + page.height)
+            self.locations.append((x, y))
+
+    def freeze(self, flow: Storyboard):
+        for i in range(len(flow.pages)):
+            page: Artboard = flow.pages[i]
+            x, y = self.locations[i]
+            page.locate(x, y)
+
+    def fit(self, flow: Storyboard, index: int):
+        self.arrange(flow, False)
+        left = 20000000
+        top = 20000000
+        right = -20000000
+        bottom = -20000000
+        for i in range(len(flow.pages)):
+            if index == -1 or i == index:
+                page: Artboard = flow.pages[i]
+                x, y = self.locations[i]
+                left = min(left, x)
+                top = min(top, y)
+                right = max(right, x + page.width)
+                bottom = max(bottom, y + page.height)
+        if right > left and bottom > top:
+            self.zoom = max(1, min(100, (self.width - 96) * 100 // (right - left), (self.height - 210) * 100 // (bottom - top)))
+            self.x = self.width // 2 - (left + right) * self.zoom // 200
+            self.y = (self.height + 56) // 2 - (top + bottom) * self.zoom // 200
+
+    def zoom_at(self, x: int, y: int, percent: int):
+        amount = max(1, min(400, percent))
+        self.x = x - (x - self.x) * amount // self.zoom
+        self.y = y - (y - self.y) * amount // self.zoom
+        self.zoom = amount
+
+    def bounds(self, flow: Storyboard, i: int):
+        page: Artboard = flow.pages[i]
+        x, y = self.locations[i]
+        return self.x + x * self.zoom // 100, self.y + y * self.zoom // 100, page.width * self.zoom // 100, page.height * self.zoom // 100
+
+    def pick(self, flow: Storyboard, x: int, y: int):
+        for k in range(len(flow.pages)):
+            i = len(flow.pages) - 1 - k
+            left, top, width, height = self.bounds(flow, i)
+            if contains(left, top - 28, width, height + 28, x, y):
+                return i
+        return -1
+
+    def paint(self, flow: Storyboard):
+        for i in range(len(flow.pages)):
+            page: Artboard = flow.pages[i]
+            x, y, w, h = self.bounds(flow, i)
+            if x + w >= 0 and y + h >= 0 and x < self.width and y - 28 < self.height:
+                color = theme.subtle
+                if i == flow.index:
+                    color = theme.accent
+                    panel(x - 3, y - 3, w + 6, h + 6, color)
+                caption(x, y - 27, w, 14, color, page.display_title(i) + f"     {page.width} x {page.height}")
+                page.draw_scaled(x, y, self.zoom)
+
+
+class LayerSelection:
+    def __init__(self):
+        self.indices: list[int] = []
+
+    def range_rows(self, board: Artboard, rows: list[int], anchor: int, tip: int):
+        # Layer rows follow document order. Keep only outermost selected
+        # roots so a panel transform never moves its descendants twice.
+        if anchor not in rows or tip not in rows or not board.available(anchor, True) or not board.available(tip, True):
+            return False
+        chosen: list[int] = []
+        covered: list[int] = []
+        for index in rows:
+            if min(anchor, tip) <= index and index <= max(anchor, tip) and board.available(index, True):
+                node: Layer = board.layers[index]
+                if node.key not in covered:
+                    chosen.append(index)
+                    if node.kind == "Panel":
+                        for key in board.family(node):
+                            covered.append(key)
+        self.indices = chosen
+        return True
+
+    def name_preview(self, board: Artboard, pattern: str) -> list[tuple[int, str]]:
+        # Number from front to back, independent of the selection gesture.
+        result: list[tuple[int, str]] = []
+        template = pattern.strip().replace("\t", " ").replace("\r", " ").replace("\n", " ")
+        for i in range(len(board.layers)):
+            index = len(board.layers) - i - 1
+            if index in self.indices and board.available(index, True):
+                node: Layer = board.layers[index]
+                number = str(len(result) + 1)
+                padded = number
+                if len(number) == 1:
+                    padded = "0" + number
+                name = template.replace("##", padded).replace("#", number).replace("{type}", node.kind)
+                if "{name}" in name:
+                    name = name.replace("{name}", node.display_name())
+                result.append((index, name.strip()))
+        return result
+
+    def rename_layers(self, board: Artboard, pattern: str):
+        names = self.name_preview(board, pattern)
+        if len(names) == 0 or len(names) != len(self.indices):
+            return False
+        for i in range(len(names)):
+            if len(names[i][1]) > 64:
+                return False
+        for j in range(len(names)):
+            index, value = names[j]
+            item: Layer = board.layers[index]
+            item.name = value
+        return True
+
+    def toggle(self, board: Artboard, index: int):
+        if not board.available(index, True):
+            return
+        target: Layer = board.layers[index]
+        children = board.family(target)
+        keep: list[int] = []
+        for i in self.indices:
+            layer: Layer = board.layers[i]
+            if layer.key not in children and target.key not in board.family(layer):
+                keep.append(i)
+        if index not in self.indices:
+            keep.append(index)
+        self.indices = keep
+
+    def rectangle(self, board: Artboard, x, y, right, bottom):
+        self.indices = []
+        for i in range(len(board.layers)):
+            node: Layer = board.layers[i]
+            if board.available(i, True) and x <= node.x and y <= node.y and node.x + node.width <= right and node.y + node.height <= bottom:
+                if board.lookup(node.parent) not in self.indices:
+                    hidden = False
+                    for j in self.indices:
+                        parent: Layer = board.layers[j]
+                        if node.key in board.family(parent):
+                            hidden = True
+                            break
+                    if not hidden:
+                        self.indices.append(i)
+
+    def bounds(self, board: Artboard):
+        x = board.width
+        y = board.height
+        right = 0
+        bottom = 0
+        for i in self.indices:
+            node: Layer = board.layers[i]
+            x = min(x, node.x)
+            y = min(y, node.y)
+            right = max(right, node.x + node.width)
+            bottom = max(bottom, node.y + node.height)
+        return x, y, right, bottom
+
+    def translate(self, board: Artboard, dx: int, dy: int):
+        # Clamp the displacement once to keep spacing across nested panels.
+        for i in self.indices:
+            item: Layer = board.layers[i]
+            x, y, right, bottom = board.limits(item)
+            dx = max(x - item.x, min(dx, right - item.x - item.width))
+            dy = max(y - item.y, min(dy, bottom - item.y - item.height))
+        for j in self.indices:
+            node: Layer = board.layers[j]
+            board.move_layer(node, node.x + dx, node.y + dy)
+
+    def arrange(self, board: Artboard, mode: int):
+        if len(self.indices) < 2:
+            return False
+        left, top, right, bottom = self.bounds(board)
+        start: Layer = board.layers[self.indices[0]]
+        order: list[tuple[int, int]] = []
+        total = 0
+        for i in self.indices:
+            node: Layer = board.layers[i]
+            if node.parent != start.parent:
+                return False
+            if mode == 6:
+                order.append((node.x, i))
+                total += node.width
+            else:
+                order.append((node.y, i))
+                total += node.height
+        if mode >= 6:
+            if len(order) < 3:
+                return False
+            available = bottom - top - total
+            if mode == 6:
+                available = right - left - total
+            if available < 0:
+                return False
+            occupied = 0
+            sequence = sorted(order)
+            for pos in range(len(sequence)):
+                value, index = sequence[pos]
+                item: Layer = board.layers[index]
+                offset = occupied + (available * pos) // (len(sequence) - 1)
+                if mode == 6:
+                    board.move_layer(item, left + offset, item.y)
+                    occupied += item.width
+                else:
+                    board.move_layer(item, item.x, top + offset)
+                    occupied += item.height
+            return True
+        for j in self.indices:
+            layer: Layer = board.layers[j]
+            xs = [left, (left + right - layer.width) // 2, right - layer.width]
+            ys = [top, (top + bottom - layer.height) // 2, bottom - layer.height]
+            if mode < 3:
+                board.move_layer(layer, xs[mode], layer.y)
+            else:
+                board.move_layer(layer, layer.x, ys[mode - 3])
+        return True
+
+    def duplicate(self, board: Artboard, serial: int):
+        size = 0
+        for i in self.indices:
+            original: Layer = board.layers[i]
+            size += len(board.family(original))
+        if len(board.layers) + size > 64 or serial + size > 10000000:
+            return serial
+        copies: list[int] = []
+        for j in sorted(self.indices):
+            root: Layer = board.layers[j]
+            index = len(board.layers)
+            serial = board.copy_layer(root, serial)
+            clone: Layer = board.layers[index]
+            board.move_layer(clone, root.x, root.y)
+            copies.append(index)
+        self.indices = copies
+        self.translate(board, 16, 16)
+        return serial
+
+    def delete(self, board: Artboard):
+        # Deleting in reverse paint order keeps earlier indices stable.
+        order = sorted(self.indices)
+        while len(order) > 0:
+            node: Layer = board.layers[order.pop()]
+            board.stack_layer(node, "Delete")
+        self.indices = []
+
+    def drop(self, board: Artboard, target: int, zone: str):
+        # Work in paint order. A move is all-or-nothing, including descendants.
+        if len(self.indices) == 0 or zone not in ["root", "inside", "above", "below"]:
+            return False
+        keys: list[int] = []
+        for i in self.indices:
+            root: Layer = board.layers[i]
+            keys += board.family(root)
+        parent = -1
+        anchor = -1
+        if zone != "root":
+            if target < 0 or target >= len(board.layers):
+                return False
+            destination: Layer = board.layers[target]
+            if destination.key in keys:
+                return False
+            anchor = destination.key
+            parent = destination.parent
+            if zone == "inside":
+                if destination.kind != "Panel":
+                    return False
+                parent = destination.key
+        dx = 0
+        dy = 0
+        if parent >= 0:
+            panel_node: Layer = board.layers[board.lookup(parent)]
+            left, top, right, bottom = self.bounds(board)
+            if right - left > panel_node.width or bottom - top > panel_node.height:
+                return False
+            dx = max(panel_node.x - left, min(0, panel_node.x + panel_node.width - right))
+            dy = max(panel_node.y - top, min(0, panel_node.y + panel_node.height - bottom))
+        block: list[Layer] = []
+        rest: list[Layer] = []
+        offsets: list[int] = []
+        position = 0
+        for j in range(len(board.layers)):
+            layer: Layer = board.layers[j]
+            if layer.key in keys:
+                if j in self.indices:
+                    offsets.append(len(block))
+                    layer.parent = parent
+                layer.x += dx
+                layer.y += dy
+                block.append(layer)
+            else:
+                if layer.key == anchor:
+                    position = len(rest)
+                    if zone != "below":
+                        position += 1
+                rest.append(layer)
+        if zone == "root":
+            position = len(rest)
+        board.layers = rest[:position] + block + rest[position:]
+        self.indices = []
+        for offset in offsets:
+            self.indices.append(position + offset)
+        board.focus = -1
+        return True

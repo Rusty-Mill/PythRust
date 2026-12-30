@@ -17,11 +17,17 @@ bundles the [PythRust UI library](stdlib/ui.pyr) and a single-file workbench.
 With the compiler on PATH, try these from the repository root.
 
 ```sh
+pythrust workbench --design
+pythrust workbench --design examples/native-ui/setup.pyr
 pythrust workbench examples/native-ui/counter.pyr
 pythrust run examples/native-ui/controls.pyr
 pythrust run examples/native-ui/workspace.pyr
 pythrust run apps/logsum_desktop.pyr
 ```
+
+Use the [Design tab](docs/ui.md#design-a-native-layout) to arrange widgets,
+reuse them across screens, preview a linked prototype (F9) and save runnable
+PythRust source. F10 exchanges a limited subset of HTML and inline CSS.
 
 The [workspace example](examples/native-ui/workspace.pyr) combines reusable
 editors, tabs, trees, lists and resizable panes using only `import ui`.

@@ -1,0 +1,29 @@
+# PythRust Designer 1
+import ui
+
+
+def main():
+    board = ui.Artboard()
+    board.add("1|Heading|32|32|416|36|0|0|Delivery options")
+    board.add("2|Label|32|88|416|24|0|0|Select a delivery window for this order.")
+    board.add("3|Button|32|136|416|36|0|0|Standard delivery||1|2")
+    board.add("4|Button|32|192|416|36|2|0|Priority delivery||1|2|~vPriority")
+    board.add("5|Rule|32|254|416|2|0|0|Divider||0|2")
+    board.add("6|Label|32|274|416|24|0|0|Your saved choice")
+    board.add("7|Button|32|314|416|36|0|0|Deliver on Monday||1|2|=1")
+    window = ui.Window("PythRust  /  Layout", 480, 400)
+    window.show()
+    while True:
+        ui.background(window.width, window.height)
+        board.fit_window(window.width, window.height)
+        board.draw(0, 0)
+        event = window.event(-1)
+        if event == "close" or event == "Escape":
+            break
+        action = board.update(event)
+        if action != "":
+            print(action)
+    window.close()
+
+
+main()

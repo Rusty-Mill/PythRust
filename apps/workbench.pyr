@@ -2,12 +2,13 @@
 # Only this bundled program has the editor host. Source is data until Run.
 import sys
 import ui
+import designer
 import _studio
 
 
 class Services:
     def __init__(self):
-        self.pages: ui.Tabs = ui.Tabs(["Editor", "Mill Board", "Inbox", "Waiting on you", "Portfolio"], 132)
+        self.pages: ui.Tabs = ui.Tabs(["Editor", "Mill Board", "Inbox", "Waiting on you", "Portfolio", "Design"], 132)
         self.queries: ui.Tabs = ui.Tabs(["Projects", "Repositories", "Duplicates", "Consolidation", "Activity"], 132)
         self.keys = ["board", "inbox", "waiting", "projects", "repositories", "duplicates", "consolidation", "activity"]
         self.views: list[ui.RecordView] = []
@@ -107,6 +108,7 @@ class Workbench:
     def __init__(self, path: str):
         self.window: ui.Window = ui.Window("PythRust  /  Workbench", 1120, 720)
         self.services: Services = Services()
+        self.design: designer.Designer = designer.Designer()
         self.path: ui.TextBox = ui.TextBox(path, False)
         self.editor: ui.Editor = ui.Editor("SOURCE", "")
         self.markdown = False
@@ -156,6 +158,7 @@ class Workbench:
             ui.Item("mux.detach", "Detach terminal and keep shell", "", 0),
             ui.Item("find", "Find in terminal history", "F3", 0),
             ui.Item("0", "Show editor", "", 0),
+            ui.Item("5", "Design a native layout", "", 0),
             ui.Item("1", "Show Mill Board", "", 0),
             ui.Item("2", "Show Inbox", "", 0),
             ui.Item("3", "Show Waiting on you", "", 0),
@@ -227,7 +230,9 @@ class Workbench:
         self.services.cancel()
         self.services.pages.selected = 0
         self.focus_on(1)
-        if action in ["0", "1", "2", "3", "4"]:
+        if action == "5":
+            self.enter_design()
+        elif action in ["0", "1", "2", "3", "4"]:
             self.services.pages.selected = int(action)
             if action != "0":
                 self.services.start()
@@ -527,6 +532,7 @@ class Workbench:
             self.exists = _studio.request("exists", "") == "yes"
             self.current = self.path.text
             self.editor = ui.Editor("SOURCE", source)
+            self.design = designer.Designer()
             self.markdown = self.current.endswith(".md")
             self.preview = ui.MarkdownView()
             self.tabs.labels[0] = "Output"
@@ -625,10 +631,110 @@ class Workbench:
             self.output.set(str(error))
             self.running = ""
 
+    def enter_design(self):
+        self.services.cancel()
+        self.services.pages.selected = 5
+        source = self.editor.buffer.text
+        if not self.design.enabled or self.design.source != source:
+            self.design = designer.Designer()
+            self.design.open(source, self.current.endswith(".pyr"))
+        self.poll_libraries()
+
+    def poll_libraries(self):
+        if self.services.pages.selected != 5 or not self.design.enabled or self.running != "":
+            return
+        prior = self.design.watch_request
+        self.design.collect_libraries()
+        names = self.design.watch_request
+        if names != "" or prior != "":
+            try:
+                self.design.library_status(_studio.request("library.poll", names))
+            except OSError as error:
+                self.design.notice = str(error)
+
+    def design_event(self, event):
+        if self.window.width < 936 or self.window.height < 672:
+            return
+        action = self.design.update(event)
+        if action == "png.file":
+            try:
+                self.design.png_file(_studio.request("png.path", self.design.png_name.text.strip()))
+            except OSError as error:
+                self.design.png_error = str(error)
+                self.design.png_name.focused = True
+                self.design.png_name.update("Ctrl+A")
+            return
+        if action == "library.confirm":
+            try:
+                _studio.request("library.confirm", self.design.refresh_file)
+            except OSError as error:
+                self.design.layer_mode = ""
+                self.design.refresh_result = ""
+                self.design.notice = str(error)
+                self.poll_libraries()
+                return
+            self.design.refresh_event("Enter")
+            self.poll_libraries()
+        if action == "library.refresh":
+            try:
+                self.design.review_refresh(_studio.request("library.review", self.design.refresh_file))
+            except OSError as error:
+                self.design.notice = str(error)
+            return
+        if action == "library.read":
+            try:
+                self.design.load_library(_studio.request("library.read", self.design.library_path.text.strip()))
+            except OSError as error:
+                self.design.notice = str(error)
+            return
+        if action == "new":
+            if self.dirty() or self.running != "":
+                self.design.notice = "Save your edits and finish the active command first."
+                return
+            try:
+                self.path = ui.TextBox(_studio.request("layout_path", ""), False)
+                self.load()
+                self.enter_design()
+            except OSError as error:
+                self.design.notice = str(error)
+            return
+        if not self.design.enabled:
+            return
+        if action in ["code", "save"]:
+            self.design.source = self.design.flow.source()
+        if self.design.source != self.editor.buffer.text:
+            if len(self.design.source) > 1048576:
+                self.design.travel(False)
+                self.design.future = []
+                self.design.notice = "This edit exceeds the editor size limit. Split the design before adding more."
+                return
+            self.editor.buffer.select(0, False)
+            self.editor.buffer.select(len(self.editor.buffer.text), True)
+            self.editor.buffer.replace(self.design.source)
+            self.editor.buffer.select(0, False)
+        if action == "code":
+            if self.design.preview:
+                self.design.toggle()
+            self.services.pages.selected = 0
+            self.focus_on(1)
+        elif action == "save":
+            self.command("save")
+            self.design.notice = self.status + "   /   " + self.current
+
     def tracking(self):
         return self.connected and self.show_term and self.order.current == 3 and self.terminal.mouse_mode > 0 and self.services.pages.selected == 0 and not self.palette.opened and not self.picker.opened and not self.search.opened and not self.finding and self.pending == "" and self.window.width >= 740 and self.window.height >= 440
 
     def update(self, event):
+        if self.services.pages.selected != 5 and event.startswith("down ") and event.endswith(" ctrl"):
+            event = event[:-5]
+        if self.services.pages.selected == 5 and self.design.canvas_open and self.pending == "" and event != "close":
+            if not event.startswith("move "):
+                self.design_event(event)
+            return
+        if self.services.pages.selected == 5 and (event.startswith("WheelUp ") or event.startswith("WheelDown ")):
+            event = event.split(" ")[0]
+        if self.services.pages.selected == 5 and event.startswith("right:down "):
+            event = "pick " + event[11:]
         if event.startswith("move ") or event.startswith("WheelUp ") or event.startswith("WheelDown ") or event.startswith("right:") or event.startswith("middle:"):
             if self.tracking():
                 parts = event.split(" ")
@@ -673,6 +779,9 @@ class Workbench:
                 self.pending = ""
                 self.status = "Canceled"
                 self.output.set("Edits kept.")
+            return
+        if self.services.pages.selected == 5 and (self.design.markup_open or self.design.colors_open or self.design.type_open or self.design.copy_open or self.design.boards_open or self.design.layer_mode != ""):
+            self.design_event(event)
             return
         if self.search.opened:
             self.search.update(self.editor.buffer, event)
@@ -726,23 +835,36 @@ class Workbench:
                 self.services.pages.selected = 0
                 self.command("quit")
             return
+        if self.services.pages.selected == 5 and event == "Escape" and (self.design.field >= 0 or self.design.gesture != "" or self.design.preview):
+            if self.design.preview:
+                self.design.toggle()
+            else:
+                self.design_event(event)
+            return
         target = self.services.pages.update(event)
         if event == "Ctrl+Q" or (event == "Escape" and self.services.pages.selected != 0):
             target = 0
         if event == "Ctrl+PageDown":
-            target = (self.services.pages.selected + 1) % 5
+            target = (self.services.pages.selected + 1) % 6
         elif event == "Ctrl+PageUp":
-            target = (self.services.pages.selected + 4) % 5
+            target = (self.services.pages.selected + 5) % 6
         if target >= 0:
+            self.design.finish(True)
+            self.design.field = -1
             self.services.pages.selected = target
             self.focus_on(1)
             self.editor.update("blur")
-            if target == 0:
+            if target == 5:
+                self.enter_design()
+            elif target == 0:
                 self.services.cancel()
                 if event == "Ctrl+Q":
                     self.command("quit")
             else:
                 self.services.start()
+            return
+        if self.services.pages.selected == 5:
+            self.design_event(event)
             return
         if self.services.pages.selected != 0:
             self.services.update(event)
@@ -864,10 +986,16 @@ class Workbench:
             return
         ui.panel(0, 0, w, 68, 1780523)
         ui.caption(22, 15, 142, 25, 12646296, "PythRust")
-        if w > 994:
+        if w > 994 and self.services.pages.selected != 5:
             ui.caption(154, 22, 152, 15, 14478562, "Workbench")
         self.services.pages.place(0, 68, w)
         self.services.pages.draw("F2   Commands")
+        if self.services.pages.selected == 5:
+            name = self.current
+            if self.dirty():
+                name = "* " + name
+            self.design.draw(w, h, name)
+            return
         if self.services.pages.selected != 0:
             self.services.draw(w, h)
             return
@@ -982,20 +1110,32 @@ class Workbench:
 
 def main():
     path = "untitled.pyr"
-    if len(sys.argv) > 1:
+    design = len(sys.argv) > 1 and sys.argv[1] == "--design"
+    if design:
+        if len(sys.argv) > 2:
+            path = sys.argv[2]
+        else:
+            path = _studio.request("layout_path", "")
+    elif len(sys.argv) > 1:
         path = sys.argv[1]
     app = Workbench(path)
+    if design:
+        app.enter_design()
     app.window.show()
     while not app.finished:
         app.draw()
         timeout = -1
+        if app.services.pages.selected == 5 and app.design.watch_request != "":
+            timeout = 2000
         if app.running != "":
             timeout = 120
         if app.connected or app.services.busy:
             timeout = 40
-        app.window.track_pointer = app.tracking()
-        app.window.track_motion = app.window.track_pointer and app.terminal.mouse_mode == 1003
+        app.window.track_pointer = app.tracking() or app.services.pages.selected == 5 and not app.design.preview
+        app.window.track_motion = app.tracking() and app.terminal.mouse_mode == 1003
         app.update(app.window.event(timeout))
+        if not app.finished and app.services.pages.selected == 5:
+            app.poll_libraries()
         if app.services.busy:
             app.services.poll()
         if app.connected:

@@ -1,0 +1,472 @@
+# Inert HTML fragments. Never render a pasted document or resolve a URL.
+import ui
+
+
+def escape(text):
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;").replace("'", "&#39;")
+
+
+def plain(text):
+    return text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"').replace("&#39;", "'").replace("&nbsp;", " ").replace("&amp;", "&")
+
+
+def whole(value):
+    if value == "" or len(value) > 7:
+        raise ValueError("Expected a whole number")
+    for char in value:
+        if char not in "0123456789":
+            raise ValueError("Use non-negative pixel values")
+    return int(value)
+
+
+def field(attrs: dict[str, str], key: str, fallback: str):
+    if key in attrs:
+        return attrs[key]
+    return fallback
+
+
+def pixels(styles: dict[str, str], key: str, fallback: int):
+    if key not in styles:
+        return fallback
+    value = styles[key]
+    if value.endswith("px"):
+        value = value[:-2]
+    return whole(value)
+
+
+def attributes(raw):
+    attrs: dict[str, str] = {}
+    tail = raw.strip()
+    while tail != "":
+        n = 0
+        while n < len(tail) and tail[n] not in " \t\n\r=":
+            n += 1
+        name = tail[:n].lower()
+        if name not in ["style", "type", "value", "checked", "placeholder", "aria-label", "data-id", "data-pins", "data-stack", "data-columns", "data-span", "data-widths", "data-fit-caption", "data-fit-width", "data-heights", "data-justify", "data-hug", "data-kind", "data-lines", "data-parent", "data-tone", "data-value", "data-caption", "data-board", "data-colors", "id", "class", "max", "min", "role", "data-name", "data-hidden", "data-locked"]:
+            raise ValueError("Unsupported attribute: " + name[:32])
+        if name in attrs:
+            raise ValueError("Duplicate attribute")
+        tail = tail[n:].strip()
+        value = ""
+        if tail.startswith("="):
+            tail = tail[1:].strip()
+            if len(tail) < 2 or tail[0] not in "'\"":
+                raise ValueError("Quote each HTML attribute")
+            end = tail[1:].find(tail[0])
+            if end < 0:
+                raise ValueError("Unclosed attribute")
+            value = plain(tail[1:end + 1])
+            tail = tail[end + 2:].strip()
+        elif name != "checked":
+            raise ValueError("Missing attribute value")
+        attrs[name] = value
+    return attrs
+
+
+def styles_for(attrs: dict[str, str]):
+    styles: dict[str, str] = {}
+    style = field(attrs, "style", "").lower()
+    for declaration in style.split(";"):
+        if declaration.strip() != "":
+            pair = declaration.split(":")
+            if len(pair) != 2 or "(" in declaration or "@" in declaration:
+                raise ValueError("Only static CSS declarations are supported")
+            name = pair[0].strip()
+            if name not in ["position", "left", "top", "width", "height", "background", "background-color", "color", "font-size", "font-family", "font-weight", "text-align", "font-style", "padding", "gap", "display", "box-sizing", "margin", "border", "accent-color", "overflow", "line-height", "white-space", "overflow-wrap", "border-radius"]:
+                raise ValueError("Unsupported style: " + name[:32])
+            styles[name] = pair[1].strip()
+    return styles
+
+
+def markup(board: ui.Artboard):
+    label = ""
+    if board.name != "":
+        label = ' data-name="' + escape(board.name) + '"'
+    if board.tokens.line("board") != "":
+        label += ' data-colors="' + escape(board.tokens.encode()) + '"'
+    result = '<section data-board="1"' + label + ' style="position:relative;width:' + str(board.width) + 'px;height:' + str(board.height) + 'px;font-family:sans-serif;background:' + ui.rgb_hex(board.tokens.paper()) + ';color:' + ui.rgb_hex(board.tokens.ink(0)) + '">\n'
+    tags = ["h2", "span", "input", "button", "input", "input", "progress", "div", "hr"]
+    colors: list[str] = []
+    fills: list[str] = []
+    for slot in range(len(board.tokens.names)):
+        colors.append(ui.rgb_hex(board.tokens.ink(slot)))
+        fills.append(ui.rgb_hex(board.tokens.fill(slot)))
+    for i in range(len(board.layers)):
+        node: ui.Layer = board.layers[i]
+        tag = ""
+        for j in range(len(board.kinds)):
+            if board.kinds[j] == node.kind:
+                tag = tags[j]
+        text = escape(node.title).replace("\n", "&#10;")
+        attrs = ' data-id="' + str(node.key) + '" data-tone="' + str(node.tone) + '" data-value="' + str(node.value) + '"'
+        if node.name != "":
+            attrs += ' data-name="' + escape(node.name) + '"'
+        if node.hidden:
+            attrs += ' data-hidden="1"'
+        if node.locked:
+            attrs += ' data-locked="1"'
+        if node.axis > 0:
+            attrs += f' data-stack="{node.axis},{node.gap},{node.inset},{node.cross}"'
+            if node.hug_height:
+                attrs += ' data-hug="height"'
+            if node.justify > 0:
+                attrs += ' data-justify="' + str(node.justify) + '"'
+            if node.axis == 4 and node.grid_columns > 0:
+                attrs += ' data-columns="' + str(node.grid_columns) + '"'
+        if node.hug_width:
+            if node.kind == "Panel":
+                attrs += ' data-fit-width="1"'
+            else:
+                attrs += ' data-fit-caption="1"'
+        if node.height_share > 0:
+            attrs += f' data-heights="{node.height_share},{node.min_height},{node.max_height}"'
+        if node.share > 0:
+            attrs += f' data-widths="{node.share},{node.min_width},{node.max_width}"'
+        if node.column_span != 1 or node.row_span != 1:
+            attrs += f' data-span="{node.column_span},{node.row_span}"'
+        if node.pins > 0:
+            attrs += ' data-pins="' + str(node.pins) + '"'
+        if node.parent >= 0:
+            attrs += ' data-parent="' + str(node.parent) + '"'
+        css_height = str(node.height) + "px"
+        if node.auto_height:
+            css_height = "auto"
+        css = f"position:absolute;left:{node.x}px;top:{node.y}px;width:{node.width}px;height:{css_height};margin:0;box-sizing:border-box"
+        if node.kind in ["Heading", "Label"]:
+            attrs += ' data-kind="' + node.kind + '"'
+            families = ["sans-serif", "monospace"]
+            weights = ["400", "700"]
+            slants = ["normal", "italic"]
+            aligns = ["left", "center", "right"]
+            css += ";font-size:" + str(node.font_size) + "px;font-family:" + families[node.face % 2]
+            css += ";font-weight:" + weights[node.face // 2 % 2] + ";font-style:" + slants[node.face // 4]
+            attrs += ' data-lines="' + str(node.line_count) + '"'
+            css += ";text-align:" + aligns[node.align] + ";line-height:" + str(node.line_height()) + "px;overflow:hidden"
+            if node.line_count > 1 or node.auto_height:
+                css += ";white-space:pre-line;overflow-wrap:anywhere"
+            else:
+                css += ";white-space:nowrap"
+        if not board.available(i, False):
+            css += ";display:none"
+        suffix = ">" + text + "</" + tag + ">"
+        if node.kind == "Panel" or node.kind == "Rule":
+            css += ";border:0;background:" + colors[node.tone]
+            if node.kind == "Panel":
+                css += ";background:" + fills[node.tone]
+            attrs += ' aria-label="' + text + '"'
+            suffix = "></div>"
+            if node.kind == "Rule":
+                suffix = ">"
+        elif node.kind == "Input":
+            css += ";color:" + colors[0] + ";background:" + ui.rgb_hex(board.tokens.paper())
+            attrs += ' type="text" value="' + text + '"'
+            suffix = ">"
+        elif node.kind == "Checkbox":
+            css += ";accent-color:" + colors[max(1, node.tone)]
+            tag = "label"
+            checked = ""
+            if node.value > 0:
+                checked = " checked"
+            suffix = '><input type="checkbox"' + checked + '>' + text + '</label>'
+        elif node.kind == "Slider" or node.kind == "Progress":
+            css += ";accent-color:" + colors[max(1, node.tone)]
+            attrs += ' max="100" value="' + str(node.value) + '" aria-label="' + text + '"'
+            if node.kind == "Slider":
+                attrs += ' type="range"'
+                suffix = ">"
+        elif node.kind == "Button":
+            css += ";border:0;background:" + colors[node.tone] + ";color:" + ui.rgb_hex(ui.contrast_ink(board.tokens.ink(node.tone)))
+            attrs += ' type="button"'
+        else:
+            css += ";color:" + colors[node.tone]
+        result += "  <" + tag + attrs + ' style="' + css + '"' + suffix + "\n"
+    return result + "</section>"
+
+
+def hex_slot(tokens: ui.ColorTokens, paint: str, panel: bool):
+    code = paint
+    if len(code) == 4:
+        code = "#" + paint[1] + paint[1] + paint[2] + paint[2] + paint[3] + paint[3]
+    value = ui.rgb_value(code)
+    for slot in range(len(tokens.names)):
+        if panel and tokens.fill(slot) == value or not panel and tokens.ink(slot) == value:
+            return slot
+    label = "RGB " + ui.rgb_hex(value)[1:]
+    taken: list[str] = []
+    for entry in tokens.names:
+        taken.append(entry.lower())
+    while label.lower() in taken:
+        label += "_"
+    target = len(tokens.names)
+    tokens.define(target, label, code, code, code, code)
+    return target
+
+
+def parse(source: str) -> ui.Artboard:
+    # The entire draft must validate before it can replace an editor state.
+    if len(source) > 65536:
+        raise ValueError("Paste at most 64 KiB of markup")
+    board: ui.Artboard = ui.Artboard()
+    stack: list[str] = []
+    parents = [-1]
+    origins_x = [0]
+    origins_y = [0]
+    widths = [480]
+    offsets = [16]
+    gaps = [12]
+    padding = [16]
+    leaf = ""
+    closed = False
+    next_id = 1
+    count = 0
+    pieces = source.strip().split("<")
+    if pieces[0].strip() != "" or len(pieces) < 2 or len(pieces) > 200:
+        raise ValueError("Paste an HTML fragment with up to 64 controls")
+    skip = False
+    for part_index in range(1, len(pieces)):
+        if skip:
+            skip = False
+            continue
+        part = pieces[part_index]
+        end = part.find(">")
+        if end < 1 or end > 2048 or closed:
+            raise ValueError("Invalid HTML fragment")
+        raw = part[:end].strip()
+        body = part[end + 1:]
+        if raw.startswith("/"):
+            name = raw[1:].strip().lower()
+            if body.strip() != "":
+                raise ValueError("Put plain text in a label or heading")
+            if leaf != "":
+                if name != leaf:
+                    raise ValueError("Mismatched closing tag")
+                leaf = ""
+            else:
+                if len(stack) == 0 or stack.pop() != name:
+                    raise ValueError("Mismatched panel")
+                if parents.pop() < 0:
+                    closed = True
+                origins_x.pop()
+                origins_y.pop()
+                widths.pop()
+                offsets.pop()
+                gaps.pop()
+                padding.pop()
+            continue
+        if leaf != "":
+            raise ValueError("Nested controls need a panel")
+        if raw.endswith("/"):
+            raw = raw[:-1].strip()
+        raw = raw.replace("\n", " ").replace("\t", " ").replace("\r", " ")
+        tag = raw.split(" ")[0].lower()
+        if tag not in ["section", "div", "main", "form", "article", "h1", "h2", "h3", "span", "p", "label", "button", "input", "progress", "hr"]:
+            raise ValueError("Unsupported HTML element: " + tag[:24])
+        attrs = attributes(raw[len(tag):])
+        style = styles_for(attrs)
+        if "data-board" in attrs:
+            if tag != "section" or count != 0 or len(stack) != 0 or body.strip() != "":
+                raise ValueError("Invalid artboard wrapper")
+            if "data-colors" in attrs:
+                board.colors(attrs["data-colors"])
+            board.name = field(attrs, "data-name", "")
+            if len(board.name) > 64 or "\r" in board.name or "\n" in board.name or "\t" in board.name:
+                raise ValueError("Invalid artboard name")
+            board.size(str(pixels(style, "width", 480)) + "x" + str(pixels(style, "height", 400)))
+            stack.append(tag)
+            parents.append(-1)
+            origins_x.append(0)
+            origins_y.append(0)
+            widths.append(board.width)
+            offsets.append(16)
+            gaps.append(12)
+            padding.append(16)
+            continue
+        count += 1
+        key = whole(field(attrs, "data-id", str(next_id)))
+        next_id = max(next_id, key + 1)
+        parent = parents[-1]
+        if "data-parent" in attrs:
+            parent = whole(attrs["data-parent"])
+        x = origins_x[-1] + pixels(style, "left", padding[-1])
+        y = origins_y[-1] + pixels(style, "top", offsets[-1])
+        width = pixels(style, "width", widths[-1] - padding[-1] * 2)
+        text = plain(body.strip())
+        if "data-id" in attrs:
+            text = plain(body)
+        kind = "Label"
+        height = 24
+        value = whole(field(attrs, "data-value", "0"))
+        tone = whole(field(attrs, "data-tone", "0"))
+        if tag == "label" and part_index + 1 < len(pieces) and pieces[part_index + 1].startswith("input "):
+            nested = pieces[part_index + 1]
+            stop = nested.find(">")
+            if stop < 0 or stop > 2048 or body.strip() != "":
+                raise ValueError("Invalid checkbox label")
+            props = attributes(nested[6:stop])
+            if field(props, "type", "") != "checkbox":
+                raise ValueError("Only checkbox inputs may be nested in labels")
+            kind = "Checkbox"
+            value = 0
+            if "checked" in props:
+                value = 1
+            text = plain(nested[stop + 1:])
+            skip = True
+        elif tag in ["h1", "h2", "h3"] or tag in ["p", "label", "span"] and pixels(style, "font-size", 16) >= 22:
+            kind = "Heading"
+            height = 36
+        elif tag == "button":
+            kind = "Button"
+            height = 36
+        elif tag == "input" or tag == "progress":
+            field_type = field(attrs, "type", "text")
+            if tag == "progress" or field_type == "range":
+                kind = "Slider"
+                if tag == "progress":
+                    kind = "Progress"
+                    height = 8
+                value = whole(field(attrs, "value", "0"))
+                text = field(attrs, "aria-label", kind)
+            elif field_type == "checkbox":
+                kind = "Checkbox"
+                text = field(attrs, "aria-label", "Checkbox")
+                value = 0
+                if "checked" in attrs:
+                    value = 1
+            elif field_type in ["email", "text", "search"]:
+                kind = "Input"
+                height = 36
+                text = field(attrs, "value", field(attrs, "placeholder", ""))
+            else:
+                raise ValueError("Unsupported input type")
+        elif tag == "hr":
+            kind = "Rule"
+            height = pixels(style, "height", 2)
+            text = field(attrs, "aria-label", "Rule")
+        elif tag in ["section", "div", "main", "form", "article"]:
+            kind = "Panel"
+            height = pixels(style, "height", board.height - y - 16)
+            text = field(attrs, "aria-label", "Panel")
+            if body.strip() != "":
+                raise ValueError("Wrap panel text in a span")
+        if "data-tone" not in attrs:
+            paint = field(style, "background-color", field(style, "background", field(style, "color", "")))
+            if kind in ["Heading", "Label"]:
+                paint = field(style, "color", paint)
+            if kind in ["Checkbox", "Progress", "Slider", "Input"]:
+                paint = field(style, "accent-color", "")
+            if paint.startswith("#"):
+                tone = hex_slot(board.tokens, paint, kind == "Panel")
+            elif paint in ["teal", "green"]:
+                tone = 1
+            elif paint == "blue":
+                tone = 2
+            elif paint == "orange":
+                tone = 3
+        if kind in ["Heading", "Label"]:
+            raw_text = body.strip()
+            if "data-id" in attrs:
+                raw_text = body
+            text = plain(raw_text.replace("&#10;", "\n"))
+        if len(text) > 1024 or (len(text) > 100 or "\n" in text) and kind not in ["Label", "Heading"] or "\r" in text:
+            raise ValueError("Use up to 1024 characters for text layers or 100 for controls")
+        node: ui.Layer = ui.Layer(key, kind, x, y, width, height, tone, value, text)
+        if kind in ["Heading", "Label"]:
+            node.kind = field(attrs, "data-kind", kind)
+            base_size = 16
+            if node.kind == "Heading":
+                base_size = 26
+            face = 0
+            if "monospace" in field(style, "font-family", ""):
+                face += 1
+            if field(style, "font-weight", "") in ["bold", "600", "700", "800", "900"]:
+                face += 2
+            if field(style, "font-style", "") in ["italic", "oblique"]:
+                face += 4
+            align = 0
+            if field(style, "text-align", "") == "center":
+                align = 1
+            if field(style, "text-align", "") in ["right", "end"]:
+                align = 2
+            node.typography(pixels(style, "font-size", base_size), face, align)
+            extra = max(0, pixels(style, "line-height", node.height) - node.height)
+            lines = 1
+            if "data-lines" in attrs:
+                lines = whole(attrs["data-lines"])
+            elif field(style, "white-space", "normal") != "nowrap":
+                lines = len(ui.wrap_text(text, width, node.font_size, node.face))
+                if "height" in style and style["height"] != "auto":
+                    lines = max(1, pixels(style, "height", node.height) // (node.height + extra))
+            node.paragraph(lines, extra)
+            node.auto_height = field(style, "height", "") == "auto"
+            height = node.height
+        node.parent = parent
+        node.name = field(attrs, "data-name", "")
+        node.hidden = field(attrs, "data-hidden", "0") == "1"
+        node.locked = field(attrs, "data-locked", "0") == "1"
+        node.pins = whole(field(attrs, "data-pins", "0"))
+        if "data-fit-caption" in attrs:
+            if attrs["data-fit-caption"] != "1" or "data-widths" in attrs or node.kind not in ["Heading", "Label", "Button", "Checkbox"]:
+                raise ValueError("Invalid Hug width")
+            node.hug_width = True
+        if "data-heights" in attrs:
+            if node.kind not in ["Panel", "Rule"]:
+                raise ValueError("Only panels and rules can fill height")
+            vertical = ui.stack_bounds(attrs["data-heights"], 2, 1000)
+            node.height_share = vertical[0]
+            node.min_height = vertical[1]
+            node.max_height = vertical[2]
+        if "data-widths" in attrs:
+            sizing = ui.row_sizing(attrs["data-widths"])
+            node.share = sizing[0]
+            node.min_width = sizing[1]
+            node.max_width = sizing[2]
+        if "data-span" in attrs:
+            span = attrs["data-span"].split(",")
+            if len(span) != 2:
+                raise ValueError("Expected column and row spans")
+            node.column_span = whole(span[0])
+            node.row_span = whole(span[1])
+            if node.column_span < 1 or node.row_span < 1 or node.column_span > 12 or node.row_span > 12:
+                raise ValueError("Grid spans must be between 1 and 12")
+        if "data-stack" in attrs:
+            settings = attrs["data-stack"].split(",")
+            if len(settings) != 4 or settings[0] not in ["1", "2", "3", "4"]:
+                raise ValueError("Invalid stack settings")
+            node.axis = whole(settings[0])
+            if "data-justify" in attrs:
+                node.justify = whole(attrs["data-justify"])
+                if node.axis == 4 or node.justify > 5:
+                    raise ValueError("Invalid main axis alignment")
+            if "data-columns" in attrs:
+                node.grid_columns = whole(attrs["data-columns"])
+                if node.axis != 4 or node.grid_columns < 1 or node.grid_columns > 12:
+                    raise ValueError("Invalid grid columns")
+            node.gap = whole(settings[1])
+            node.inset = whole(settings[2])
+            node.cross = whole(settings[3])
+            node.hug_height = field(attrs, "data-hug", "") == "height"
+        if "data-fit-width" in attrs:
+            if attrs["data-fit-width"] != "1" or "data-widths" in attrs or node.kind != "Panel" or node.axis not in [1, 2, 3]:
+                raise ValueError("Invalid stack width")
+            node.hug_width = True
+        board.add(node.row())
+        offsets[-1] = max(offsets[-1], y - origins_y[-1] + height + gaps[-1])
+        if kind == "Panel":
+            stack.append(tag)
+            parents.append(key)
+            origins_x.append(x)
+            origins_y.append(y)
+            widths.append(width)
+            pad = pixels(style, "padding", 16)
+            offsets.append(pad)
+            gaps.append(pixels(style, "gap", 12))
+            padding.append(pad)
+        elif tag != "input" and tag != "hr":
+            leaf = tag
+        elif body.strip() != "":
+            raise ValueError("Unexpected text after input")
+    if len(stack) > 0 or leaf != "":
+        raise ValueError("Close all HTML elements")
+    if not board.reflow(-1, board.width, board.height):
+        raise ValueError("Stack exceeds the panel")
+    return board

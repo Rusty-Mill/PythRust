@@ -1,0 +1,31 @@
+# PythRust Designer 1
+import ui
+
+
+def main():
+    board = ui.Artboard()
+    board.add("9|Panel|24|24|432|218|0|0|Queue||0|2|2|18|16|0|1")
+    board.add("1|Heading|40|40|170|36|0|0|Review queue|9|~26,2,0|?")
+    board.add("2|Panel|40|94|400|132|0|0|Review tools|9|0|0|3|12|0|0|1|?")
+    board.add("3|Panel|40|94|180|60|1|0|Navigation|2|0|0|1|8|12|1|1|?")
+    board.add("4|Button|52|106|88|36|0|0|Previous|3|?")
+    board.add("5|Button|148|106|60|36|0|0|Next|3|?")
+    board.add("6|Panel|40|166|240|60|2|0|Decision|2|0|0|1|8|12|1|1|?")
+    board.add("7|Button|52|178|121|36|0|0|Request edits|6|?")
+    board.add("8|Button|181|178|87|36|1|0|Approve|6|?")
+    window = ui.Window("PythRust  /  Layout", 480, 400)
+    window.show()
+    while True:
+        ui.background(window.width, window.height)
+        board.fit_window(window.width, window.height)
+        board.draw(0, 0)
+        event = window.event(-1)
+        if event == "close" or event == "Escape":
+            break
+        action = board.update(event)
+        if action != "":
+            print(action)
+    window.close()
+
+
+main()

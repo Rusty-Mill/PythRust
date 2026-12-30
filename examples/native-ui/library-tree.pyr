@@ -1,0 +1,31 @@
+# PythRust Designer 2
+import ui
+
+
+def main():
+    flow = ui.Storyboard()
+    flow.add("1|Panel|24|24|432|240|1|0|Notification card||1|2|~l1,linked-cards.pyr")
+    flow.add("2|Label|48|44|320|24|1|0|UPDATES|1|2|2|~l2,linked-cards.pyr")
+    flow.add("3|Heading|48|80|376|36|0|0|Maya's digest|1|3|2|=1|~l3,linked-cards.pyr")
+    flow.add("7|Rule|32|304|416|2|0|0|Divider")
+    flow.add("8|Label|32|328|416|24|0|0|Workspace settings")
+    flow.append_page(False)
+    flow.add("9|Heading|48|80|376|36|0|0|Weekly briefing||3|2|~l3,linked-cards.pyr")
+    flow.select(0)
+    window = ui.Window("PythRust  /  Prototype", 480, 436)
+    window.show()
+    while True:
+        ui.background(window.width, window.height)
+        page: ui.Artboard = flow.current()
+        page.fit_window(window.width, window.height - 36)
+        flow.draw(0, 0)
+        event = window.event(-1)
+        if event == "close" or event == "Escape":
+            break
+        action = flow.update(event)
+        if action != "":
+            print(action)
+    window.close()
+
+
+main()

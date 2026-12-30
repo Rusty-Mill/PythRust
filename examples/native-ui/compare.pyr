@@ -1,0 +1,66 @@
+import ui
+
+
+def main():
+    window = ui.Window("Layout comparison", 528, 464)
+    window.show()
+    board = ui.Artboard()
+    board.height = 248
+    board.add("1|Panel|16|16|448|216|1|0|Card")
+    board.add("2|Label|40|36|390|24|1|0|WEEKLY BRIEF")
+    board.add("3|Heading|40|78|400|36|0|0|Friday at noon")
+    board.add("4|Button|40|160|152|36|1|0|Subscribe")
+    board.snapshot()
+    button: ui.Layer = board.layers[3]
+    button.x = 288
+    actions = ui.Actions(24, 338, 112, [
+        ui.Button("Overlay", "overlay"),
+        ui.Button("Split", "split"),
+        ui.Button("Difference", "diff"),
+        ui.Button("Move", "move"),
+    ])
+    mode = 3
+    actions.buttons.focus = 2
+    modes = ["overlay", "split", "diff"]
+    amount = 50
+    status = "Ctrl+S saves the view. Ctrl+O opens it as a reference."
+    while True:
+        ui.background(window.width, window.height)
+        count = board.draw_comparison(24, 68, 100, mode, amount)
+        ui.heading(24, 18, 480, str(count) + " pixels changed")
+        actions.draw(modes[mode - 1])
+        ui.label(24, 386, 480, f"Left / Right   Reference {amount}%       Tab / Enter   Choose       Esc   Exit")
+        ui.caption(24, 424, 480, 14, ui.theme.subtle, status)
+        event = window.event(-1)
+        if event in ["Ctrl+S", "Ctrl+O"]:
+            try:
+                if event == "Ctrl+S":
+                    board.export_png("comparison.png", mode, amount)
+                    status = "Saved comparison.png in the current folder."
+                else:
+                    size = board.load_snapshot("comparison.png")
+                    status = "Opened comparison.png   /   " + size
+            except OSError as error:
+                status = str(error)
+        if event in ["Escape", "close"]:
+            break
+        command = ""
+        if event not in ["Left", "Right"]:
+            command = actions.update(event)
+        if command == "move":
+            button.x = 328 - button.x
+        elif command == "overlay":
+            mode = 1
+        elif command == "split":
+            mode = 2
+        elif command == "diff":
+            mode = 3
+        elif event == "Left":
+            amount = max(0, amount - 10)
+        elif event == "Right":
+            amount = min(100, amount + 10)
+    board.clear_snapshot()
+    window.close()
+
+
+main()
