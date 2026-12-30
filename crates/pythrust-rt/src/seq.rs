@@ -1448,13 +1448,13 @@ pub(crate) fn new_seq(desc: &'static [u8], items: Vec<u64>) -> *mut PtSeq {
     allocate(desc, items, 0, 0)
 }
 
-/// A new sequence of type `desc` (not a dict or set) holding `items`,
-/// whose references it takes, gathered straight into a freed sequence's
-/// buffer when this thread kept one.
-pub(crate) fn collected(desc: &'static [u8], items: impl Iterator<Item = u64>) -> *mut PtSeq {
+/// A new sequence of type `desc` (not a dict or set) whose slots `fill`
+/// pushes, with the references they take, straight into a freed
+/// sequence's buffer when this thread kept one.
+pub(crate) fn gathered(desc: &'static [u8], fill: impl FnOnce(&mut Vec<u64>)) -> *mut PtSeq {
     let made = allocate(desc, Vec::new(), 0, 0);
     // SAFETY: `made` was just made and is this call's alone.
-    unsafe { seq(made as u64) }.items.borrow_mut().extend(items);
+    fill(&mut unsafe { seq(made as u64) }.items.borrow_mut());
     made
 }
 

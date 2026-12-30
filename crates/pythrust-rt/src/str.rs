@@ -587,18 +587,21 @@ pub unsafe extern "C" fn pt_str_split(
             crate::os::site(head, head_len, tail, tail_len),
         )
     };
-    let parts = match sep {
-        None => text::split_space(s),
-        Some(sep) => match text::split(s, sep) {
-            Some(parts) => parts,
-            None => {
-                at.raise_text(crate::exc::VALUE_ERROR, text::EMPTY_SEPARATOR.to_string());
-                return std::ptr::null_mut();
+    if sep == Some("") {
+        at.raise_text(crate::exc::VALUE_ERROR, text::EMPTY_SEPARATOR.to_string());
+        return std::ptr::null_mut();
+    }
+    // Each part goes straight into the list, with no list of parts
+    // between.
+    crate::seq::gathered(desc, |items| {
+        let mut keep = |part: &str| items.push(into_ptr(PtStr::copied(part)) as u64);
+        match sep {
+            None => text::each_word(s, &mut keep),
+            Some(sep) => {
+                text::each_part(s, sep, &mut keep);
             }
-        },
-    };
-    let items = parts.into_iter().map(|p| into_ptr(PtStr::copied(p)) as u64);
-    crate::seq::collected(desc, items)
+        }
+    })
 }
 
 /// `s.strip(chars)`, `lstrip` or `rstrip` (`side` 0, 1 or 2): a new
@@ -614,13 +617,21 @@ pub unsafe extern "C" fn pt_str_strip(
     side: u8,
 ) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
-    let (s, chars) = unsafe { (borrow(s).text(), text_or_none(chars)) };
+    let (text, chars) = unsafe { (borrow(s).text(), text_or_none(chars)) };
     let side = match side {
         1 => text::Side::Left,
         2 => text::Side::Right,
         _ => text::Side::Both,
     };
-    into_ptr(PtStr::copied(text::strip(s, chars, side)))
+    let kept = text::strip(text, chars, side);
+    // Nothing stripped: the result is the string itself, as `replace`
+    // gives when it replaces nothing; a string never changes.
+    if kept.len() == text.len() {
+        // SAFETY: `s` is live; the result is one more reference to it.
+        unsafe { pt_str_inc(s) };
+        return s.cast_mut();
+    }
+    into_ptr(PtStr::copied(kept))
 }
 
 /// `s.replace(old, new)`: a new string.
@@ -1346,6 +1357,26 @@ mod tests {
         }
         assert!(one_char(0x80).is_none());
         assert!(one_char(0).is_some());
+    }
+
+    #[test]
+    fn a_strip_that_strips_nothing_gives_the_string_itself() {
+        let s = into_ptr(PtStr::new("no edges".into()));
+        let padded = into_ptr(PtStr::new("  padded ".into()));
+        // SAFETY: the strings are live and ours; a null `chars` is none.
+        unsafe {
+            for side in [0, 1, 2] {
+                let same = pt_str_strip(s, std::ptr::null(), side);
+                assert_eq!(same, s);
+                pt_str_dec(same);
+            }
+            let cut = pt_str_strip(padded, std::ptr::null(), 0);
+            assert_ne!(cut, padded);
+            assert_eq!(borrow(cut).text(), "padded");
+            pt_str_dec(cut);
+            pt_str_dec(padded);
+            pt_str_dec(s);
+        }
     }
 
     #[test]

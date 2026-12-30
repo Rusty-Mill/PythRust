@@ -62,12 +62,19 @@ fn is_space_byte(b: u8) -> bool {
 
 /// `s.split()`: the runs of non-space, with no empty parts.
 pub fn split_space(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    each_word(s, &mut |part| parts.push(part));
+    parts
+}
+
+/// Gives `each` every part of `s.split()`, in order: [`split_space`]
+/// without the list of them.
+pub fn each_word<'s>(s: &'s str, each: &mut dyn FnMut(&'s str)) {
     if !s.is_ascii() {
-        return s.split(is_space).filter(|p| !p.is_empty()).collect();
+        return s.split(is_space).filter(|p| !p.is_empty()).for_each(each);
     }
     // ASCII: a byte is a character, so the runs are found by bytes.
     let bytes = s.as_bytes();
-    let mut parts = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
         if is_space_byte(bytes[at]) {
@@ -78,29 +85,35 @@ pub fn split_space(s: &str) -> Vec<&str> {
         while at < bytes.len() && !is_space_byte(bytes[at]) {
             at += 1;
         }
-        parts.push(&s[start..at]);
+        each(&s[start..at]);
     }
-    parts
 }
 
 /// `s.split(sep)`: every part between two `sep`s, empty ones too;
 /// `None` for an empty `sep`, which CPython refuses with a `ValueError`.
 pub fn split<'s>(s: &'s str, sep: &str) -> Option<Vec<&'s str>> {
+    let mut parts = Vec::new();
+    each_part(s, sep, &mut |part| parts.push(part)).then_some(parts)
+}
+
+/// Gives `each` every part of `s.split(sep)`, in order: [`split`]
+/// without the list of them. False, and no part, for an empty `sep`.
+pub fn each_part<'s>(s: &'s str, sep: &str, each: &mut dyn FnMut(&'s str)) -> bool {
     if sep.is_empty() {
-        return None;
+        return false;
     }
     if !short(sep) {
-        return Some(s.split(sep).collect());
+        s.split(sep).for_each(each);
+        return true;
     }
-    let mut parts = Vec::new();
     let mut kept = 0;
     while let Some(hit) = find_from(s.as_bytes(), sep.as_bytes(), kept) {
         // A whole match starts and ends on character boundaries.
-        parts.push(&s[kept..hit]);
+        each(&s[kept..hit]);
         kept = hit + sep.len();
     }
-    parts.push(&s[kept..]);
-    Some(parts)
+    each(&s[kept..]);
+    true
 }
 
 /// `s.strip(chars)` at `side`: drops the code points in `chars` from
