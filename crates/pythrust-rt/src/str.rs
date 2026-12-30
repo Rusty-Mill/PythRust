@@ -432,7 +432,12 @@ fn short(chars: usize, len: usize, parts: &[&[u8]]) -> Option<*mut PtStr> {
 
 /// A new string holding a copy of `text`.
 pub(crate) fn copied_ptr(text: &str) -> *mut PtStr {
-    let chars = text.chars().count();
+    counted_ptr(text, text.chars().count())
+}
+
+/// [`copied_ptr`] of a `text` known to be `chars` characters long, which
+/// are then not counted: a piece of ASCII text is as many as its bytes.
+fn counted_ptr(text: &str, chars: usize) -> *mut PtStr {
     short(chars, text.len(), &[text.as_bytes()]).unwrap_or_else(|| {
         into_ptr(PtStr {
             rc: crate::sync::Count::new(),
@@ -807,9 +812,9 @@ pub unsafe extern "C" fn pt_str_split(
     tail_len: usize,
 ) -> *mut crate::seq::PtSeq {
     // SAFETY: guaranteed by the caller.
-    let (s, sep, desc, at) = unsafe {
+    let (whole, sep, desc, at) = unsafe {
         (
-            borrow(s).text(),
+            borrow(s),
             text_or_none(sep),
             std::slice::from_raw_parts(desc, len),
             crate::os::site(head, head_len, tail, tail_len),
@@ -821,8 +826,16 @@ pub unsafe extern "C" fn pt_str_split(
     }
     // Each part goes straight into the list, with no list of parts
     // between.
+    let (s, ascii) = (whole.text(), whole.is_ascii());
     crate::seq::gathered(desc, |items| {
-        let mut keep = |part: &str| items.push(copied_ptr(part) as u64);
+        // A part of ASCII text is as many characters as bytes.
+        let mut keep = |part: &str| {
+            let made = match ascii {
+                true => counted_ptr(part, part.len()),
+                false => copied_ptr(part),
+            };
+            items.push(made as u64)
+        };
         match sep {
             None => text::each_word(s, &mut keep),
             Some(sep) => {
@@ -1651,6 +1664,28 @@ fn run_bounds(len: usize, start: Option<i64>, stop: Option<i64>) -> (usize, usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_counted_copy_is_the_copy_that_counts_for_itself() {
+        // Short and long, empty, and not ASCII when the count is given.
+        let long = "x,".repeat(INLINE);
+        for (text, chars) in [
+            ("", 0),
+            ("alpha", 5),
+            (long.as_str(), 2 * INLINE),
+            ("é€", 2),
+        ] {
+            let (counted, copied) = (counted_ptr(text, chars), copied_ptr(text));
+            // SAFETY: both were just made and are freed here.
+            unsafe {
+                assert_eq!(borrow(counted).text(), borrow(copied).text());
+                assert_eq!(borrow(counted).chars, borrow(copied).chars);
+                assert_eq!(borrow(counted).is_ascii(), text.is_ascii());
+                pt_str_dec(counted);
+                pt_str_dec(copied);
+            }
+        }
+    }
 
     fn s(text: &str) -> PtStr {
         PtStr::new(text.into())
