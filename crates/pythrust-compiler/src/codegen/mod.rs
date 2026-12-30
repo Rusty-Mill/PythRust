@@ -34,6 +34,7 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 mod closure;
 mod concat;
 mod constarg;
+mod dictread;
 mod exc;
 mod leaf;
 mod lit;
@@ -1141,6 +1142,10 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
         // The arms of a branch-free conditional go out with its head.
         let merged: std::collections::BTreeSet<BlockId> =
             diamonds.values().flat_map(|d| d.arms()).collect();
+        // A dict read whose key test ends a block is made there, with
+        // one search, and is not made again where it stood.
+        let reads = dictread::reads(func, |b| merged.contains(&b) || diamonds.contains_key(&b));
+        let read_at: std::collections::BTreeSet<BlockId> = reads.values().map(|r| r.ok).collect();
         for (i, block) in func.blocks.iter().enumerate() {
             if merged.contains(&BlockId(i)) {
                 continue;
@@ -1148,11 +1153,27 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             if i > 0 {
                 g.b.switch_to_block(g.blocks[i]);
             }
-            match (diamonds.get(&BlockId(i)), &block.term) {
-                (Some(d), Term::Branch { cond, .. }) => {
+            let rest;
+            let block = match read_at.contains(&BlockId(i)) {
+                true => {
+                    rest = ir::Block {
+                        insts: block.insts.iter().skip(1).cloned().collect(),
+                        term: block.term.clone(),
+                    };
+                    &rest
+                }
+                false => block,
+            };
+            match (
+                diamonds.get(&BlockId(i)),
+                &block.term,
+                reads.get(&BlockId(i)),
+            ) {
+                (Some(d), Term::Branch { cond, .. }, _) => {
                     g.concat_insts(&block.insts)?;
                     g.select_arms(*cond, *d)?;
                 }
+                (_, _, Some(read)) => g.read_head(block, read)?,
                 _ => g.body(block)?,
             }
         }

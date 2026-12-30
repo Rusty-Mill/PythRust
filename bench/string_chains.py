@@ -16,7 +16,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-WRAPS = ['pt_str_new', 'pt_static_str', 'pt_str_concat', 'pt_str_concat3', 'malloc', 'calloc', 'realloc', 'memcpy', 'memmove']
+WRAPS = ['pt_str_new', 'pt_static_str', 'pt_str_concat', 'pt_str_concat3', 'malloc', 'calloc', 'realloc', 'free', 'memcpy', 'memmove']
 
 
 def run(cmd, env=None):
@@ -119,11 +119,12 @@ def main():
                 if wanted:
                     actual=tuple(counts[k] for k in ['concat_objects','fused_calls','concat_copied_bytes'])
                     assert actual == wanted,(name,version,actual,wanted)
-                    # A nonempty result here allocates its text buffer; its
-                    # object is one more allocation unless the thread has a
-                    # freed one to reuse (D302). An empty result has no buffer.
+                    # A nonempty result here fills a text buffer, and has an
+                    # object: each is an allocation unless the thread has a
+                    # freed one of its size to reuse (D302), which the first
+                    # concat never has. An empty result has no buffer.
                     buffers=0 if name == 'empty' else wanted[0]
-                    assert buffers <= counts['concat_allocations'] <= buffers+wanted[0],(name,counts)
+                    assert min(buffers,1) <= counts['concat_allocations'] <= buffers+wanted[0],(name,counts)
                     assert counts['concat_reallocations'] == 0,(name,counts)
                 row['versions'][version]=dict(compile_link=build_times,process_execution=execution,binary_sha256=binary_hash,**counts)
             result['cases'][name]=row

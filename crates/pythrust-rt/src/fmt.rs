@@ -44,7 +44,7 @@ enum Sign {
 }
 
 /// A parsed spec: `[[fill]align][sign][z][#][0][width][grouping][.precision][type]`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Spec {
     fill: Option<char>,
     align: Option<Align>,
@@ -258,6 +258,43 @@ pub fn check(kind: Kind, spec: &str) -> Result<(), String> {
 }
 
 fn parsed(kind: Kind, spec: &str) -> Result<Spec, String> {
+    thread_local! {
+        static SEEN: [std::cell::Cell<Option<(u64, Kind, Spec)>>; SEEN_SPECS] =
+            const { [const { std::cell::Cell::new(None) }; SEEN_SPECS] };
+    }
+    // A program formats with a few specs, many times each: one that is
+    // short enough to be a word is looked up by its text, not read again.
+    let Some(key) = spec_key(spec) else {
+        return checked(kind, spec);
+    };
+    let at = (key ^ key >> 7 ^ key >> 17) as usize % SEEN_SPECS;
+    let seen = SEEN.try_with(|all| all[at].get()).ok().flatten();
+    if let Some((_, _, s)) = seen.filter(|(k, of, _)| *k == key && *of == kind) {
+        return Ok(s);
+    }
+    let s = checked(kind, spec)?;
+    // Without the thread's locals (it is ending), nothing is remembered.
+    let _ = SEEN.try_with(|all| all[at].set(Some((key, kind, s))));
+    Ok(s)
+}
+
+/// How many specs a thread remembers ([`parsed`]).
+const SEEN_SPECS: usize = 8;
+
+/// A spec of at most seven bytes as one word, its length in the eighth:
+/// two specs share a word only when they are the same text.
+fn spec_key(spec: &str) -> Option<u64> {
+    let bytes = spec.as_bytes();
+    let mut word = [0; 8];
+    word.get_mut(..7)?
+        .get_mut(..bytes.len())?
+        .copy_from_slice(bytes);
+    word[7] = bytes.len() as u8;
+    Some(u64::from_le_bytes(word))
+}
+
+/// `spec` read and checked for `kind`.
+fn checked(kind: Kind, spec: &str) -> Result<Spec, String> {
     let s = parse(spec, kind)?;
     validate(kind, &s)?;
     Ok(s)
@@ -387,6 +424,20 @@ struct Number {
 /// then fill and alignment. Every width is counted first, so the result
 /// is written once, into one buffer.
 fn layout(n: &Number, s: &Spec, group_size: usize, out: &mut String) {
+    // Each piece is read as text once: a short one is checked as it is.
+    lay(n.sign, n.prefix, (&n.digits, &n.rest), s, group_size, out);
+}
+
+/// [`layout`] of a number's parts as texts: `digits` and what follows
+/// them. An int's digits come straight from where they were written.
+fn lay(
+    sign: &str,
+    prefix: &str,
+    (digits, tail): (&str, &str),
+    s: &Spec,
+    group_size: usize,
+    out: &mut String,
+) {
     let fill = s.fill.unwrap_or(' ');
     let zero_pad = fill == '0' && s.align == Some(Align::Sign);
     let sep = s.group.filter(|_| s.ty != Some('n'));
@@ -396,9 +447,9 @@ fn layout(n: &Number, s: &Spec, group_size: usize, out: &mut String) {
         None => count,
     };
     // Sign and prefix are ASCII; the digits are, or are `inf` or `nan`.
-    let head = n.sign.len() + n.prefix.len();
-    let rest = n.rest.chars().count();
-    let mut count = n.digits.len();
+    let head = sign.len() + prefix.len();
+    let rest = tail.chars().count();
+    let mut count = digits.len();
     if zero_pad {
         let room = s.width.saturating_sub(head + rest);
         while grouped(count) < room {
@@ -413,25 +464,25 @@ fn layout(n: &Number, s: &Spec, group_size: usize, out: &mut String) {
         Align::Sign => (0, extra, 0),
     };
     let fills = |out: &mut String, times: usize| out.extend(std::iter::repeat_n(fill, times));
-    out.reserve(s.width.max(head + grouped(count) + n.rest.len()) + 8);
+    out.reserve(s.width.max(head + grouped(count) + tail.len()) + 8);
     fills(out, left);
-    out.push_str(n.sign);
-    out.push_str(n.prefix);
+    out.push_str(sign);
+    out.push_str(prefix);
     fills(out, inner);
-    let zeros = count - n.digits.len();
+    let zeros = count - digits.len();
     match sep {
         None => {
             out.extend(std::iter::repeat_n('0', zeros));
-            out.push_str(&n.digits);
+            out.push_str(digits);
         }
         // Grouped once, at the final count of digits.
         Some(sep) => {
-            let mut digits = "0".repeat(zeros);
-            digits.push_str(&n.digits);
-            out.push_str(&group(&digits, sep, group_size));
+            let mut padded = "0".repeat(zeros);
+            padded.push_str(digits);
+            out.push_str(&group(&padded, sep, group_size));
         }
     }
-    out.push_str(&n.rest);
+    out.push_str(tail);
     fills(out, right);
 }
 
@@ -491,35 +542,52 @@ pub fn format_int_into(n: i64, spec: &str, out: &mut String) -> Result<(), Strin
         Some('X') => (16, "0X", true),
         _ => (10, "", false),
     };
-    let mut digits = to_radix(n.unsigned_abs(), radix);
+    // The digits are laid out from the buffer they are written to.
+    let mut buffer = [b'0'; 64];
+    let at = radix_into(n.unsigned_abs(), radix, &mut buffer);
     if upper {
-        digits = Piece::from(digits.to_uppercase().as_str());
+        buffer.make_ascii_uppercase();
     }
-    let num = Number {
-        sign: sign_of(n < 0, &s),
-        prefix: if s.alt { prefix } else { "" },
-        digits,
-        rest: Piece::new(),
-    };
+    let digits = std::str::from_utf8(&buffer[at..]).unwrap_or("0");
+    let prefix = if s.alt { prefix } else { "" };
     let size = if radix == 10 { 3 } else { 4 };
-    layout(&num, &s, size, out);
+    lay(sign_of(n < 0, &s), prefix, (digits, ""), &s, size, out);
     Ok(())
 }
 
-fn to_radix(mut n: u64, radix: u64) -> Piece {
-    // Filled from its end: a `u64` has at most 64 digits, in base 2.
+fn to_radix(n: u64, radix: u64) -> Piece {
     let mut digits = [b'0'; 64];
+    let at = radix_into(n, radix, &mut digits);
+    // ASCII digits, copied in as one text.
+    Piece::from(std::str::from_utf8(&digits[at..]).unwrap_or("0"))
+}
+
+/// Writes `n` in base `radix` (2, 8, 16, or else 10) at the end of
+/// `digits`, a `u64` having at most 64 of them; where they start.
+fn radix_into(n: u64, radix: u64, digits: &mut [u8; 64]) -> usize {
+    // Each base is its own loop, so each divides by a constant: a
+    // division by a base read at run time costs several times as much.
+    match radix {
+        2 => digits_into(n, digits, |n| (n % 2, n / 2)),
+        8 => digits_into(n, digits, |n| (n % 8, n / 8)),
+        16 => digits_into(n, digits, |n| (n % 16, n / 16)),
+        _ => digits_into(n, digits, |n| (n % 10, n / 10)),
+    }
+}
+
+/// Writes the digits of `n` at the end of `digits`, least first from
+/// the back, `step` giving a digit and what is left; where they start.
+#[inline]
+fn digits_into(mut n: u64, digits: &mut [u8; 64], step: impl Fn(u64) -> (u64, u64)) -> usize {
     let mut at = digits.len();
     while n > 0 && at > 0 {
         at -= 1;
-        digits[at] = b"0123456789abcdef"[(n % radix) as usize % 16];
-        n /= radix;
+        let (digit, left) = step(n);
+        digits[at] = b"0123456789abcdef"[digit as usize % 16];
+        n = left;
     }
     // Zero has no digit of its own in the loop: its one `0`.
-    let at = at.min(digits.len() - 1);
-    let mut out = Piece::new();
-    digits[at..].iter().for_each(|d| out.push(char::from(*d)));
-    out
+    at.min(digits.len() - 1)
 }
 
 // ---- float ----
@@ -537,6 +605,9 @@ pub fn format_float_into(x: f64, spec: &str, out: &mut String) -> Result<(), Str
 }
 
 fn float_with(x: f64, s: &Spec, out: &mut String) -> Result<(), String> {
+    if fixed_into(x, s, out).is_some() {
+        return Ok(());
+    }
     let upper = s.ty.is_some_and(char::is_uppercase);
     let scaled = if s.ty == Some('%') { x * 100.0 } else { x };
     let mut num = if scaled.is_finite() {
@@ -568,19 +639,58 @@ fn float_with(x: f64, s: &Spec, out: &mut String) -> Result<(), String> {
 }
 
 /// An `inf` or `nan` is padded but never grouped.
+/// Fixed notation (`f`, `F`, `%`) of a finite `x` whose digits fit a
+/// machine word, laid out from the buffers they are written to, with no
+/// piece built between; `None`, having written nothing, for any other
+/// value or spec, which [`float_with`] formats the general way.
+fn fixed_into(x: f64, s: &Spec, out: &mut String) -> Option<()> {
+    let ty = s.ty?.to_ascii_lowercase();
+    let scale = match ty {
+        'f' => 1.0,
+        '%' => 100.0,
+        _ => return None,
+    };
+    let prec = s.prec.unwrap_or(6);
+    let whole = u64::try_from(fixed_units(x.abs() * scale, prec)?).ok()?;
+    let mut buffer = [b'0'; 64];
+    let at = radix_into(whole, 10, &mut buffer);
+    let text = std::str::from_utf8(&buffer[at..]).ok()?;
+    // What follows the integer digits: the point, the fraction padded
+    // to `prec` digits with leading zeros, and a `%`.
+    let mut after = [b'0'; 48];
+    let (int, frac) = match text.len().checked_sub(prec).filter(|cut| *cut > 0) {
+        Some(cut) => text.split_at(cut),
+        // Less than one: every digit is in the fraction.
+        None => ("0", text),
+    };
+    let mut len = 0;
+    if prec > 0 || s.alt {
+        *after.get_mut(len)? = b'.';
+        len += 1;
+    }
+    if prec > 0 {
+        let zeros = prec - frac.len();
+        after
+            .get_mut(len + zeros..len + prec)?
+            .copy_from_slice(frac.as_bytes());
+        len += prec;
+    }
+    if ty == '%' {
+        *after.get_mut(len)? = b'%';
+        len += 1;
+    }
+    let rest = std::str::from_utf8(after.get(..len)?).ok()?;
+    let negative = x.is_sign_negative();
+    let sign = sign_of(negative && !(s.zero_neg && whole == 0), s);
+    lay(sign, "", (int, rest), s, 3, out);
+    Some(())
+}
+
 fn layout_float(n: &Number, s: &Spec, out: &mut String) {
     if n.digits.bytes().all(|b| b.is_ascii_digit()) {
         return layout(n, s, 3, out);
     }
-    layout(
-        n,
-        &Spec {
-            group: None,
-            ..s.clone()
-        },
-        3,
-        out,
-    )
+    layout(n, &Spec { group: None, ..*s }, 3, out)
 }
 
 /// The digits of `x` (finite, not negative) in `s`'s notation.
@@ -660,7 +770,7 @@ fn fixed_exact(x: f64, prec: usize) -> Option<(Piece, Piece)> {
     let whole = fixed_units(x, prec)?;
     // Most results fit a machine word, which is written faster.
     let text = match u64::try_from(whole) {
-        Ok(small) => Piece::written(format_args!("{small}")),
+        Ok(small) => to_radix(small, 10),
         Err(_) => Piece::written(format_args!("{whole}")),
     };
     if prec == 0 {
@@ -776,6 +886,103 @@ fn shortest(x: f64) -> Parts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_floats_from_buffers_match_std_and_the_general_path() {
+        let values = [
+            0.0,
+            -0.0,
+            0.5,
+            1.5,
+            2.5,
+            0.125,
+            0.0004,
+            0.0005,
+            0.9995,
+            1.0,
+            9.999,
+            12.345,
+            1234.5678,
+            0.37,
+            142857.142857,
+            1e15,
+            1.8446744073709552e19,
+            1e22,
+            -3.25159,
+            -0.0001,
+            5e-324,
+            123456789.0,
+        ];
+        for x in values {
+            for prec in [0, 1, 2, 3, 6, 10] {
+                let want = format!("{x:.prec$}");
+                assert_eq!(
+                    format_float(x, &format!(".{prec}f")).unwrap(),
+                    want,
+                    "{x} .{prec}f"
+                );
+                // The same digits, however they are then laid out.
+                let wide = format_float(x, &format!("012.{prec}f")).unwrap();
+                let digits: String = want.trim_start_matches('-').to_string();
+                assert!(
+                    wide.ends_with(&digits) && wide.len() >= 12,
+                    "{x} 012.{prec}f: {wide}"
+                );
+                assert_eq!(wide.starts_with('-'), want.starts_with('-'), "{wide}");
+            }
+            let percent = format_float(x, ".1%").unwrap();
+            let scaled = x * 100.0;
+            assert_eq!(percent, format!("{scaled:.1}%"), "{x} .1%");
+        }
+        // The point alone with `#`, no sign for a negative zero with `z`.
+        assert_eq!(format_float(3.0, "#.0f").unwrap(), "3.");
+        assert_eq!(format_float(-0.0001, "z.2f").unwrap(), "0.00");
+        assert_eq!(format_float(-0.0001, ".2f").unwrap(), "-0.00");
+        assert_eq!(format_float(1234567.891, ",.2f").unwrap(), "1,234,567.89");
+        assert_eq!(format_float(0.5, "+08.3f").unwrap(), "+000.500");
+        assert_eq!(format_float(f64::INFINITY, ".2f").unwrap(), "inf");
+        assert_eq!(format_float(f64::NAN, "8.2F").unwrap(), "     NAN");
+    }
+
+    #[test]
+    fn ints_in_every_base_are_laid_out_from_their_digits() {
+        for n in [0_i64, 1, -1, 7, 255, -255, 1_000_000, i64::MAX, i64::MIN] {
+            let abs = n.unsigned_abs();
+            let sign = if n < 0 { "-" } else { "" };
+            assert_eq!(format_int(n, "d").unwrap(), n.to_string());
+            assert_eq!(format_int(n, "x").unwrap(), format!("{sign}{abs:x}"));
+            assert_eq!(format_int(n, "#X").unwrap(), format!("{sign}0X{abs:X}"));
+            assert_eq!(format_int(n, "o").unwrap(), format!("{sign}{abs:o}"));
+            assert_eq!(format_int(n, "#b").unwrap(), format!("{sign}0b{abs:b}"));
+            assert_eq!(format_int(n, "25").unwrap(), format!("{n:>25}"));
+        }
+        assert_eq!(format_int(-42, "08d").unwrap(), "-0000042");
+        assert_eq!(format_int(1234567, ",").unwrap(), "1,234,567");
+        assert_eq!(format_int(255, "_x").unwrap(), "ff");
+        assert_eq!(format_int(65535, "_x").unwrap(), "ffff");
+        assert_eq!(format_int(1048575, "_x").unwrap(), "f_ffff");
+    }
+
+    #[test]
+    fn a_remembered_spec_is_its_text_and_its_kind() {
+        // The same text means one thing for an int and another for a
+        // str, and a refused spec is refused every time.
+        for _ in 0..3 {
+            assert_eq!(format_int(5, "3").unwrap(), "  5");
+            assert_eq!(format_str("5", "3").unwrap(), "5  ");
+            assert_eq!(format_float(5.0, "3").unwrap(), "5.0");
+            assert!(format_int(5, "s").is_err());
+            assert!(format_str("5", "d").is_err());
+            assert_eq!(format_str("5", "s").unwrap(), "5");
+            // Longer than a word: read each time.
+            assert_eq!(format_int(5, "*>+12,d").unwrap(), "**********+5");
+            assert_eq!(format_int(5, "").unwrap(), "5");
+        }
+        assert_eq!(spec_key("abcdefg").map(|k| k >> 56), Some(7));
+        assert_eq!(spec_key("abcdefgh"), None);
+        assert_ne!(spec_key("a"), spec_key("a\0"));
+        assert_ne!(spec_key(""), spec_key("\0"));
+    }
 
     #[test]
     fn formatting_into_a_buffer_appends_what_formatting_returns() {

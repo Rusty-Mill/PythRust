@@ -116,8 +116,28 @@ fn one_byte(ty: u8) -> bool {
 fn key_desc(t: &PtSeq) -> &'static [u8] {
     match t.desc {
         [b'd' | b'e', key, ..] if one_byte(*key) => t.desc.get(1..2).unwrap_or_default(),
-        _ => slot(t.desc, 0),
+        _ => match flat_tuple_key(t.desc) {
+            Some((key, _)) => key,
+            None => slot(t.desc, 0),
+        },
     }
+}
+
+/// The key type of table type `desc`, and what follows it (a dict's
+/// value type), when the key is a tuple of numbers, bools, `None`s and
+/// strings: such a tuple's type is its tag, its count and a byte a
+/// field, so both are read off the bytes. A lookup by a pair of ints
+/// otherwise walked the descriptor twice, which cost more than its hash.
+fn flat_tuple_key(desc: &'static [u8]) -> Option<(&'static [u8], &'static [u8])> {
+    let [b'd' | b'e', b't', n, rest @ ..] = desc else {
+        return None;
+    };
+    let n = usize::from(*n);
+    if !rest.get(..n)?.iter().all(|ty| one_byte(*ty)) {
+        return None;
+    }
+    // The key's slice runs on to the descriptor's end, as the walk's does.
+    Some((desc.get(1..)?, rest.get(n..)?))
 }
 
 /// The value type of dict `d`. After a one-byte key type, a one-byte
@@ -127,7 +147,10 @@ fn value_desc(d: &PtSeq) -> &'static [u8] {
         [b'd', key, value] if one_byte(*key) && one_byte(*value) => {
             d.desc.get(2..).unwrap_or_default()
         }
-        _ => slot(d.desc, 1),
+        _ => match flat_tuple_key(d.desc) {
+            Some((_, value)) => value,
+            None => slot(d.desc, 1),
+        },
     }
 }
 
@@ -360,9 +383,16 @@ fn find(t: &PtSeq, k: u64) -> Option<usize> {
 fn lookup<R>(t: &PtSeq, k: u64, found: impl FnOnce(&[u64], usize) -> Option<R>) -> Option<R> {
     let items = t.items.borrow();
     let index = t.index.borrow();
-    let slots = &index.as_ref()?.slots;
+    let entry = search(t, &items, &index.as_ref()?.slots, k).ok()?;
+    found(&items, entry)
+}
+
+/// The entry of `t` holding key `k`, or else the free slot of the index
+/// where the search for it ended, which is where an entry for `k` goes
+/// while the index stays as it is; no slot when there is no index yet.
+fn search(t: &PtSeq, items: &[u64], slots: &[usize], k: u64) -> Result<usize, Option<usize>> {
     if slots.is_empty() {
-        return None;
+        return Err(None);
     }
     let step = stride(t.desc);
     let desc = key_desc(t);
@@ -370,15 +400,25 @@ fn lookup<R>(t: &PtSeq, k: u64, found: impl FnOnce(&[u64], usize) -> Option<R>) 
     let hash = keyed.hash(desc, k);
     let mut probe = Probe::new(hash, slots.len());
     loop {
-        let entry = *slots.get(probe.at)?;
+        let entry = *slots.get(probe.at).ok_or(None)?;
         if entry == EMPTY {
-            return None;
+            return Err(Some(probe.at));
         }
-        let stored = items.get(entry * step).copied()?;
+        let stored = items.get(entry * step).copied().ok_or(None)?;
         if keyed.same(desc, stored, k) {
-            return found(&items, entry);
+            return Ok(entry);
         }
         probe.step();
+    }
+}
+
+/// [`find`], or on a miss the free slot [`search`] ended at.
+fn find_or_free(t: &PtSeq, k: u64) -> Result<usize, Option<usize>> {
+    let items = t.items.borrow();
+    let index = t.index.borrow();
+    match index.as_ref() {
+        Some(index) => search(t, &items, &index.slots, k),
+        None => Err(None),
     }
 }
 
@@ -394,8 +434,10 @@ fn place(slots: &mut [usize], hash: usize, entry: usize) {
 }
 
 /// Appends key `k` (and value `v` for a dict), adding references, and
-/// indexes it. The key must be absent.
-fn append(t: &PtSeq, k: u64, v: Option<u64>) {
+/// indexes it. The key must be absent. `free` is the index's slot where
+/// the search that found it absent ended ([`find_or_free`]): the entry
+/// goes there, with no second walk, unless the index must grow first.
+fn append(t: &PtSeq, k: u64, v: Option<u64>, free: Option<usize>) {
     let key = key_desc(t);
     let value = v.map(|v| (value_desc(t), v));
     seq::mark_stored(t, key, k);
@@ -418,7 +460,14 @@ fn append(t: &PtSeq, k: u64, v: Option<u64>) {
         grow(t, slots, entries);
         return;
     }
-    place(slots, hash_of(key, k), entries - 1);
+    // Still free: nothing has touched the index since the search.
+    match free
+        .and_then(|at| slots.get_mut(at))
+        .filter(|slot| **slot == EMPTY)
+    {
+        Some(slot) => *slot = entries - 1,
+        None => place(slots, hash_of(key, k), entries - 1),
+    }
 }
 
 /// Rebuilds `slots` with room for twice `entries`.
@@ -478,8 +527,9 @@ unsafe fn table<'a>(t: *const PtSeq) -> &'a PtSeq {
 pub unsafe extern "C" fn pt_dict_set(d: *const PtSeq, k: u64, v: u64) {
     // SAFETY: guaranteed by the caller.
     let d = unsafe { table(d) };
-    let Some(entry) = find(d, k) else {
-        return append(d, k, Some(v));
+    let entry = match find_or_free(d, k) {
+        Ok(entry) => entry,
+        Err(free) => return append(d, k, Some(v), free),
     };
     let desc = value_desc(d);
     seq::mark_stored(d, desc, v);
@@ -535,8 +585,8 @@ pub unsafe extern "C" fn pt_table_remove(d: *const PtSeq, k: u64) {
 pub unsafe extern "C" fn pt_set_add(s: *const PtSeq, k: u64) {
     // SAFETY: guaranteed by the caller.
     let s = unsafe { table(s) };
-    if find(s, k).is_none() {
-        append(s, k, None);
+    if let Err(free) = find_or_free(s, k) {
+        append(s, k, None, free);
     }
 }
 
@@ -669,6 +719,68 @@ mod tests {
 
     /// A tuple that holds a string is keyed field by field, the string
     /// by its bytes: two objects with one text are one key.
+    #[test]
+    fn a_missed_search_ends_at_the_slot_the_key_then_takes() {
+        let d = empty(b"dii");
+        // SAFETY: `d` is a live dict of ours, with int keys and values.
+        unsafe {
+            let t = table(d);
+            // No index yet: no slot to hand on, and the insert makes one.
+            assert_eq!(find_or_free(t, 7), Err(None));
+            // Keys that share their low bits walk past each other.
+            for k in (0..400u64).map(|k| k * 64 + 7) {
+                let Err(free) = find_or_free(t, k) else {
+                    panic!("{k} is not in yet");
+                };
+                let before = t.index.borrow().as_ref().map_or(0, |i| i.slots.len());
+                pt_dict_set(d, k, k + 1);
+                let entry = find(t, k).unwrap();
+                let slots = t.index.borrow().as_ref().unwrap().slots.clone();
+                // Where the search ended, unless the index grew for it.
+                let held = slots.iter().position(|s| *s == entry).unwrap();
+                let grew = slots.len() != before;
+                assert!(grew || free == Some(held), "{k}: {free:?}, {held}");
+                assert_eq!(slots.iter().filter(|s| **s != EMPTY).count(), entry + 1);
+            }
+            let mut status = 0;
+            for k in (0..400u64).map(|k| k * 64 + 7) {
+                assert_eq!((pt_dict_get(d, k, &mut status), status), (k + 1, 0));
+            }
+            seq::dec(b"dii", d as u64);
+        }
+    }
+
+    #[test]
+    fn a_flat_tuple_keys_types_are_read_as_the_walk_reads_them() {
+        let read: [&'static [u8]; 7] = [
+            b"dt\x02iii",
+            b"dt\x02isls",
+            b"dt\x01sf",
+            b"dt\x03ibnt\x02ii",
+            b"dt\x00i",
+            b"et\x02ss",
+            b"et\x02if",
+        ];
+        for desc in read {
+            let (key, value) = flat_tuple_key(desc).unwrap();
+            assert_eq!(key, slot(desc, 0), "{desc:?}");
+            if desc[0] == b'd' {
+                assert_eq!(value, slot(desc, 1), "{desc:?}");
+            }
+        }
+        // A field that is itself more than a byte, a short descriptor,
+        // or another key: left to the walk.
+        let walked: [&'static [u8]; 6] = [
+            b"dt\x02ilii",
+            b"dt\x02t\x01iii",
+            b"dt\x02i",
+            b"dii",
+            b"dlii",
+            b"lt\x02ii",
+        ];
+        assert!(walked.iter().all(|desc| flat_tuple_key(desc).is_none()));
+    }
+
     #[test]
     fn a_string_keys_hash_reads_every_byte_at_every_length() {
         // Changing any one byte of a key of any length up to five words
