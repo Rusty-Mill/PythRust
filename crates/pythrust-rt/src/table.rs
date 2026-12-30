@@ -34,6 +34,9 @@ const EMPTY: usize = usize::MAX;
 /// slot there. Tests take it small, to reach the wide form.
 const NARROW: usize = if cfg!(test) { 512 } else { 1 << 31 };
 
+// The cast in `Index::set` keeps an entry number only under this.
+const _: () = assert!(NARROW / 2 < u32::MAX as usize);
+
 impl Default for Index {
     fn default() -> Index {
         Index::Narrow(Vec::new())
@@ -72,6 +75,7 @@ impl Index {
     fn set(&mut self, at: usize, entry: usize) {
         match self {
             Index::Narrow(slots) => {
+                debug_assert!(entry < u32::MAX as usize);
                 if let Some(slot) = slots.get_mut(at) {
                     *slot = entry as u32;
                 }
