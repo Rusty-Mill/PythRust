@@ -4,7 +4,7 @@
 //! and the builtin exception classes (D6, B4), which build an `Exception`
 //! when called.
 
-use crate::ast::{Arg, BinOp, Expr, ExprKind, Gather, UnaryOp, FORMAT};
+use crate::ast::{Arg, BinOp, Expr, ExprKind, Gather, UnaryOp, FORMAT, SORTED_BY};
 use crate::diag::Result;
 use crate::exc::ExcKind;
 use crate::span::Span;
@@ -55,6 +55,7 @@ pub fn is_builtin(name: &str) -> bool {
             | "enumerate"
             | "zip"
             | FORMAT
+            | SORTED_BY
     );
     function || is_exception(name) || StdFn::from_name(name).is_some()
 }
@@ -115,6 +116,7 @@ impl Checker {
             "divmod" => self.divmod(args, span),
             "ord" => self.ord(args, span),
             FORMAT => self.format(args, span),
+            SORTED_BY => self.sorted_by(args, span),
             "chr" => self.chr(args, span),
             "sum" => {
                 plain_beside_gen("sum", "start", args)?;
@@ -492,6 +494,26 @@ impl Checker {
         };
         self.need(order, span);
         Ok(Type::List(Box::new(elem)))
+    }
+
+    /// `<sorted_by>(xs, keys, reverse)` (D335): `xs`, sorted by keys that
+    /// `<` must order as `sorted` asks of its items.
+    fn sorted_by(&mut self, args: &[Arg], span: Span) -> Result<Type> {
+        let [list, keys, reverse] = args else {
+            return Err(error(span, "internal: a malformed keyed sort".to_string()));
+        };
+        let list = self.expr(&list.value)?;
+        let iterable = self.expr(&keys.value)?;
+        self.expr(&reverse.value)?;
+        let key = self.subst.fresh();
+        let elem = key.clone();
+        self.need(Need::Iter { iterable, elem }, span);
+        let order = Need::Order {
+            left: key.clone(),
+            right: key,
+        };
+        self.need(order, span);
+        Ok(list)
     }
 
     /// `set()` or `set(xs)`: a new set of what `xs` iterates over.

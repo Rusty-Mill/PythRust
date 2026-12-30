@@ -1350,7 +1350,15 @@ pub(super) fn inst_operands(inst: &Inst) -> Vec<Operand> {
         } => vec![*list, *index, *value],
         Inst::Raise { exc, .. } | Inst::Reverse(exc) => vec![*exc],
         Inst::Stash | Inst::Restore => vec![],
-        Inst::Sort { list, reverse, .. } => vec![*list, *reverse],
+        Inst::Sort {
+            list,
+            keys,
+            reverse,
+            ..
+        } => [Some(*list), *keys, Some(*reverse)]
+            .into_iter()
+            .flatten()
+            .collect(),
         Inst::Insert {
             list, index, value, ..
         } => vec![*list, *index, *value],

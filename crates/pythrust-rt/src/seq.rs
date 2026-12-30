@@ -2417,6 +2417,84 @@ pub unsafe extern "C" fn pt_list_sort(s: *const PtSeq, reverse: u8) {
     *items = merge_sort(desc, taken, reverse != 0);
 }
 
+/// Sorts list `s` in place by `keys`, the key of each item at its place
+/// (D335): stably by `<` of the keys, descending when `reverse` is set,
+/// items of equal keys keeping their order either way. It is the order
+/// a sort of `(key, place)` pairs gave, a NaN key included, with no
+/// pair made. Lists of unlike lengths are left alone.
+///
+/// # Safety
+///
+/// `s` and `keys` are live lists, and no other borrow of `s` is held.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_list_sort_by(s: *const PtSeq, keys: *const PtSeq, reverse: u8) {
+    // SAFETY: guaranteed by the caller.
+    let (s, keys) = unsafe { (seq(s as u64), seq(keys as u64)) };
+    let desc = slot(keys.desc, 0);
+    let mut items = s.items.borrow_mut();
+    let keys = keys.items.borrow();
+    if items.len() != keys.len() {
+        return;
+    }
+    let mut places: Vec<u64> = (0..items.len() as u64).collect();
+    let reverse = reverse != 0;
+    if !place_total(desc, &keys, &mut places, reverse) {
+        let order = |a: u64, b: u64| cmp(desc, keys[a as usize], keys[b as usize]);
+        places = merge_sort_by(places, reverse, &order);
+    }
+    for place in places.iter_mut() {
+        *place = items[*place as usize];
+    }
+    items.copy_from_slice(&places);
+}
+
+/// [`sort_total`] for `places`, which index `keys` of type `desc`: put
+/// in the order of their keys, when that type is totally ordered.
+fn place_total(desc: &'static [u8], keys: &[u64], places: &mut [u64], reverse: bool) -> bool {
+    if let Some(wholes) = whole_keys(desc, keys) {
+        let fields = whole_fields(desc).map_or(1, <[u8]>::len);
+        match keys.len() >= BY_BYTES_MIN {
+            true => sort_by_columns(&wholes, fields, places, reverse),
+            false => sort_through(places, reverse, &|a, b| {
+                wholes[a as usize].cmp(&wholes[b as usize])
+            }),
+        }
+        return true;
+    }
+    match kind(desc) {
+        // SAFETY: string slots hold live strings.
+        Kind::Str => sort_through(places, reverse, &|a, b| unsafe {
+            let (a, b) = (keys[a as usize], keys[b as usize]);
+            text(a).as_bytes().cmp(text(b).as_bytes())
+        }),
+        _ if totally_ordered(desc) => sort_through(places, reverse, &|a, b| {
+            cmp(desc, keys[a as usize], keys[b as usize]).unwrap_or(Ordering::Equal)
+        }),
+        _ => return false,
+    }
+    true
+}
+
+/// Each of `keys`, of type `desc`, as the ints that order as it does
+/// ([`whole_key`]): for an int, a bool, a float or a tuple of those.
+/// `None` for any other type, and when a key holds a NaN.
+fn whole_keys(desc: &'static [u8], keys: &[u64]) -> Option<Vec<[i64; WHOLE_MAX]>> {
+    let ty = *desc.first()?;
+    let fields = whole_fields(desc);
+    if fields.is_none() && !matches!(ty, b'i' | b'b' | b'f') {
+        return None;
+    }
+    let mut wholes = Vec::with_capacity(keys.len());
+    for key in keys {
+        wholes.push(match fields {
+            // SAFETY: the keys are live tuples of type `desc`.
+            Some(fields) => unsafe { whole_key(fields, *key) }?,
+            None => [whole_slot(ty, *key)?, 0, 0, 0],
+        });
+    }
+    Some(wholes)
+}
+
 /// Whether every two values of type `desc` are ordered: ints, bools and
 /// strings, and the lists and tuples made of those. A float's NaN is
 /// unordered, so a float anywhere inside makes the type not total.
@@ -2483,14 +2561,20 @@ unsafe fn whole_key(fields: &[u8], t: u64) -> Option<[i64; WHOLE_MAX]> {
     // SAFETY: guaranteed by the caller.
     let slots = unsafe { seq(t) }.items.borrow();
     for ((to, from), ty) in key.iter_mut().zip(slots.iter()).zip(fields) {
-        *to = match ty {
-            b'f' if f64::from_bits(*from).is_nan() => return None,
-            b'f' if f64::from_bits(*from) == 0.0 => 0,
-            b'f' => float_key(*from) as i64,
-            _ => *from as i64,
-        };
+        *to = whole_slot(*ty, *from)?;
     }
     Some(key)
+}
+
+/// A slot of type byte `ty` as the int that orders as it does: `-0.0`
+/// is `0.0`, which it equals, and a NaN, which nothing orders, is `None`.
+fn whole_slot(ty: u8, v: u64) -> Option<i64> {
+    match ty {
+        b'f' if f64::from_bits(v).is_nan() => None,
+        b'f' if f64::from_bits(v) == 0.0 => Some(0),
+        b'f' => Some(float_key(v) as i64),
+        _ => Some(v as i64),
+    }
 }
 
 /// Orders tuples `a` and `b` of [`flat_fields`] `fields` as `<` does:
@@ -2902,18 +2986,27 @@ pub(crate) fn take_all(s: &PtSeq) -> Vec<u64> {
     std::mem::take(&mut *s.items.borrow_mut())
 }
 
-fn merge_sort(desc: &[u8], mut items: Vec<u64>, reverse: bool) -> Vec<u64> {
+fn merge_sort(desc: &[u8], items: Vec<u64>, reverse: bool) -> Vec<u64> {
+    merge_sort_by(items, reverse, &|a, b| cmp(desc, a, b))
+}
+
+/// [`merge_sort`] by `order`, which may leave two slots unordered.
+fn merge_sort_by(
+    mut items: Vec<u64>,
+    reverse: bool,
+    order: &dyn Fn(u64, u64) -> Option<Ordering>,
+) -> Vec<u64> {
     if items.len() < 2 {
         return items;
     }
     let right = items.split_off(items.len() / 2);
-    let left = merge_sort(desc, items, reverse);
-    let right = merge_sort(desc, right, reverse);
+    let left = merge_sort_by(items, reverse, order);
+    let right = merge_sort_by(right, reverse, order);
     let mut out = Vec::with_capacity(left.len() + right.len());
     let (mut left, mut right) = (left.into_iter().peekable(), right.into_iter().peekable());
     while let (Some(l), Some(r)) = (left.peek(), right.peek()) {
         let (a, b) = if reverse { (*l, *r) } else { (*r, *l) };
-        let next = match cmp(desc, a, b) {
+        let next = match order(a, b) {
             Some(Ordering::Less) => right.next(),
             _ => left.next(),
         };
@@ -4531,6 +4624,113 @@ mod tests {
             pt_list_sort(xs, 0);
             assert_eq!(shown(xs), "[0.0, -0.0, 0.0, 1.0]");
             pt_seq_dec(xs);
+        }
+    }
+
+    /// The places of `n` items sorted by `keys` of list type `desc`.
+    fn sorted_by(desc: &'static [u8], keys: &[u64], reverse: bool) -> Vec<u64> {
+        let places: Vec<u64> = (0..keys.len() as u64).collect();
+        let (xs, ks) = (make(b"li", &places), make(desc, keys));
+        // SAFETY: both live; the keys are dropped with their list, once.
+        unsafe {
+            pt_list_sort_by(xs, ks, u8::from(reverse));
+            let got = seq(xs as u64).items.borrow().clone();
+            pt_seq_dec(xs);
+            pt_seq_dec(ks);
+            got
+        }
+    }
+
+    #[test]
+    fn a_list_sorted_by_keys_is_a_stable_sort_of_its_places() {
+        let word = |i: u64| pstr::copied_ptr(&format!("w{}", i * 7919 % 13)) as u64;
+        let pair = |i: u64| make(b"t\x02if", &[i % 3, ((i % 5) as f64).to_bits()]) as u64;
+        let name = |i: u64| make(b"t\x02si", &[word(i), i % 2]) as u64;
+        let row = |i: u64| make(b"li", &[i % 4, i % 3]) as u64;
+        type Key = (&'static [u8], fn(u64) -> u64);
+        type Made<'a> = (&'static [u8], &'a dyn Fn(u64) -> u64);
+        let int: Key = (b"li", |i| (i * 7919 % 31).wrapping_sub(15));
+        let flag: Key = (b"lb", |i| i % 2);
+        let float: Key = (b"lf", |i| ((i * 7919 % 17) as f64 - 8.0).to_bits());
+        for n in [0, 1, 8, 700] {
+            for reverse in [false, true] {
+                for (desc, key) in [int, flag, float] {
+                    let keys: Vec<u64> = (0..n).map(key).collect();
+                    let mut want: Vec<u64> = (0..n).collect();
+                    let by = |p: &u64| match desc[1] {
+                        b'f' => float_key(keys[*p as usize]) as i64,
+                        _ => keys[*p as usize] as i64,
+                    };
+                    want.sort_by(|a, b| match reverse {
+                        true => by(b).cmp(&by(a)),
+                        false => by(a).cmp(&by(b)),
+                    });
+                    assert_eq!(sorted_by(desc, &keys, reverse), want, "{n} {desc:?}");
+                }
+                // Keys the runtime owns: by the walk's order of them.
+                let made: [Made; 4] = [
+                    (b"ls", &word),
+                    (b"lt\x02if", &pair),
+                    (b"lt\x02si", &name),
+                    (b"lli", &row),
+                ];
+                for (desc, key) in made {
+                    let keys: Vec<u64> = (0..n).map(key).collect();
+                    let mut want: Vec<u64> = (0..n).collect();
+                    let order = |a: &u64, b: &u64| {
+                        let (a, b) = (keys[*a as usize], keys[*b as usize]);
+                        cmp(&desc[1..], a, b).unwrap_or(Ordering::Equal)
+                    };
+                    want.sort_by(|a, b| match reverse {
+                        true => order(b, a),
+                        false => order(a, b),
+                    });
+                    assert_eq!(sorted_by(desc, &keys, reverse), want, "{n} {desc:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_nan_key_sorts_as_its_pair_with_a_place_sorted() {
+        let pairs: &'static [u8] = b"t\x02fi";
+        for n in [10u64, 300] {
+            let keys: Vec<u64> = (0..n)
+                .map(|i| match i % 4 {
+                    1 => f64::NAN.to_bits(),
+                    _ => ((i * 7919 % 11) as f64 - 5.0).to_bits(),
+                })
+                .collect();
+            for reverse in [false, true] {
+                // What the pairs of a key and its place, the place
+                // negated for a reversed sort, came out as (D181).
+                let sign = if reverse { -1i64 } else { 1 };
+                let made: Vec<u64> = (keys.iter().enumerate())
+                    .map(|(place, k)| make(pairs, &[*k, (sign * place as i64) as u64]) as u64)
+                    .collect();
+                let want: Vec<u64> = merge_sort(pairs, made.clone(), reverse)
+                    .iter()
+                    // SAFETY: made above.
+                    .map(|t| (sign * unsafe { seq(*t) }.items.borrow()[1] as i64) as u64)
+                    .collect();
+                assert_eq!(sorted_by(b"lf", &keys, reverse), want, "{n} {reverse}");
+                // SAFETY: made above, dropped once.
+                made.iter()
+                    .for_each(|t| unsafe { pt_seq_dec(*t as *mut PtSeq) });
+            }
+        }
+    }
+
+    #[test]
+    fn a_sort_by_keys_of_another_length_leaves_the_list() {
+        assert_eq!(sorted_by(b"li", &[], false), vec![]);
+        let (xs, ks) = (make(b"li", &[3, 1, 2]), make(b"li", &[9, 8]));
+        // SAFETY: both live until dropped, once.
+        unsafe {
+            pt_list_sort_by(xs, ks, 0);
+            assert_eq!(shown(xs), "[3, 1, 2]");
+            pt_seq_dec(xs);
+            pt_seq_dec(ks);
         }
     }
 

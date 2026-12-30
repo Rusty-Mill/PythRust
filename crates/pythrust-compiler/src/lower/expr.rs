@@ -823,6 +823,7 @@ impl<'a> FnBuilder<'_, 'a> {
                 let (_, reverse) = self.sort_args(args, &ops, span)?;
                 self.emit(Inst::Sort {
                     list: ops[k],
+                    keys: None,
                     reverse,
                     span,
                 });
@@ -1013,6 +1014,9 @@ impl<'a> FnBuilder<'_, 'a> {
         }
         if name == crate::ast::FORMAT {
             return self.format_field(args, &ops, span);
+        }
+        if name == crate::ast::SORTED_BY {
+            return self.sorted_by(&ops, span);
         }
         if let Some(stub) = self.cx.stubs.get(name).copied() {
             return self.rust(stub, args, ops, span);

@@ -1,0 +1,34 @@
+# A key= sort through the runtime's keyed sort (D335): each kind of key,
+# both ways round, stable, the key called once an item and in order,
+# other iterables, a long list, list.sort, and min and max beside them.
+def n(x: int) -> int:
+    return x % 3
+def fl(x: float) -> float:
+    return x
+def w(s: str) -> str:
+    return s[1:]
+def pr(x: int) -> tuple[int, str]:
+    return (x % 2, str(x % 5))
+def loud(x: int) -> int:
+    print("key", x)
+    return -x
+def main() -> None:
+    xs = [5, 3, 9, 1, 4, 8, 2, 7, 6, 0]
+    print(sorted(xs, key=n), sorted(xs, key=n, reverse=True), sorted(xs, key=n, reverse=False))
+    print(sorted(xs, key=pr), sorted(xs, key=pr, reverse=True))
+    print(sorted(["bz", "ab", "ca", "aa", "cb"], key=w), sorted(["bz", "ab", "ca", "aa", "cb"], key=w, reverse=True))
+    print(sorted([3, 1, 2], key=loud))
+    print(sorted((4, 1, 3), key=n), sorted({1: 2, 0: 5}, key=n), sorted(range(7), key=n, reverse=1), sorted([], key=n))
+    big = [i * 7919 % 1000 for i in range(2000)]
+    s1 = sorted(big, key=n)
+    s2 = sorted(big, key=n, reverse=True)
+    print(s1[:9], s1[-9:], s2[:9], s2[-9:], len(s1))
+    fs = [3.0, 1.5, -2.0, 0.0, 1.5, 7.25]
+    print(sorted(fs, key=fl), sorted(fs, key=fl, reverse=True))
+    ys = [4, 1, 3, 2]
+    ys.sort(key=n)
+    print(ys)
+    ys.sort(key=n, reverse=True)
+    print(ys, xs)
+    print(min(xs, key=n), max(xs, key=n))
+main()

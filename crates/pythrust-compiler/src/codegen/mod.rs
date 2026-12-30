@@ -228,6 +228,7 @@ enum Rt {
     ViewNew,
     ListOf,
     ListSort,
+    ListSortBy,
     Argv,
     StdStream,
     OsListdir,
@@ -309,7 +310,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 171] = [
+    const ALL: [Rt; 172] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -403,6 +404,7 @@ impl Rt {
         Rt::ViewNew,
         Rt::ListOf,
         Rt::ListSort,
+        Rt::ListSortBy,
         Rt::Argv,
         Rt::StdStream,
         Rt::OsListdir,
@@ -578,6 +580,7 @@ impl Rt {
             Rt::ViewNew => "pt_view_new",
             Rt::ListOf => "pt_list_of",
             Rt::ListSort => "pt_list_sort",
+            Rt::ListSortBy => "pt_list_sort_by",
             Rt::Argv => "pt_argv",
             Rt::StdStream => "pt_std_stream",
             Rt::OsListdir => "pt_os_listdir",
@@ -732,6 +735,7 @@ impl Rt {
             Rt::TableEntry => (vec![ptr, I64, I64], Some(I64)),
             Rt::ViewNew | Rt::ListOf => (vec![ptr, ptr, ptr], Some(ptr)),
             Rt::ListSort => (vec![ptr, I8], None),
+            Rt::ListSortBy => (vec![ptr, ptr, I8], None),
             Rt::ListInsert => (vec![ptr, I64, I64], None),
             Rt::ListRemove | Rt::TableRemove => (vec![ptr, I64], None),
             Rt::ListIndex => (vec![ptr, I64, I8, ptr, ptr, ptr, ptr], Some(I64)),
@@ -1341,9 +1345,22 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
                 let (d, k, v) = (self.operand(*list), self.slot(*index), self.slot(*value));
                 self.call_rt(Rt::DictSet, &[d, k, v]);
             }
-            Inst::Sort { list, reverse, .. } => {
+            Inst::Sort {
+                list,
+                keys,
+                reverse,
+                ..
+            } => {
                 let (s, r) = (self.operand(*list), self.operand(*reverse));
-                self.call_rt(Rt::ListSort, &[s, r]);
+                match keys {
+                    Some(keys) => {
+                        let keys = self.operand(*keys);
+                        self.call_rt(Rt::ListSortBy, &[s, keys, r]);
+                    }
+                    None => {
+                        self.call_rt(Rt::ListSort, &[s, r]);
+                    }
+                }
             }
             Inst::Insert {
                 list, index, value, ..
