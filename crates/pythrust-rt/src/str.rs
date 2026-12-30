@@ -258,8 +258,21 @@ fn index(s: &PtStr, i: i64) -> Option<&str> {
 }
 
 fn compare(a: &PtStr, b: &PtStr) -> i64 {
+    // One object is one text: a literal, and each ASCII character read
+    // from a string, is shared.
+    if std::ptr::eq(a, b) {
+        return 0;
+    }
+    let (a, b) = (a.bytes(), b.bytes());
+    // Most texts that differ do so at once, which settles it without a
+    // call to compare the rest.
+    if let (Some(x), Some(y)) = (a.first(), b.first()) {
+        if x != y {
+            return if x < y { -1 } else { 1 };
+        }
+    }
     // UTF-8 byte order is code point order, which is Python's order.
-    match a.bytes().cmp(b.bytes()) {
+    match a.cmp(b) {
         Ordering::Less => -1,
         Ordering::Equal => 0,
         Ordering::Greater => 1,
@@ -1257,6 +1270,9 @@ fn ascii_slice(s: &PtStr, (start, stop): (Option<i64>, Option<i64>), step: i64) 
     if !s.is_ascii() {
         return None;
     }
+    if step == 1 {
+        return Some(ascii_run(s, start, stop));
+    }
     let (text, bytes) = (s.text(), s.bytes());
     let all = crate::slice::indices(bytes.len(), start, stop, step)
         .into_iter()
@@ -1272,6 +1288,30 @@ fn ascii_slice(s: &PtStr, (start, stop): (Option<i64>, Option<i64>), step: i64) 
             PtStr::new(picked.into_boxed_str())
         }
     })
+}
+
+/// `s[start:stop]` of an ASCII `s`: one run of its bytes, found by the
+/// two bounds alone and copied once, its length in characters being its
+/// length in bytes.
+fn ascii_run(s: &PtStr, start: Option<i64>, stop: Option<i64>) -> PtStr {
+    let bytes = s.bytes();
+    let n = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
+    // A negative bound counts from the end; each is kept within the text.
+    let bound = |v: i64| match v < 0 {
+        true => v.saturating_add(n).max(0),
+        false => v.min(n),
+    };
+    let low = start.map_or(0, bound) as usize;
+    let high = (stop.map_or(n, bound) as usize).max(low);
+    let text = match high - low > INLINE {
+        true => Text::join(&[&s.text()[low..high]], high - low),
+        false => Text::inline([&bytes[low..high]].into_iter()),
+    };
+    PtStr {
+        rc: crate::sync::Count::new(),
+        chars: high - low,
+        text,
+    }
 }
 
 #[cfg(test)]
@@ -1532,6 +1572,13 @@ mod tests {
             (Some(-3), None, 1),
             (Some(0), Some(99), 1),
             (Some(30), None, 1),
+            (Some(31), Some(40), 1),
+            (Some(3), Some(3), 1),
+            (Some(-99), Some(-1), 1),
+            (None, Some(-40), 1),
+            (Some(i64::MIN), Some(i64::MAX), 1),
+            (Some(i64::MAX), Some(i64::MIN), 1),
+            (Some(4), Some(-2), 1),
             (None, None, -1),
             (None, None, 7),
             (Some(-1), Some(3), -4),
