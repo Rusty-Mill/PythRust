@@ -297,6 +297,9 @@ enum Rt {
     PyMismatch,
     StrChr,
     SeqFsum,
+    SeqIsum,
+    SeqImin,
+    SeqImax,
     ListInsert,
     ListRemove,
     TableRemove,
@@ -305,7 +308,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 167] = [
+    const ALL: [Rt; 170] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -468,6 +471,9 @@ impl Rt {
         Rt::PyMismatch,
         Rt::StrChr,
         Rt::SeqFsum,
+        Rt::SeqIsum,
+        Rt::SeqImin,
+        Rt::SeqImax,
         Rt::ListInsert,
         Rt::ListRemove,
         Rt::TableRemove,
@@ -630,6 +636,9 @@ impl Rt {
             Rt::PyMismatch => "pt_py_mismatch",
             Rt::StrChr => "pt_str_chr",
             Rt::SeqFsum => "pt_seq_fsum",
+            Rt::SeqIsum => "pt_seq_isum",
+            Rt::SeqImin => "pt_seq_imin",
+            Rt::SeqImax => "pt_seq_imax",
             Rt::Mark => "pt_mark",
             Rt::ExecNew => "pt_exec_new",
             Rt::ExecEnd => "pt_exec_end",
@@ -782,6 +791,8 @@ impl Rt {
             Rt::PyMismatch => (vec![ptr; 7], None),
             Rt::StrChr => (vec![I64, ptr, ptr, ptr, ptr], Some(ptr)),
             Rt::SeqFsum => (vec![ptr, F64], Some(F64)),
+            Rt::SeqIsum => (vec![ptr, I64, ptr], Some(I64)),
+            Rt::SeqImin | Rt::SeqImax => (vec![ptr], Some(I64)),
         }
     }
 }

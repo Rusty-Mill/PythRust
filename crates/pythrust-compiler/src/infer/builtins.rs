@@ -226,6 +226,9 @@ impl Checker {
             | StdFn::Ord
             | StdFn::Chr
             | StdFn::FloatSum
+            | StdFn::IntSum
+            | StdFn::IntMin
+            | StdFn::IntMax
             | StdFn::ListIndex
             | StdFn::ListFind
             | StdFn::ListCount => {

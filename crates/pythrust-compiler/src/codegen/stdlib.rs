@@ -242,6 +242,13 @@ impl FnGen<'_, '_, '_> {
                 self.call_rt_value(Rt::StrChr, &[[*n].as_slice(), &site].concat())
             }
             (StdFn::FloatSum, [xs, start]) => self.call_rt_value(Rt::SeqFsum, &[*xs, *start]),
+            (StdFn::IntMin, [xs]) => self.call_rt_value(Rt::SeqImin, &[*xs]),
+            (StdFn::IntMax, [xs]) => self.call_rt_value(Rt::SeqImax, &[*xs]),
+            (StdFn::IntSum, [xs, start]) => {
+                let (sum, status) = self.with_status(Rt::SeqIsum, &[*xs, *start])?;
+                self.fail_on(status, 1, span, super::OVERFLOW)?;
+                Ok(sum)
+            }
             _ => Err(backend(format!(
                 "`{}` with {} arguments",
                 f.name(),

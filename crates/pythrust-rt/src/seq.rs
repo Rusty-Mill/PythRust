@@ -2018,6 +2018,76 @@ pub unsafe extern "C" fn pt_seq_fsum(s: *const PtSeq, start: f64) -> f64 {
     crate::fsum::fsum(start, items.iter().map(|&w| f64::from_bits(w)))
 }
 
+/// `sum(s, start)` of a list of ints; `*status` is 1, and the result 0,
+/// when an addition overflows, as each addition of the loop it stands
+/// for is checked.
+///
+/// # Safety
+///
+/// `s` is a live list whose items are ints, and `status` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_seq_isum(s: *const PtSeq, start: i64, status: *mut u8) -> i64 {
+    // SAFETY: guaranteed by the caller.
+    let s = unsafe { seq(s as u64) };
+    let total = isum(start, &s.items.borrow());
+    // SAFETY: guaranteed by the caller.
+    unsafe { *status = u8::from(total.is_none()) };
+    total.unwrap_or(0)
+}
+
+/// `min(s)` of a list of ints that is not empty; 0 for an empty one,
+/// which generated code raises for before it asks.
+///
+/// # Safety
+///
+/// `s` is a live list whose items are ints.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_seq_imin(s: *const PtSeq) -> i64 {
+    // SAFETY: guaranteed by the caller.
+    let s = unsafe { seq(s as u64) };
+    let items = s.items.borrow();
+    items.iter().map(|v| *v as i64).min().unwrap_or(0)
+}
+
+/// `max(s)`, as [`pt_seq_imin`].
+///
+/// # Safety
+///
+/// `s` is a live list whose items are ints.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_seq_imax(s: *const PtSeq) -> i64 {
+    // SAFETY: guaranteed by the caller.
+    let s = unsafe { seq(s as u64) };
+    let items = s.items.borrow();
+    items.iter().map(|v| *v as i64).max().unwrap_or(0)
+}
+
+/// `start` and then each of `items`, added in order: `None` when an
+/// addition overflows.
+///
+/// Small numbers are added without a check of each. When every item is
+/// within 32 bits, there are fewer than 2^31 of them and `start` is
+/// within 63 bits, no sum of `start` and the first few can overflow, so
+/// one pass adds them and finds whether they were all small, which the
+/// compiler turns into wide adds. Anything else is added an item at a
+/// time, each addition checked.
+fn isum(start: i64, items: &[u64]) -> Option<i64> {
+    let (mut wide, mut sum) = (0_u64, 0_i64);
+    for v in items {
+        let x = *v as i64;
+        // A negative number's bits, flipped: how wide either is.
+        wide |= (x ^ (x >> 63)) as u64;
+        sum = sum.wrapping_add(x);
+    }
+    let few = u32::try_from(items.len()).is_ok_and(|n| n < 1 << 31);
+    if wide < 1 << 31 && few && start.unsigned_abs() < 1 << 62 {
+        return start.checked_add(sum);
+    }
+    items
+        .iter()
+        .try_fold(start, |total, v| total.checked_add(*v as i64))
+}
+
 /// `len(s)`.
 ///
 /// # Safety
@@ -3126,6 +3196,58 @@ pub unsafe extern "C" fn pt_list_slice(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ints_are_summed_as_one_checked_addition_after_another() {
+        let slots = |xs: &[i64]| xs.iter().map(|x| *x as u64).collect::<Vec<u64>>();
+        let checked =
+            |start: i64, xs: &[i64]| xs.iter().try_fold(start, |total, x| total.checked_add(*x));
+        let (max, min, half) = (i64::MAX, i64::MIN, 1_i64 << 62);
+        // Small and wide items, at the edges of what the quick pass
+        // takes, and sums that overflow on the way though not at the end.
+        let lists: [&[i64]; 9] = [
+            &[],
+            &[1, -2, 3],
+            &[i64::from(i32::MAX), i64::from(i32::MIN), -1],
+            &[1 << 31, -(1 << 31) - 1],
+            &[max, 1, -1],
+            &[max, -1, 1],
+            &[min, 0],
+            &[half, half - 1, 1],
+            &[1, -1],
+        ];
+        for xs in lists {
+            for start in [0, 1, -1, half - 1, half, -half, max, min] {
+                assert_eq!(
+                    isum(start, &slots(xs)),
+                    checked(start, xs),
+                    "{start} {xs:?}"
+                );
+            }
+        }
+        let many = vec![i64::from(i32::MIN); 5000];
+        assert_eq!(isum(7, &slots(&many)), checked(7, &many));
+    }
+
+    #[test]
+    fn the_least_and_greatest_int_of_a_list_are_signed() {
+        let s = make(
+            b"li",
+            &[3, (-7_i64) as u64, i64::MAX as u64, i64::MIN as u64, 3],
+        );
+        let (empty, mut status) = (make(b"li", &[]), 0);
+        // SAFETY: both are live lists of ints, freed here.
+        unsafe {
+            assert_eq!((pt_seq_imin(s), pt_seq_imax(s)), (i64::MIN, i64::MAX));
+            assert_eq!((pt_seq_imin(empty), pt_seq_imax(empty)), (0, 0));
+            assert_eq!((pt_seq_isum(empty, 5, &mut status), status), (5, 0));
+            assert_eq!((pt_seq_isum(s, 0, &mut status), status), (-2, 0));
+            // From 5 the third addition overflows: no sum.
+            assert_eq!((pt_seq_isum(s, 5, &mut status), status), (0, 1));
+            pt_seq_dec(s);
+            pt_seq_dec(empty);
+        }
+    }
 
     /// A new sequence of type `desc` holding `items`.
     fn make(desc: &'static [u8], items: &[u64]) -> *mut PtSeq {
