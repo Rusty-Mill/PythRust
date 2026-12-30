@@ -1,6 +1,10 @@
 //! Native surface for PythRust.
 #![forbid(unsafe_code)]
 
+mod svg;
+pub use svg::vector_shape;
+
+use base64::{engine::general_purpose::STANDARD, Engine};
 use fontdue::Font;
 use minifb::{InputCallback, Key, MouseButton, MouseMode, Window, WindowOptions};
 use std::collections::HashMap;
@@ -75,6 +79,7 @@ impl InputCallback for Keyboard {
             Key::Tab if self.left_shift || self.right_shift => "BackTab".to_owned(),
             Key::Backspace
             | Key::Delete
+            | Key::Insert
             | Key::Left
             | Key::Right
             | Key::Up
@@ -127,6 +132,7 @@ struct Surface {
 }
 
 thread_local! {
+    static IMAGES: RefCell<Vec<(String, Reference)>> = const { RefCell::new(Vec::new()) };
     static CURRENT: RefCell<Option<Surface>> = const { RefCell::new(None) };
 }
 
@@ -242,6 +248,7 @@ pub fn start(title: &str, width: i64, height: i64) -> io::Result<()> {
 }
 
 pub fn close() {
+    IMAGES.with_borrow_mut(Vec::clear);
     CURRENT.set(None);
 }
 
@@ -283,6 +290,10 @@ impl Reference {
     }
 
     fn load_png(path: &std::path::Path) -> io::Result<Self> {
+        Self::decode_png(&Self::read_png(path)?)
+    }
+
+    fn read_png(path: &std::path::Path) -> io::Result<Vec<u8>> {
         use std::io::Read;
         const LIMIT: u64 = 16 << 20;
         let info = path.symlink_metadata()?;
@@ -296,6 +307,14 @@ impl Reference {
         if bytes.len() as u64 > LIMIT {
             return Err(io::Error::other("PNG exceeds 16 MiB"));
         }
+        Ok(bytes)
+    }
+
+    fn decode_png(bytes: &[u8]) -> io::Result<Self> {
+        Self::decode_pixels(bytes, false)
+    }
+
+    fn decode_pixels(bytes: &[u8], keep_alpha: bool) -> io::Result<Self> {
         let mut decoder =
             png::Decoder::new_with_limits(io::Cursor::new(bytes), png::Limits { bytes: 32 << 20 });
         decoder.set_transformations(png::Transformations::normalize_to_color8());
@@ -321,7 +340,11 @@ impl Reference {
                 [r, g, b, a] => (u32::from_be_bytes([0, *r, *g, *b]), *a),
                 _ => return Err(io::Error::other("Unsupported PNG format")),
             };
-            pixels.push(tint_pixel(0xffffff, rgb, alpha.into()));
+            pixels.push(if keep_alpha {
+                rgb | (u32::from(alpha) << 24)
+            } else {
+                tint_pixel(0xffffff, rgb, alpha.into())
+            });
         }
         Ok(Self {
             pixels,
@@ -333,22 +356,48 @@ impl Reference {
         let mut file = tempfile::NamedTempFile::new_in(
             path.parent().unwrap_or_else(|| std::path::Path::new(".")),
         )?;
+        self.write_png(file.as_file_mut())?;
+        file.as_file().sync_all()?;
+        file.persist_noclobber(path).map_err(|e| e.error)?;
+        Ok(())
+    }
+
+    fn write_png(&self, output: impl io::Write) -> io::Result<()> {
+        self.write_pixels(output, false)
+    }
+
+    fn write_pixels(&self, output: impl io::Write, alpha: bool) -> io::Result<()> {
         let mut encoder = png::Encoder::new(
-            file.as_file_mut(),
+            output,
             self.width as u32,
             (self.pixels.len() / self.width) as u32,
         );
-        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_color(if alpha {
+            png::ColorType::Rgba
+        } else {
+            png::ColorType::Rgb
+        });
         let mut writer = encoder.write_header().map_err(io::Error::other)?;
         let mut bytes = Vec::with_capacity(self.pixels.len() * 3);
         for pixel in &self.pixels {
             bytes.extend_from_slice(&pixel.to_be_bytes()[1..]);
+            if alpha {
+                bytes.push((pixel >> 24) as u8);
+            }
         }
         writer.write_image_data(&bytes).map_err(io::Error::other)?;
-        writer.finish().map_err(io::Error::other)?;
-        file.as_file().sync_all()?;
-        file.persist_noclobber(path).map_err(|e| e.error)?;
-        Ok(())
+        writer.finish().map_err(io::Error::other)
+    }
+
+    fn embedded(&self) -> io::Result<String> {
+        let mut bytes = Vec::new();
+        self.write_png(&mut bytes)?;
+        if bytes.len() > 786_432 {
+            return Err(io::Error::other(
+                "Image too large to embed. Use a linked PNG.",
+            ));
+        }
+        Ok(STANDARD.encode(bytes))
     }
 }
 
@@ -361,6 +410,257 @@ fn png_path(path: &str) -> io::Result<PathBuf> {
         return Err(io::Error::other("Choose a .png filename"));
     }
     Ok(path)
+}
+
+// Validate the comment payload without decompressing any pixels on document open.
+fn embedded_bytes(data: &str) -> io::Result<Vec<u8>> {
+    if data.len() <= 1_048_576 {
+        if let Ok(bytes) = STANDARD.decode(data) {
+            if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.ends_with(b"IEND\xaeB\x60\x82") {
+                return Ok(bytes);
+            }
+        }
+    }
+    Err(io::Error::other("Invalid embedded PNG"))
+}
+
+pub fn image_svg(path: &str) -> io::Result<String> {
+    svg::load(path)
+}
+
+pub fn image_png(path: &str) -> io::Result<String> {
+    let image = Reference::decode_pixels(&Reference::read_png(&png_path(path)?)?, true)?;
+    let mut encoded = Vec::new();
+    image.write_pixels(&mut encoded, true)?;
+    if encoded.len() > 786_432 {
+        return Err(io::Error::other(
+            "Image too large for a design. Use a smaller PNG.",
+        ));
+    }
+    Ok(format!(
+        "{}|{}|{}",
+        image.width,
+        image.pixels.len() / image.width,
+        STANDARD.encode(encoded)
+    ))
+}
+
+// Keep a bounded cache of decoded RGBA layers. A render never opens a file.
+fn with_image(data: &str, paint: impl FnOnce(&Reference)) -> bool {
+    cached_image(data, None, paint)
+}
+
+fn cached_image(
+    data: &str,
+    target: Option<(i64, i64, i64)>,
+    paint: impl FnOnce(&Reference),
+) -> bool {
+    let key = match target {
+        Some((w, h, fit)) => std::borrow::Cow::Owned(format!(":{w}:{h}:{fit}:{data}")),
+        None => std::borrow::Cow::Borrowed(data),
+    };
+    if target.is_none() && data.starts_with(':') {
+        return false;
+    }
+    IMAGES.with_borrow_mut(|cache| {
+        if let Some(i) = cache.iter().position(|(name, _)| name == &key) {
+            let hit = cache.remove(i);
+            cache.push(hit);
+        } else {
+            let decoded = match data.strip_prefix("svg:") {
+                Some(payload) => svg::render(payload, target),
+                None => {
+                    embedded_bytes(data).and_then(|bytes| Reference::decode_pixels(&bytes, true))
+                }
+            };
+            let Ok(image) = decoded else {
+                return false;
+            };
+            if cache.len() == 8 {
+                cache.remove(0);
+            }
+            cache.push((key.into_owned(), image));
+        }
+        paint(&cache.last().unwrap().1);
+        true
+    })
+}
+
+pub fn image_size(data: &str) -> String {
+    let mut size = String::new();
+    with_image(data, |src| {
+        size = format!("{},{}", src.width, src.pixels.len() / src.width);
+    });
+    size
+}
+
+// Source-pixel coordinates. An empty result signals a malformed rectangle or image.
+pub fn crop_png(data: &str, region: &str) -> String {
+    if region.len() > 19 {
+        return String::new();
+    }
+    let mut parts = region.split(',').map(|n| n.parse::<usize>().ok());
+    let (Some(Some(x)), Some(Some(y)), Some(Some(w)), Some(Some(h)), None) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return String::new();
+    };
+    let mut result = String::new();
+    with_image(data, |src| {
+        if w == 0
+            || h == 0
+            || x.saturating_add(w) > src.width
+            || y.saturating_add(h) > src.pixels.len() / src.width
+        {
+            return;
+        }
+        let mut pixels = Vec::with_capacity(w * h);
+        for row in src.pixels.chunks_exact(src.width).skip(y).take(h) {
+            pixels.extend_from_slice(&row[x..x + w]);
+        }
+        let mut encoded = Vec::new();
+        if (Reference { width: w, pixels })
+            .write_pixels(&mut encoded, true)
+            .is_ok()
+            && encoded.len() <= 786_432
+        {
+            result = STANDARD.encode(encoded);
+        }
+    });
+    result
+}
+
+pub fn valid_image(data: &str) -> bool {
+    with_image(data, |_| {})
+}
+
+impl Reference {
+    fn paint_image(&self, pixels: &mut [u32], stride: usize, bounds: [i64; 4], fit: i64) {
+        let [x, y, w, h] = bounds;
+        if !(1..=1600).contains(&w) || !(1..=1000).contains(&h) {
+            return;
+        }
+        let sw = self.width as i64;
+        let sh = (self.pixels.len() / self.width) as i64;
+        let (dw, dh) = if fit == 2 {
+            (w, h)
+        } else if (w * sh <= h * sw) == (fit == 0) {
+            (w, ((w * sh + sw / 2) / sw).max(1))
+        } else {
+            (((h * sw + sh / 2) / sh).max(1), h)
+        };
+        let ox = (w - dw).div_euclid(2);
+        let oy = (h - dh).div_euclid(2);
+        for dy in y.max(0)..y.saturating_add(h).min((pixels.len() / stride) as i64) {
+            let v = dy - y - oy;
+            if !(0..dh).contains(&v) {
+                continue;
+            }
+            let sy = (2 * v + 1) * sh / (2 * dh);
+            for dx in x.max(0)..x.saturating_add(w).min(stride as i64) {
+                let u = dx - x - ox;
+                if !(0..dw).contains(&u) {
+                    continue;
+                }
+                let sx = (2 * u + 1) * sw / (2 * dw);
+                let src = self.pixels[(sy * sw + sx) as usize];
+                let dst = &mut pixels[dy as usize * stride + dx as usize];
+                *dst = tint_pixel(*dst, src, src >> 24);
+            }
+        }
+    }
+}
+
+pub fn image(x: i64, y: i64, w: i64, h: i64, fit: i64, data: &str) {
+    draw(|s| {
+        let target = data.starts_with("svg:").then_some((w, h, fit));
+        cached_image(data, target, |src| {
+            src.paint_image(&mut s.pixels, s.width, [x, y, w, h], fit)
+        });
+    });
+}
+
+#[test]
+fn image_modes_clip_and_preserve_transparency() {
+    let image = Reference {
+        width: 2,
+        pixels: vec![0x80ff0000, 0xff00ff00],
+    };
+    let mut encoded = Vec::new();
+    image.write_pixels(&mut encoded, true).unwrap();
+    let data = STANDARD.encode(encoded);
+    assert!(valid_image(&data));
+    assert!(!valid_image("bad"));
+    assert_eq!(image_size(&data), "2,1");
+    for invalid in ["0,0,0,1", "1,0,2,1", "0,1,1,1", "-1,0,1,1", "0,0,1,1,9"] {
+        assert!(crop_png(&data, invalid).is_empty());
+    }
+    for (rect, expected) in [("0,0,1,1", 0x80ff0000), ("1,0,1,1", 0xff00ff00)] {
+        let cropped = crop_png(&data, rect);
+        assert_eq!(image_size(&cropped), "1,1");
+        assert!(with_image(&cropped, |part| assert_eq!(
+            part.pixels,
+            [expected]
+        )));
+    }
+    with_image(&data, |src| {
+        let mut frame = [0x0000ff; 9];
+        src.paint_image(&mut frame, 3, [0, 0, 2, 3], 0);
+        assert_eq!(
+            frame,
+            [255, 255, 255, 0x80007f, 0x00ff00, 255, 255, 255, 255]
+        );
+        src.paint_image(&mut frame, 3, [0, 0, 1, 2], 1);
+        assert_eq!(frame[0], 0x00ff00);
+        src.paint_image(&mut frame, 3, [-1, 0, 2, 3], 2);
+        assert_eq!(frame[6], 0x00ff00);
+        assert_eq!(frame[7], 255);
+    });
+}
+
+pub fn valid_snapshot(data: &str) -> bool {
+    embedded_bytes(data).is_ok()
+}
+
+pub fn snapshot_data() -> io::Result<String> {
+    CURRENT.with_borrow(|slot| {
+        slot.as_ref()
+            .and_then(|s| s.reference.as_ref())
+            .ok_or_else(|| io::Error::other("Capture a snapshot first"))?
+            .embedded()
+    })
+}
+
+pub fn restore_snapshot(data: &str) -> io::Result<String> {
+    let image = Reference::decode_png(&embedded_bytes(data)?)?;
+    let size = image.size();
+    CURRENT.with_borrow_mut(|slot| {
+        let s = slot
+            .as_mut()
+            .ok_or_else(|| io::Error::other("Open a window first"))?;
+        s.reference = Some(image);
+        Ok(size)
+    })
+}
+
+#[test]
+fn embedded_reference_is_portable_and_bounded() {
+    let image = Reference {
+        width: 2,
+        pixels: vec![0, 0xffffff, 0x123456, 0x456789],
+    };
+    let data = image.embedded().unwrap();
+    assert!(valid_snapshot(&data));
+    let decoded = Reference::decode_png(&embedded_bytes(&data).unwrap()).unwrap();
+    assert_eq!(decoded.pixels, image.pixels);
+    assert_eq!(decoded.size(), "2 x 2");
+    assert!(!valid_snapshot(&format!("{data}\n")));
+    assert!(!valid_snapshot(&STANDARD.encode(b"not a png")));
+    assert!(!valid_snapshot(&"a".repeat(1_048_577)));
 }
 
 pub fn snapshot_png(path: &str, load: bool) -> io::Result<String> {
@@ -386,7 +686,14 @@ pub fn snapshot_png(path: &str, load: bool) -> io::Result<String> {
 }
 
 // Restore the window even if comparison or file output fails.
-pub fn export_canvas(path: &str, mode: i64, amount: i64) -> io::Result<()> {
+pub fn export_canvas(
+    path: &str,
+    mode: i64,
+    amount: i64,
+    x: i64,
+    y: i64,
+    scale: i64,
+) -> io::Result<()> {
     CURRENT.with_borrow_mut(|slot| {
         let s = slot
             .as_mut()
@@ -407,7 +714,7 @@ pub fn export_canvas(path: &str, mode: i64, amount: i64) -> io::Result<()> {
             s.reference
                 .as_ref()
                 .ok_or_else(|| io::Error::other("Capture a snapshot first"))?
-                .compare(&mut image.pixels, image.width, mode, amount);
+                .compare(&mut image.pixels, image.width, mode, amount, (x, y, scale));
         }
         image.save_png(&png_path(path)?)
     })
@@ -469,18 +776,35 @@ pub fn snapshot(clear: bool) {
 }
 
 impl Reference {
-    fn compare(&self, live: &mut [u32], width: usize, mode: i64, amount: i64) -> i64 {
-        let overlap =
-            width.min(self.width) * (live.len() / width).min(self.pixels.len() / self.width);
-        let mut changed = self.pixels.len() - overlap;
+    fn compare(
+        &self,
+        live: &mut [u32],
+        width: usize,
+        mode: i64,
+        amount: i64,
+        (left, top, scale): (i64, i64, i64),
+    ) -> i64 {
+        let scale = scale.clamp(1, 400) as usize;
+        let height = self.pixels.len() / self.width;
+        let sw = (self.width * scale / 100).max(1);
+        let sh = (height * scale / 100).max(1);
+        // Start with the union before subtracting overlap. Off-board reference
+        // pixels still count even though the exported image clips them.
+        let mut changed = sw * sh;
         let opacity = (amount.clamp(0, 100) * 255 + 50) as u32 / 100;
         let split = width * amount.clamp(0, 100) as usize / 100;
         for (i, color) in live.iter_mut().enumerate() {
             let x = i % width;
-            let old = self
-                .pixels
-                .get(i / width * self.width + x)
-                .filter(|_| x < self.width);
+            let col = (x as i64).saturating_sub(left) as usize;
+            let row = ((i / width) as i64).saturating_sub(top) as usize;
+            let old = if col < sw && row < sh {
+                changed -= 1;
+                let sx = (2 * col + 1) * self.width / (2 * sw);
+                let sy = (2 * row + 1) * height / (2 * sh);
+                Some(&self.pixels[sy * self.width + sx])
+            } else {
+                None
+            };
             let differs = old != Some(color);
             changed += usize::from(differs);
             match mode {
@@ -505,14 +829,31 @@ impl Reference {
     }
 }
 
-pub fn compare_canvas(mode: i64, amount: i64) -> i64 {
+pub fn compare_canvas(mode: i64, amount: i64, x: i64, y: i64, scale: i64) -> i64 {
     let mut count = -1;
     draw(|s| {
         if let (Some(_), Some(reference)) = (&s.saved, &s.reference) {
-            count = reference.compare(&mut s.pixels, s.width, mode, amount);
+            count = reference.compare(&mut s.pixels, s.width, mode, amount, (x, y, scale));
         }
     });
     count
+}
+
+#[test]
+fn reference_alignment_scales_clips_and_counts_both_edges() {
+    let image = Reference {
+        pixels: vec![1, 2, 3, 4],
+        width: 2,
+    };
+    let mut live = [0, 3, 0, 0];
+    assert_eq!(image.compare(&mut live, 2, 1, 100, (1, -1, 100)), 6);
+    assert_eq!(live, [0, 3, 0, 0]);
+    assert_eq!(image.compare(&mut live, 2, 2, 100, (-1, 0, 100)), 6);
+    assert_eq!(live, [2, 3, 4, 0]);
+    let mut scaled = [1, 1, 2, 2, 1, 1, 2, 2, 3, 3, 4, 4, 3, 3, 4, 4];
+    assert_eq!(image.compare(&mut scaled, 4, 3, 50, (0, 0, 200)), 0);
+    assert_eq!(image.compare(&mut [4], 1, 1, 50, (0, 0, 50)), 0);
+    assert_eq!(image.compare(&mut [4], 1, 1, 50, (i64::MIN, 0, 100)), 5);
 }
 
 #[test]
@@ -522,15 +863,18 @@ fn reference_compares_logical_pixels_across_resizes() {
         width: 2,
     };
     let mut live = [0, 0, 0];
-    assert_eq!(baseline.compare(&mut live, 3, 3, 50), 4);
+    assert_eq!(baseline.compare(&mut live, 3, 3, 50, (0, 0, 100)), 4);
     assert_eq!(live, [0x8c8c8c, 0xe22262, 0xe22262]);
     let mut narrow = [0, 0];
-    assert_eq!(baseline.compare(&mut narrow, 1, 1, 50), 3);
+    assert_eq!(baseline.compare(&mut narrow, 1, 1, 50, (0, 0, 100)), 3);
     assert_eq!(narrow, [0, 0x800000]);
     let mut split = [1, 2, 3, 4];
-    assert_eq!(baseline.compare(&mut split, 4, 2, 50), 6);
+    assert_eq!(baseline.compare(&mut split, 4, 2, 50, (0, 0, 100)), 6);
     assert_eq!(split, [0, 0xffffff, 0x147768, 4]);
-    assert_eq!(baseline.compare(&mut baseline.pixels.clone(), 2, 3, 50), 0);
+    assert_eq!(
+        baseline.compare(&mut baseline.pixels.clone(), 2, 3, 50, (0, 0, 100)),
+        0
+    );
 }
 
 pub fn end_canvas(x: i64, y: i64, percent: i64) {

@@ -5,10 +5,14 @@ edition = "2021"
 publish = false
 
 [dependencies]
+base64 = "0.22.1"
 arboard = { version = "3", default-features = false }
 minifb = "0.28"
 fontdue = "0.9"
 png = "0.18.1"
 tempfile = "3"
+svgtypes = "0.15.3"
+kurbo = "0.11.3"
+resvg = { version = "0.45.1", default-features = false }
 
 [workspace]

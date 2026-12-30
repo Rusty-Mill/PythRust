@@ -65,6 +65,10 @@ pub(crate) fn add_surface(files: &mut Vec<File>) -> Result<(), String> {
             include_bytes!("../../pythrust-surface/Cargo.toml").as_slice(),
         ),
         (
+            "ui-surface/src/svg.rs",
+            include_bytes!("../../pythrust-surface/src/svg.rs").as_slice(),
+        ),
+        (
             "ui-surface/src/lib.rs",
             include_bytes!("../../pythrust-surface/src/lib.rs").as_slice(),
         ),
@@ -487,6 +491,232 @@ regression()
 }
 
 #[test]
+fn workbench_vector_crop_survives_history_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("field-notes.pyr");
+    let original = include_str!("../../../examples/native-ui/vectors.pyr");
+    std::fs::write(&path, original).unwrap();
+    let (source, _) = include_str!("../../../apps/workbench.pyr")
+        .rsplit_once("\nmain()")
+        .unwrap();
+    let script = format!(
+        r#"{source}
+def regression():
+    sample = Workbench(sys.argv[1])
+    sample.dispatch("5")
+    if not sample.design.enabled or len(sample.design.board.layers) != 6:
+        raise ValueError("Could not open portable vector example")
+    sample.design.choose(5)
+    before = sample.design.flow.source()
+    sample.update("Ctrl+Key7")
+    sample.update("text:1")
+    sample.update("Enter")
+    vector: ui.Layer = sample.design.board.layers[5]
+    if vector.crop != "108,0,208,208" or not vector.image_data.startswith("svg:"):
+        raise ValueError("Crop lost vector source")
+    sample.update("Ctrl+Z")
+    if sample.design.flow.source() != before:
+        raise ValueError("Undo changed vector")
+    sample.update("Ctrl+Y")
+    sample.design.choose(5)
+    sample.update("Ctrl+Key6")
+    sample.update("PageDown")
+    sample.update("Tab")
+    sample.update("text:#FF5522")
+    sample.update("Escape")
+    if sample.design.flow.source() == before:
+        raise ValueError("Cancel lost crop")
+    sample.update("Ctrl+Key6")
+    sample.update("PageDown")
+    sample.update("Right")
+    sample.update("Tab")
+    sample.update("text:#FF5522")
+    sample.update("Enter")
+    changed: ui.Layer = sample.design.board.layers[5]
+    if changed.image_data == vector.image_data or changed.crop != "108,0,208,208":
+        raise ValueError("Shape edit failed")
+    sample.update("Ctrl+Z")
+    prior: ui.Layer = sample.design.board.layers[5]
+    if prior.image_data != vector.image_data:
+        raise ValueError("Shape undo failed")
+    sample.update("Ctrl+Y")
+    sample.design.choose(5)
+    sample.update("Ctrl+Key6")
+    for turn in range(4):
+        sample.update("PageUp")
+    sample.update("Ctrl+Key5")
+    points: ui.VectorEditor = sample.design.shapes
+    if points.point != 0 or points.index != 7:
+        raise ValueError("Point mode unavailable")
+    px = points.point_left(1)
+    py = points.point_top(1)
+    sample.update("down " + str(px) + " " + str(py))
+    sample.update("drag " + str(px) + " " + str(py - 20))
+    sample.update("up " + str(px) + " " + str(py - 20))
+    if points.point != 1 or points.point_y[1] != 141:
+        raise ValueError("Quadratic handle drag failed")
+    sample.update("Shift+Up")
+    unsplit = points.data
+    sample.update("Delete")
+    if points.data != unsplit or sample.design.shape_error == "":
+        raise ValueError("Deleted a control handle")
+    sample.update("Insert")
+    if points.point != 2 or len(points.point_x) != 13 or sample.design.shape_error != "":
+        raise ValueError("Quadratic subdivision failed")
+    sample.update("Delete")
+    if len(points.point_x) != 11 or "Q 58 131" not in points.values[4]:
+        raise ValueError("Failed to restore split quadratic")
+    sample.update("down " + str(sample.design.bar_x + 60) + " 538")
+    if points.point != 2 or points.point_x[2] != 56:
+        raise ValueError("Split button did not select midpoint")
+    sample.update("Up")
+    view: ui.ImageCrop = points.view
+    ax = view.left + 413 * view.view_w // view.width
+    ay = view.top + 164 * view.view_h // view.height
+    sample.update("down " + str(ax) + " " + str(ay))
+    if len(points.point_x) != 14 or points.point_x[points.point] < 411 or points.point_x[points.point] > 414:
+        raise ValueError("Click did not add an anchor on the closing shoreline")
+    inserted = points.point
+    start_y = points.point_y[inserted]
+    sample.update("drag " + str(ax) + " " + str(ay - 10))
+    sample.update("up " + str(ax) + " " + str(ay - 10))
+    if points.point != inserted or points.point_y[inserted] != start_y - 10:
+        raise ValueError("Inserted anchor could not be dragged immediately")
+    sample.update("Ctrl+Key5")
+    if points.point != -1 or "Q 29 151 55.75 152.75" not in sample.design.shape_box.text:
+        raise ValueError("Midpoint adjustment lost when returning to Path")
+    sample.update("Enter")
+    after_points = sample.design.flow.source()
+    sample.update("Ctrl+Z")
+    if sample.design.flow.source() == after_points:
+        raise ValueError("Point edit undo failed")
+    sample.update("Ctrl+Y")
+    if sample.design.flow.source() != after_points:
+        raise ValueError("Point edit redo failed")
+    sample.update("down 36 650")
+    sample.update("Escape")
+    if sample.design.flow.source() != after_points:
+        raise ValueError("Cancel changed the design")
+    sample.update("Ctrl+Key4")
+    if len(sample.design.board.layers) != 7:
+        raise ValueError("Triangle shortcut failed")
+    sample.update("Ctrl+Z")
+    sample.update("down 90 650")
+    sample.update("up 90 650")
+    if len(sample.design.board.layers) != 7 or sample.design.selected != 6:
+        raise ValueError("Oval button did not insert and select a layer")
+    sample.update("Ctrl+Key6")
+    sample.update("Ctrl+Key5")
+    if len(sample.design.shapes.point_x) != 13:
+        raise ValueError("New oval cannot be edited")
+    sample.update("Escape")
+    sample.update("Ctrl+Z")
+    if sample.design.flow.source() != after_points:
+        raise ValueError("Shape undo failed")
+    sample.update("Ctrl+Y")
+    if len(sample.design.board.layers) != 7:
+        raise ValueError("Shape redo failed")
+    sample.update("Ctrl+S")
+    reopened = Workbench(sys.argv[1])
+    reopened.dispatch("5")
+    if not reopened.design.enabled or reopened.design.flow.source() != sample.design.flow.source():
+        raise ValueError("Vector crop did not reopen")
+regression()
+"#
+    );
+    assert_eq!(
+        run_workbench(&[path.to_string_lossy().into_owned()], &script).unwrap(),
+        std::process::ExitCode::SUCCESS
+    );
+    assert!(std::fs::read_to_string(path)
+        .unwrap()
+        .contains("|~c108,0,208,208|~isvg:"));
+}
+
+#[test]
+fn workbench_places_embedded_png_and_restores_without_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("images.pyr");
+    let png = dir.path().join("image.png");
+    std::fs::write(
+        &png,
+        include_bytes!("../../../examples/native-ui/digest-before.png"),
+    )
+    .unwrap();
+    let (source, _) = include_str!("../../../apps/workbench.pyr")
+        .rsplit_once("\nmain()")
+        .unwrap();
+    let script = format!(
+        r#"{source}
+def regression():
+    sample = Workbench(sys.argv[1])
+    sample.dispatch("5")
+    before = sample.design.flow.source()
+    sample.update("Ctrl+Key9")
+    sample.update("Enter")
+    if sample.design.layer_mode != "" or sample.design.selected != 7:
+        raise ValueError("could not place PNG")
+    photo: ui.Layer = sample.design.board.layers[7]
+    if photo.kind != "Image" or photo.width != 441 or photo.height != 368:
+        raise ValueError("incorrect image bounds")
+    sample.update("down 984 300")
+    if photo.value != 1:
+        raise ValueError("cover control")
+    sample.update("Ctrl+Key7")
+    sample.update("Shift+Left")
+    sample.update("Right")
+    sample.update("Escape")
+    if photo.crop != "":
+        raise ValueError("cancel changed image")
+    sample.update("down 1000 424")
+    sample.update("Shift+Up")
+    sample.update("Down")
+    sample.update("Enter")
+    if photo.crop != "0,1,480,399" or photo.cropped_data == "":
+        raise ValueError("crop inspector")
+    sample.update("Ctrl+Z")
+    sample.update("Ctrl+Z")
+    sample.update("Ctrl+Z")
+    if sample.design.flow.source() != before:
+        raise ValueError("undo PNG placement")
+    sample.update("Ctrl+Y")
+    sample.update("Ctrl+Y")
+    sample.update("Ctrl+Y")
+    sample.update("Ctrl+S")
+
+regression()
+"#
+    );
+    assert_eq!(
+        run_workbench(&[path.to_string_lossy().into_owned()], &script).unwrap(),
+        std::process::ExitCode::SUCCESS
+    );
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("|Image|") && saved.contains("|~iiVBOR"));
+    let other = dir.path().join("portable");
+    std::fs::create_dir(&other).unwrap();
+    let copy = other.join("copy.pyr");
+    std::fs::write(&copy, saved).unwrap();
+    let reopen = format!(
+        r#"{source}
+def regression():
+    sample = Workbench(sys.argv[1])
+    sample.dispatch("5")
+    if not sample.design.enabled or len(sample.design.board.layers) != 8:
+        raise ValueError("missing embedded layer")
+    photo: ui.Layer = sample.design.board.layers[7]
+    if photo.value != 1 or photo.image_data == "" or photo.crop != "0,1,480,399":
+        raise ValueError("missing image pixels")
+regression()
+"#
+    );
+    assert_eq!(
+        run_workbench(&[copy.to_string_lossy().into_owned()], &reopen).unwrap(),
+        std::process::ExitCode::SUCCESS
+    );
+}
+
+#[test]
 fn workbench_library_structure() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("library-tree.pyr");
@@ -512,6 +742,9 @@ def regression():
     before = sample.design.flow.source()
     sample.update("Ctrl+N")
     sample.update("BackTab")
+    if sample.design.png_action != 4:
+        raise ValueError("place image tab")
+    sample.update("BackTab")
     sample.update("Enter")
     if sample.design.layer_mode != "PNG" or sample.design.png_error == "":
         raise ValueError("export without active comparison")
@@ -525,10 +758,40 @@ def regression():
     sample.update("down 156 405")
     if sample.design.compare_mode != 1 or sample.design.compare_amount != 60:
         raise ValueError("snapshot controls")
+    sample.update("Ctrl+Space")
+    sample.update("Shift+Right")
+    sample.update("PageDown")
+    sample.update("Enter")
+    sample.update("down 28 210")
+    sample.update("Home")
+    sample.update("Escape")
+    if sample.design.placement.x != 10 or sample.design.placement.scale != 99 or sample.design.layer_mode != "":
+        raise ValueError("reference apply and cancel")
     sample.update("Ctrl+M")
     sample.update("Ctrl+M")
     if sample.design.compare_mode != 3 or sample.design.flow.source() != before:
         raise ValueError("comparison changed document")
+    sample.design.reference_file = "sample.png"
+    sample.update("Ctrl+Key8")
+    sample.update("text:Review")
+    sample.update("Ctrl+Enter")
+    if len(sample.design.flow.references) != 1 or sample.design.layer_mode != "":
+        raise ValueError("save reference")
+    saved: ui.SavedReference = sample.design.flow.references[0]
+    if saved.label != "Review" or saved.scale != 99 or saved.x != 10 or saved.mode != 3 or saved.amount != 60:
+        raise ValueError("reference view settings")
+    sample.update("Ctrl+Key8")
+    sample.update("Enter")
+    if sample.design.saved_error == "" or sample.design.reference_file != "sample.png":
+        raise ValueError("unavailable reference")
+    sample.update("Ctrl+Delete")
+    sample.update("Ctrl+Delete")
+    if sample.design.flow.source() != before:
+        raise ValueError("unlink reference")
+    sample.update("Ctrl+Z")
+    if len(sample.design.flow.references) != 1:
+        raise ValueError("undo reference unlink")
+    sample.update("Ctrl+Y")
     sample.update("down 90 545")
     if sample.design.compare_mode != 0 or sample.design.reference_name != "":
         raise ValueError("clear snapshot")

@@ -1,5 +1,5 @@
 # Windows smoke check using only the sample or Workbench process launched here.
-param([switch]$PngTest, [switch]$CompareTest, [switch]$WatchTest, [switch]$ReconcileTest, [switch]$LibraryTreeTest, [switch]$RefreshTest, [switch]$LibraryTest, [switch]$StructureTest, [switch]$DeliveryTest, [switch]$VariantTest, [switch]$OverrideTest, [switch]$OverlapTest, [switch]$RenameTest, [switch]$ToolbarTest, [switch]$CaptionTest, [switch]$HeightTest, [switch]$WidthTest, [switch]$SpanTest, [switch]$CollectionTest, [switch]$AdaptiveTest, [switch]$TypeTest, [switch]$SplitTest, [switch]$DesignTest, [switch]$StandaloneTest, [switch]$ColorsTest, [switch]$StackTest, [switch]$BoardsTest, [switch]$TourTest)
+param([switch]$CurveTest, [switch]$VectorTest, [switch]$ImageTest, [switch]$EmbedTest, [switch]$SavedTest, [switch]$PositionTest, [switch]$PngTest, [switch]$CompareTest, [switch]$WatchTest, [switch]$ReconcileTest, [switch]$LibraryTreeTest, [switch]$RefreshTest, [switch]$LibraryTest, [switch]$StructureTest, [switch]$DeliveryTest, [switch]$VariantTest, [switch]$OverrideTest, [switch]$OverlapTest, [switch]$RenameTest, [switch]$ToolbarTest, [switch]$CaptionTest, [switch]$HeightTest, [switch]$WidthTest, [switch]$SpanTest, [switch]$CollectionTest, [switch]$AdaptiveTest, [switch]$TypeTest, [switch]$SplitTest, [switch]$DesignTest, [switch]$StandaloneTest, [switch]$ColorsTest, [switch]$StackTest, [switch]$BoardsTest, [switch]$TourTest)
 $ErrorActionPreference = "Stop"
 $adaptiveName = 'adaptive'
 if ($OverlapTest) { $StackTest = $true }
@@ -33,9 +33,9 @@ public static class PreviewWindow {
 }
 "@
 function Save-WorkbenchImage($window, $name) {
-    if ($AdaptiveTest -or $OverrideTest) {
+    if ($AdaptiveTest -or $OverrideTest -or $CurveTest) {
         $bounds = [PreviewWindow+Bounds]::new()
-        if (![PreviewWindow]::GetClientRect($window,[ref]$bounds) -or $bounds.right -lt 240) { throw "Missing adaptive sample" }
+        if (![PreviewWindow]::GetClientRect($window,[ref]$bounds) -or $bounds.right -lt 240) { throw "Missing sample client area" }
         $image = [Drawing.Bitmap]::new($bounds.right,$bounds.bottom)
     } elseif ($name -eq 'prototype-wide-windows.png') {
         $bounds = [PreviewWindow+Bounds]::new()
@@ -62,7 +62,7 @@ function Save-WorkbenchImage($window, $name) {
 }
 function Send-WorkbenchKey($window, $vk) {
     $scan = [PreviewWindow]::MapVirtualKeyW($vk,0) -shl 16
-    if (($vk -ge 33 -and $vk -le 40) -or $vk -eq 46) { $scan = $scan -bor 0x01000000 }
+    if (($vk -ge 33 -and $vk -le 40) -or $vk -eq 45 -or $vk -eq 46) { $scan = $scan -bor 0x01000000 }
     [void][PreviewWindow]::PostMessageW($window,256,$vk,($scan -bor 1))
     [void][PreviewWindow]::PostMessageW($window,257,$vk,($scan -bor -1073741823))
 }
@@ -74,6 +74,12 @@ function Send-PreviewShortcut($window, $vk) {
     [void][PreviewWindow]::PostMessageW($window,257,17,($scan -bor -1073741823))
     Start-Sleep -Seconds 2
 }
+if ($VectorTest) { $ImageTest = $true }
+if ($ImageTest) { $PngTest = $true }
+if ($EmbedTest) {
+    if ($StandaloneTest) { $PngTest = $true } else { $SavedTest = $true }
+}
+if ($SavedTest -or $PositionTest) { $PngTest = $true }
 if ($PngTest) { $CompareTest = $true }
 $fixture = Join-Path $PSScriptRoot 'preview-example.md'
 if ($TypeTest) { $fixture = 'examples/native-ui/typography.pyr' }
@@ -98,6 +104,13 @@ if ($WatchTest -or $PngTest) {
     Copy-Item -LiteralPath 'examples/native-ui/linked-cards.pyr' -Destination $watchFile
     Copy-Item -LiteralPath 'examples/native-ui/refresh.pyr' -Destination $fixture
     $watchOriginal = [IO.File]::ReadAllText($watchFile)
+    if ($ImageTest) {
+        $fixture = Join-Path $watchDir.FullName 'design.pyr'
+        if ($VectorTest -and !$StandaloneTest) {
+            Copy-Item -LiteralPath 'examples/native-ui/inlet.svg' -Destination (Join-Path $watchDir.FullName 'inlet.svg')
+        }
+        Copy-Item -LiteralPath 'examples/native-ui/digest-before.png' -Destination (Join-Path $watchDir.FullName 'image.png')
+    }
 }
 if ($CollectionTest) { $fixture = "examples/native-ui/$adaptiveName.pyr" }
 if ($BoardsTest) { $fixture = 'examples/native-ui/tour.pyr' }
@@ -109,13 +122,23 @@ if ($SplitTest) {
     $fixture = 'examples/native-ui/counter.pyr'
 }
 $arguments = @('workbench')
+if ($CurveTest) {
+    $arguments = @('run')
+    $fixture = 'examples/native-ui/curves.pyr'
+}
 if ($AdaptiveTest) {
     $fixture = "examples/native-ui/$adaptiveName.pyr"
     $arguments = @('run')
 }
 if ($DesignTest -or $TypeTest -or $ColorsTest -or $StackTest -or $BoardsTest) { $arguments += '--design' }
 $arguments += ('"' + $fixture + '"')
-if ($CompareTest -and $StandaloneTest) {
+if ($CurveTest -and $StandaloneTest) {
+    $child = Start-Process -FilePath "$PWD/examples/native-ui/curves.exe" -WindowStyle Normal -PassThru
+} elseif ($VectorTest -and $StandaloneTest) {
+    $child = Start-Process -FilePath "$PWD/examples/native-ui/vectors.exe" -WorkingDirectory $watchDir.FullName -WindowStyle Normal -PassThru
+} elseif ($ImageTest -and $StandaloneTest) {
+    $child = Start-Process -FilePath "$PWD/examples/native-ui/images.exe" -WorkingDirectory $watchDir.FullName -WindowStyle Normal -PassThru
+} elseif ($CompareTest -and $StandaloneTest) {
     $compareLaunch = @{}
     if ($PngTest) { $compareLaunch.WorkingDirectory = $watchDir.FullName }
     $child = Start-Process -FilePath "$PWD/examples/native-ui/compare.exe" -WindowStyle Normal -PassThru @compareLaunch -RedirectStandardError "$PWD/.enjoy-logs/compare-errors-$PID.log"
@@ -167,6 +190,18 @@ try {
         if ($child.MainWindowTitle -notlike $titlePattern) { throw "Waiting for the Designer window timed out" }
     }
     Start-Sleep -Milliseconds 1200
+    if ($CurveTest) {
+        $mode = 'interpreted'
+        if ($StandaloneTest) { $mode = 'native' }
+        if ($child.MainWindowTitle -notlike '*Curve studio*') { throw 'Curve studio window did not open' }
+        Save-WorkbenchImage $hwnd "curves-$mode-windows.png"
+        Send-WorkbenchKey $hwnd 46
+        Start-Sleep -Seconds 1
+        Save-WorkbenchImage $hwnd "curves-$mode-removed-windows.png"
+        [void]$child.CloseMainWindow()
+        if (!$child.WaitForExit(5000) -or $child.ExitCode -ne 0) { throw "Curve studio failed to close" }
+        return
+    }
     if ($AdaptiveTest) {
         $mode = 'interpreted'
         if ($StandaloneTest) { $mode = 'native' }
@@ -265,11 +300,152 @@ try {
     }
     if ($OverrideTest) {
         Start-Sleep -Seconds 3
-        if ($PngTest) {
+        if ($VectorTest) {
             if ($StandaloneTest) {
+                Save-WorkbenchImage $hwnd 'vectors-native-windows.png'
+            } else {
+                if ($fixture -ne (Join-Path $watchDir.FullName 'design.pyr')) { throw 'VectorTest requires its isolated fixture' }
+                Send-PreviewShortcut $hwnd 57
+                foreach ($ch in 'inlet.svg'.ToCharArray()) { [void][PreviewWindow]::PostMessageW($hwnd,258,[int]$ch,1) }
+                Start-Sleep -Seconds 1
+                Send-WorkbenchKey $hwnd 13
+                Start-Sleep -Seconds 3
+                Save-WorkbenchImage $hwnd 'designer-svg-windows.png'
+                Send-PreviewShortcut $hwnd 54
+                Send-WorkbenchKey $hwnd 34
+                Start-Sleep -Milliseconds 700
+                Send-WorkbenchKey $hwnd 9
+                foreach ($ch in '#FFF482'.ToCharArray()) { [void][PreviewWindow]::PostMessageW($hwnd,258,[int]$ch,1) }
+                Send-WorkbenchKey $hwnd 9
+                Start-Sleep -Seconds 2
+                Save-WorkbenchImage $hwnd 'designer-shapes-windows.png'
+                for ($n = 0; $n -lt 5; $n++) { Send-WorkbenchKey $hwnd 33; Start-Sleep -Milliseconds 350 }
+                Send-PreviewShortcut $hwnd 53
+                Send-WorkbenchKey $hwnd 9
+                for ($n = 0; $n -lt 25; $n++) { Send-WorkbenchKey $hwnd 38; Start-Sleep -Milliseconds 100 }
+                Start-Sleep -Seconds 2
+                Save-WorkbenchImage $hwnd 'designer-points-windows.png'
+                foreach ($key in @(45,46,45)) { Send-WorkbenchKey $hwnd $key; Start-Sleep -Milliseconds 800 }
+                Save-WorkbenchImage $hwnd 'designer-anchor-windows.png'
+                Send-WorkbenchKey $hwnd 13
+                Start-Sleep -Seconds 2
+                Send-PreviewShortcut $hwnd 55
+                [void][PreviewWindow]::PostMessageW($hwnd,258,49,1)
+                Start-Sleep -Seconds 2
+                Save-WorkbenchImage $hwnd 'designer-svg-crop-windows.png'
+                Send-WorkbenchKey $hwnd 13
+                Start-Sleep -Seconds 2
+                Send-PreviewShortcut $hwnd 83
+                Start-Sleep -Seconds 3
+                $savedVector = [IO.File]::ReadAllText($fixture)
+                if ($savedVector -notmatch '\|inlet\.svg\|~c108,0,208,208\|~isvg:([A-Za-z0-9+/=]+)') { throw 'Vector crop not saved' }
+                $editedXml = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Matches[1]))
+                if (!$editedXml.Contains('Q 29 154.5 55.75 156.25Q 82.5 158 107 180') -or !$editedXml.Contains('#FFF482')) { throw 'Vector point or fill edit not saved' }
+                Send-PreviewShortcut $hwnd 51
+                Save-WorkbenchImage $hwnd 'designer-oval-windows.png'
+                Send-PreviewShortcut $hwnd 83
+                if (![IO.File]::ReadAllText($fixture).Contains('|Ellipse|~isvg:')) { throw 'New ellipse not saved' }
+                Send-PreviewShortcut $hwnd 54
+                Send-PreviewShortcut $hwnd 53
+                Save-WorkbenchImage $hwnd 'designer-oval-points-windows.png'
+                Send-WorkbenchKey $hwnd 27
+            }
+        } elseif ($ImageTest) {
+            if ($StandaloneTest) {
+                Save-WorkbenchImage $hwnd 'images-native-windows.png'
+            } else {
+                if ($fixture -ne (Join-Path $watchDir.FullName 'design.pyr')) { throw 'ImageTest needs its isolated fixture' }
+                Send-PreviewShortcut $hwnd 57
+                Save-WorkbenchImage $hwnd 'designer-image-dialog-windows.png'
+                Send-WorkbenchKey $hwnd 13
+                Start-Sleep -Seconds 3
+                Save-WorkbenchImage $hwnd 'designer-image-windows.png'
+                Send-PreviewShortcut $hwnd 55
+                [void][PreviewWindow]::PostMessageW($hwnd,258,51,1)
+                Start-Sleep -Seconds 2
+                Save-WorkbenchImage $hwnd 'designer-crop-windows.png'
+                Send-WorkbenchKey $hwnd 13
+                Start-Sleep -Seconds 2
+                Save-WorkbenchImage $hwnd 'designer-cropped-windows.png'
+                Send-PreviewShortcut $hwnd 83
+                Start-Sleep -Seconds 3
+                if (![IO.File]::ReadAllText($fixture).Contains('|Image|19|16|441|368|0|0|image.png|~c0,65,480,270|~iiVBOR')) { throw 'Image not saved in design' }
+            }
+        } elseif ($SavedTest) {
+            if ($StandaloneTest -or $fixture -ne (Join-Path $watchDir.FullName 'refresh.pyr')) { throw 'SavedTest requires its isolated Designer fixture' }
+            Send-PreviewShortcut $hwnd 77
+            Send-PreviewShortcut $hwnd 56
+            Send-PreviewShortcut $hwnd 13
+            Send-PreviewShortcut $hwnd 32
+            foreach ($key in @(39,34,13)) { Send-WorkbenchKey $hwnd $key; Start-Sleep -Milliseconds 700 }
+            Send-PreviewShortcut $hwnd 77
+            Send-PreviewShortcut $hwnd 56
+            if ($EmbedTest) { Send-PreviewShortcut $hwnd 69 }
+            foreach ($ch in 'Split review'.ToCharArray()) { [void][PreviewWindow]::PostMessageW($hwnd,258,[int]$ch,1) }
+            Start-Sleep -Seconds 2
+            Send-PreviewShortcut $hwnd 13
+            Send-PreviewShortcut $hwnd 83
+            Start-Sleep -Seconds 3
+            Save-WorkbenchImage $hwnd 'designer-saved-check-windows.png'
+            $saved = [IO.File]::ReadAllText($fixture)
+            $second = '# reference Split review|Artboard 1.png|1|0|99|2|50'
+            if ($EmbedTest) { $second = '# reference Split review|snapshot.png|1|0|99|2|50|iVBOR' }
+            if (!$saved.Contains('# reference Artboard 1|Artboard 1.png|0|0|100|1|50') -or !$saved.Contains($second)) {
+                throw "Missing comparison settings in temporary design $fixture"
+            }
+            [void]$child.CloseMainWindow()
+            if (!$child.WaitForExit(5000) -or $child.ExitCode -ne 0) { throw "Unexpected close" }
+            if ($EmbedTest) {
+                $portable = New-Item -ItemType Directory -Path (Join-Path $watchDir.FullName 'portable')
+                Copy-Item -LiteralPath $fixture -Destination $portable.FullName
+                $fixture = Join-Path $portable.FullName 'refresh.pyr'
+                $arguments = @('workbench','--design',('"' + $fixture + '"'))
+            }
+            $child = Start-Process -FilePath $compiler -ArgumentList $arguments -WindowStyle Normal -PassThru
+            for ($i=0; $i -lt 900; $i++) {
+                $child.Refresh()
+                if ($child.HasExited) { throw "Could not reopen saved design" }
+                if ($child.MainWindowHandle -ne 0 -and $child.MainWindowTitle -like '*Workbench*') { break }
+                Start-Sleep -Milliseconds 100
+            }
+            $hwnd = $child.MainWindowHandle
+            if (!$hwnd) { throw "No reopened design" }
+            Start-Sleep -Seconds 3
+            Send-PreviewShortcut $hwnd 39
+            Send-PreviewShortcut $hwnd 56
+            Send-WorkbenchKey $hwnd 40
+            Start-Sleep -Seconds 2
+            if ($EmbedTest) { Save-WorkbenchImage $hwnd 'designer-embedded-windows.png' }
+            else { Save-WorkbenchImage $hwnd 'designer-saved-windows.png' }
+            Send-WorkbenchKey $hwnd 13
+            Start-Sleep -Seconds 3
+            if ($EmbedTest) {
+                Save-WorkbenchImage $hwnd 'designer-embedded-open-windows.png'
+                Send-PreviewShortcut $hwnd 78
+                Send-WorkbenchKey $hwnd 9
+                Start-Sleep -Seconds 1
+                Send-WorkbenchKey $hwnd 13
+                Start-Sleep -Seconds 3
+                $copy = Get-FileHash -LiteralPath (Join-Path $portable.FullName 'reference.png')
+                $original = Get-FileHash -LiteralPath (Join-Path $watchDir.FullName 'Artboard 1.png')
+                if ($copy.Hash -ne $original.Hash) { throw 'Reopened embedded PNG differs from original' }
+            } else { Save-WorkbenchImage $hwnd 'designer-saved-open-windows.png' }
+            Write-Output "Verified references in $fixture"
+        } elseif ($PngTest) {
+            if ($StandaloneTest) {
+                if ($PositionTest) {
+                    Send-WorkbenchKey $hwnd 40
+                    Start-Sleep -Seconds 1
+                    Send-WorkbenchKey $hwnd 34
+                    Start-Sleep -Seconds 1
+                    Save-WorkbenchImage $hwnd 'compare-position-native-windows.png'
+                }
                 Send-PreviewShortcut $hwnd 83
                 Send-PreviewShortcut $hwnd 79
-                Save-WorkbenchImage $hwnd 'compare-native-png-windows.png'
+                if ($EmbedTest) {
+                    Send-PreviewShortcut $hwnd 69
+                    Save-WorkbenchImage $hwnd 'compare-native-embedded-windows.png'
+                } else { Save-WorkbenchImage $hwnd 'compare-native-png-windows.png' }
             } else {
                 if ($child.HasExited) { throw "Designer exited before the PNG check" }
                 Send-PreviewShortcut $hwnd 78
@@ -286,6 +462,14 @@ try {
                 Send-PreviewShortcut $hwnd 78
                 foreach ($key in @(9,9,13)) { Send-WorkbenchKey $hwnd $key; Start-Sleep -Milliseconds 700 }
                 Start-Sleep -Seconds 3
+                if ($PositionTest) {
+                    Send-PreviewShortcut $hwnd 32
+                    foreach ($key in @(39,34,34,34,34,34)) { Send-WorkbenchKey $hwnd $key; Start-Sleep -Milliseconds 500 }
+                    Start-Sleep -Seconds 2
+                    Save-WorkbenchImage $hwnd 'designer-position-windows.png'
+                    Send-WorkbenchKey $hwnd 13
+                    Start-Sleep -Seconds 2
+                }
                 Send-PreviewShortcut $hwnd 77
                 Send-PreviewShortcut $hwnd 77
                 Send-PreviewShortcut $hwnd 78
@@ -302,6 +486,7 @@ try {
                 $expected = 400
                 if ($StandaloneTest) { $expected = 248 }
                 if ($result.Width -ne 480 -or $result.Height -ne $expected) { throw 'Unexpected comparison dimensions' }
+                if ($PositionTest -and $result.GetPixel(0,0).G -ne 34) { throw 'Expected uncovered edge in exported difference' }
                 Write-Output "Verified $outputPath"
             } finally { $result.Dispose() }
         } elseif ($CompareTest -and $StandaloneTest) {

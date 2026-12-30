@@ -2,7 +2,7 @@ import ui
 
 
 def main():
-    window = ui.Window("Layout comparison", 528, 464)
+    window = ui.Window("Layout comparison", 528, 494)
     window.show()
     board = ui.Artboard()
     board.height = 248
@@ -11,6 +11,11 @@ def main():
     board.add("3|Heading|40|78|400|36|0|0|Friday at noon")
     board.add("4|Button|40|160|152|36|1|0|Subscribe")
     board.snapshot()
+    baseline = ui.SavedReference("Initial card", "card.png", ui.ReferencePlacement(), 3, 50)
+    try:
+        baseline.embed()
+    except OSError as problem:
+        print(str(problem))
     button: ui.Layer = board.layers[3]
     button.x = 288
     actions = ui.Actions(24, 338, 112, [
@@ -23,22 +28,31 @@ def main():
     actions.buttons.focus = 2
     modes = ["overlay", "split", "diff"]
     amount = 50
-    status = "Ctrl+S saves the view. Ctrl+O opens it as a reference."
+    placement = ui.ReferencePlacement()
+    status = "Ctrl+S saves   /   Ctrl+O opens   /   Ctrl+E restores the embedded card"
     while True:
         ui.background(window.width, window.height)
-        count = board.draw_comparison(24, 68, 100, mode, amount)
+        count = board.draw_aligned(24, 68, 100, mode, amount, placement)
         ui.heading(24, 18, 480, str(count) + " pixels changed")
         actions.draw(modes[mode - 1])
         ui.label(24, 386, 480, f"Left / Right   Reference {amount}%       Tab / Enter   Choose       Esc   Exit")
         ui.caption(24, 424, 480, 14, ui.theme.subtle, status)
+        ui.caption(24, 454, 480, 14, ui.theme.subtle, f"Drag to align   /   PgUp or PgDn scales   /   Home resets    {placement.x}, {placement.y}    {placement.scale}%")
         event = window.event(-1)
-        if event in ["Ctrl+S", "Ctrl+O"]:
+        if event not in ["Left", "Right"]:
+            placement.update(event, 24, 68, board.width, board.height, 100)
+        if event in ["Ctrl+S", "Ctrl+O", "Ctrl+E"]:
             try:
-                if event == "Ctrl+S":
-                    board.export_png("comparison.png", mode, amount)
+                if event == "Ctrl+E":
+                    size = baseline.open_embedded()
+                    placement = ui.ReferencePlacement()
+                    status = "Restored embedded card   /   " + size
+                elif event == "Ctrl+S":
+                    board.export_aligned("comparison.png", mode, amount, placement)
                     status = "Saved comparison.png in the current folder."
                 else:
                     size = board.load_snapshot("comparison.png")
+                    placement = ui.ReferencePlacement()
                     status = "Opened comparison.png   /   " + size
             except OSError as error:
                 status = str(error)

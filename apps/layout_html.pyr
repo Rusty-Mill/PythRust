@@ -42,7 +42,7 @@ def attributes(raw):
         while n < len(tail) and tail[n] not in " \t\n\r=":
             n += 1
         name = tail[:n].lower()
-        if name not in ["style", "type", "value", "checked", "placeholder", "aria-label", "data-id", "data-pins", "data-stack", "data-columns", "data-span", "data-widths", "data-fit-caption", "data-fit-width", "data-heights", "data-justify", "data-hug", "data-kind", "data-lines", "data-parent", "data-tone", "data-value", "data-caption", "data-board", "data-colors", "id", "class", "max", "min", "role", "data-name", "data-hidden", "data-locked"]:
+        if name not in ["style", "type", "value", "checked", "placeholder", "aria-label", "data-id", "data-pins", "data-stack", "data-columns", "data-span", "data-widths", "data-fit-caption", "data-fit-width", "data-heights", "data-justify", "data-hug", "data-kind", "data-lines", "data-parent", "data-tone", "data-value", "data-caption", "data-board", "data-colors", "id", "class", "max", "min", "role", "data-name", "data-hidden", "data-locked", "src", "alt", "data-crop", "data-original"]:
             raise ValueError("Unsupported attribute: " + name[:32])
         if name in attrs:
             raise ValueError("Duplicate attribute")
@@ -72,7 +72,7 @@ def styles_for(attrs: dict[str, str]):
             if len(pair) != 2 or "(" in declaration or "@" in declaration:
                 raise ValueError("Only static CSS declarations are supported")
             name = pair[0].strip()
-            if name not in ["position", "left", "top", "width", "height", "background", "background-color", "color", "font-size", "font-family", "font-weight", "text-align", "font-style", "padding", "gap", "display", "box-sizing", "margin", "border", "accent-color", "overflow", "line-height", "white-space", "overflow-wrap", "border-radius"]:
+            if name not in ["position", "left", "top", "width", "height", "background", "background-color", "color", "font-size", "font-family", "font-weight", "text-align", "font-style", "padding", "gap", "display", "box-sizing", "margin", "border", "accent-color", "overflow", "line-height", "white-space", "overflow-wrap", "border-radius", "object-fit"]:
                 raise ValueError("Unsupported style: " + name[:32])
             styles[name] = pair[1].strip()
     return styles
@@ -97,6 +97,8 @@ def markup(board: ui.Artboard):
         for j in range(len(board.kinds)):
             if board.kinds[j] == node.kind:
                 tag = tags[j]
+        if node.kind == "Image":
+            tag = "img"
         text = escape(node.title).replace("\n", "&#10;")
         attrs = ' data-id="' + str(node.key) + '" data-tone="' + str(node.tone) + '" data-value="' + str(node.value) + '"'
         if node.name != "":
@@ -157,6 +159,16 @@ def markup(board: ui.Artboard):
             suffix = "></div>"
             if node.kind == "Rule":
                 suffix = ">"
+        elif node.kind == "Image":
+            fits = ["contain", "cover", "fill"]
+            css += ";object-fit:" + fits[node.value]
+            pixels = node.export_pixels()
+            if pixels == "":
+                raise ValueError("Image exceeds the HTML preview limit")
+            attrs += ' alt="' + text + '" src="data:image/png;base64,' + pixels + '"'
+            if node.crop != "" or node.image_data.startswith("svg:"):
+                attrs += ' data-crop="' + node.crop + '" data-original="' + node.image_data + '"'
+            suffix = ">"
         elif node.kind == "Input":
             css += ";color:" + colors[0] + ";background:" + ui.rgb_hex(board.tokens.paper())
             attrs += ' type="text" value="' + text + '"'
@@ -229,7 +241,7 @@ def parse(source: str) -> ui.Artboard:
             continue
         part = pieces[part_index]
         end = part.find(">")
-        if end < 1 or end > 2048 or closed:
+        if end < 1 or end > 2048 and not part.startswith("img ") or closed:
             raise ValueError("Invalid HTML fragment")
         raw = part[:end].strip()
         body = part[end + 1:]
@@ -259,9 +271,11 @@ def parse(source: str) -> ui.Artboard:
             raw = raw[:-1].strip()
         raw = raw.replace("\n", " ").replace("\t", " ").replace("\r", " ")
         tag = raw.split(" ")[0].lower()
-        if tag not in ["section", "div", "main", "form", "article", "h1", "h2", "h3", "span", "p", "label", "button", "input", "progress", "hr"]:
+        if tag not in ["section", "div", "main", "form", "article", "h1", "h2", "h3", "span", "p", "label", "button", "input", "progress", "hr", "img"]:
             raise ValueError("Unsupported HTML element: " + tag[:24])
         attrs = attributes(raw[len(tag):])
+        if tag != "img" and ("src" in attrs or "alt" in attrs or "data-crop" in attrs or "data-original" in attrs):
+            raise ValueError("Only embedded image layers accept image attributes")
         style = styles_for(attrs)
         if "data-board" in attrs:
             if tag != "section" or count != 0 or len(stack) != 0 or body.strip() != "":
@@ -314,6 +328,20 @@ def parse(source: str) -> ui.Artboard:
         elif tag in ["h1", "h2", "h3"] or tag in ["p", "label", "span"] and pixels(style, "font-size", 16) >= 22:
             kind = "Heading"
             height = 36
+        elif tag == "img":
+            kind = "Image"
+            height = pixels(style, "height", 96)
+            text = field(attrs, "alt", "Image")
+            if not field(attrs, "src", "").startswith("data:image/png;base64,"):
+                raise ValueError("Only embedded PNG images are supported")
+            fit = field(style, "object-fit", "contain")
+            if fit not in ["contain", "cover", "fill"]:
+                raise ValueError("Invalid image fit")
+            value = 0
+            if fit == "cover":
+                value = 1
+            elif fit == "fill":
+                value = 2
         elif tag == "button":
             kind = "Button"
             height = 36
@@ -370,6 +398,14 @@ def parse(source: str) -> ui.Artboard:
         if len(text) > 1024 or (len(text) > 100 or "\n" in text) and kind not in ["Label", "Heading"] or "\r" in text:
             raise ValueError("Use up to 1024 characters for text layers or 100 for controls")
         node: ui.Layer = ui.Layer(key, kind, x, y, width, height, tone, value, text)
+        if kind == "Image":
+            node.image_data = attrs["src"][22:]
+            if "data-original" in attrs or "data-crop" in attrs:
+                node.image_data = field(attrs, "data-original", "")
+                node.crop_image(field(attrs, "data-crop", ""))
+                preview = node.export_pixels()
+                if node.crop == "" and not node.image_data.startswith("svg:") or preview == "" or preview != attrs["src"][22:]:
+                    raise ValueError("Image and crop metadata disagree")
         if kind in ["Heading", "Label"]:
             node.kind = field(attrs, "data-kind", kind)
             base_size = 16
@@ -409,7 +445,7 @@ def parse(source: str) -> ui.Artboard:
                 raise ValueError("Invalid Hug width")
             node.hug_width = True
         if "data-heights" in attrs:
-            if node.kind not in ["Panel", "Rule"]:
+            if node.kind not in ["Panel", "Rule", "Image"]:
                 raise ValueError("Only panels and rules can fill height")
             vertical = ui.stack_bounds(attrs["data-heights"], 2, 1000)
             node.height_share = vertical[0]
@@ -461,7 +497,7 @@ def parse(source: str) -> ui.Artboard:
             offsets.append(pad)
             gaps.append(pixels(style, "gap", 12))
             padding.append(pad)
-        elif tag != "input" and tag != "hr":
+        elif tag not in ["input", "hr", "img"]:
             leaf = tag
         elif body.strip() != "":
             raise ValueError("Unexpected text after input")

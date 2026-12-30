@@ -30,17 +30,50 @@ pub(super) fn call<'m>(name: &str, args: &[Value<'m>], span: Span) -> Exec<'m, V
         ("_pythrust_surface.start", [S(title), I(w), I(h)]) => {
             surface::start(title, *w, *h).map_err(error)?
         }
+        ("_pythrust_surface.vector_shape", [S(data), I(index), S(field), S(value)]) => {
+            return Ok(Value::str(
+                &surface::vector_shape(data, *index, field, value).map_err(error)?,
+            ))
+        }
+        ("_pythrust_surface.image_svg", [S(path)]) => {
+            return Ok(Value::str(&surface::image_svg(path).map_err(error)?))
+        }
+        ("_pythrust_surface.image_png", [S(path)]) => {
+            return Ok(Value::str(&surface::image_png(path).map_err(error)?))
+        }
+        ("_pythrust_surface.image_size", [S(data)]) => {
+            return Ok(Value::str(&surface::image_size(data)))
+        }
+        ("_pythrust_surface.crop_png", [S(data), S(region)]) => {
+            return Ok(Value::str(&surface::crop_png(data, region)))
+        }
+        ("_pythrust_surface.valid_image", [S(data)]) => {
+            return Ok(Value::Bool(surface::valid_image(data)))
+        }
+        ("_pythrust_surface.image", [I(x), I(y), I(w), I(h), I(fit), S(data)]) => {
+            surface::image(*x, *y, *w, *h, *fit, data)
+        }
+        ("_pythrust_surface.valid_snapshot", [S(data)]) => {
+            return Ok(Value::Bool(surface::valid_snapshot(data)))
+        }
+        ("_pythrust_surface.snapshot_data", []) => {
+            return Ok(Value::str(&surface::snapshot_data().map_err(error)?))
+        }
+        ("_pythrust_surface.restore_snapshot", [S(data)]) => {
+            return Ok(Value::str(&surface::restore_snapshot(data).map_err(error)?))
+        }
         ("_pythrust_surface.snapshot_png", [S(path), Value::Bool(load)]) => {
             return Ok(Value::str(
                 &surface::snapshot_png(path, *load).map_err(error)?,
             ))
         }
-        ("_pythrust_surface.export_canvas", [S(path), I(mode), I(amount)]) => {
-            surface::export_canvas(path, *mode, *amount).map_err(error)?
-        }
+        (
+            "_pythrust_surface.export_canvas",
+            [S(path), I(mode), I(amount), I(x), I(y), I(scale)],
+        ) => surface::export_canvas(path, *mode, *amount, *x, *y, *scale).map_err(error)?,
         ("_pythrust_surface.snapshot", [Value::Bool(clear)]) => surface::snapshot(*clear),
-        ("_pythrust_surface.compare_canvas", [I(mode), I(amount)]) => {
-            return Ok(I(surface::compare_canvas(*mode, *amount)))
+        ("_pythrust_surface.compare_canvas", [I(mode), I(amount), I(x), I(y), I(scale)]) => {
+            return Ok(I(surface::compare_canvas(*mode, *amount, *x, *y, *scale)))
         }
         ("_pythrust_surface.begin_canvas", [I(w), I(h)]) => surface::begin_canvas(*w, *h),
         ("_pythrust_surface.end_canvas", [I(x), I(y), I(z)]) => surface::end_canvas(*x, *y, *z),
