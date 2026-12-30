@@ -671,27 +671,29 @@ pub(crate) fn release(
 /// [`cyclic`], remembered for the last few descriptors allocated: a
 /// program allocates few types, many times.
 fn cyclic_cached(desc: &'static [u8]) -> bool {
+    /// A descriptor, as where it is and how long, and what was found.
+    type Seen = (usize, usize, bool);
     thread_local! {
-        static SEEN: std::cell::Cell<[(usize, bool); 8]> = const { std::cell::Cell::new([(0, false); 8]) };
+        static SEEN: [std::cell::Cell<Seen>; 8] =
+            const { [const { std::cell::Cell::new((0, 0, false)) }; 8] };
+    }
+    // Looked up by where the descriptor is, before anything of it is
+    // read: an object's descriptor carries its class's and fields'
+    // names, and reading through them for every allocation cost as much
+    // as a third of making the object.
+    let (key, len) = (desc.as_ptr() as usize, desc.len());
+    let at = (key >> 3) % 8;
+    let seen = SEEN.try_with(|seen| seen[at].get());
+    if let Some((_, _, found)) = seen.ok().filter(|s| (s.0, s.1) == (key, len)) {
+        return found;
     }
     // Only a cyclic back-reference or a function type makes a cycle
     // possible, and each is a byte of the descriptor: without either
-    // byte anywhere in it, there is nothing to look up or remember.
-    if !desc.iter().any(|b| matches!(*b, CYCLIC | b'F')) {
-        return false;
-    }
-    let key = desc.as_ptr() as usize;
-    let at = (key >> 3) % 8;
-    SEEN.with(|seen| {
-        let mut table = seen.get();
-        if table[at].0 == key {
-            return table[at].1;
-        }
-        let found = cyclic(desc);
-        table[at] = (key, found);
-        seen.set(table);
-        found
-    })
+    // byte anywhere in it, there is no walk to make.
+    let found = desc.iter().any(|b| matches!(*b, CYCLIC | b'F')) && cyclic(desc);
+    // Without the thread's locals (it is ending), nothing is remembered.
+    let _ = SEEN.try_with(|seen| seen[at].set((key, len, found)));
+    found
 }
 
 /// Whether a sequence of type `desc` may sit on a reference cycle: a
@@ -3921,6 +3923,29 @@ mod tests {
             assert_eq!(cyclic_cached(desc), cyclic(desc), "{desc:?}");
             // Remembered or not, the answer is the same again.
             assert_eq!(cyclic_cached(desc), cyclic(desc), "{desc:?}");
+        }
+        // Two types that start at one place are told apart by length,
+        // whichever is asked first.
+        let both: &'static [u8] = b"lF";
+        let (short, long) = (&both[..1], both);
+        for _ in 0..2 {
+            assert!(!cyclic_cached(short));
+            assert!(cyclic_cached(long));
+        }
+        // More types than are remembered, asked in turn, stay right.
+        let many: Vec<&'static [u8]> = (0..40)
+            .map(|k| {
+                &*Vec::leak(if k % 3 == 0 {
+                    b"lF".to_vec()
+                } else {
+                    b"lli".to_vec()
+                })
+            })
+            .collect();
+        for _ in 0..3 {
+            for (k, desc) in many.iter().enumerate() {
+                assert_eq!(cyclic_cached(desc), k % 3 == 0, "{k}");
+            }
         }
     }
 
