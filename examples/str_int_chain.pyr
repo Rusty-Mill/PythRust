@@ -1,0 +1,17 @@
+# str(n) of an int joins a + chain as the int itself, the join writing
+# its digits: beside text, alone with another, before and after a call
+# that prints, with other types, and appended to a variable.
+def later(x: int) -> str:
+    print("later", x)
+    return str(x)
+def f(i: int, s: str) -> None:
+    print("id" + str(i) + ":" + str(i * 2))
+    print(str(i) + s, s + str(i), str(i) + str(i), str(-i) + "|" + str(i + 1) + s)
+    print(str(i) + later(i) + str(i), "a" + str(i) + later(i + 1) + str(i))
+    print(str(True) + str(i), str(1.5) + str(i), str(s) + str(i), str(i) + "")
+    t = s
+    t = t + str(i) + "x"
+    t += str(i)
+    print(t, len(str(i) + str(i)))
+f(7, "s")
+f(0, "")

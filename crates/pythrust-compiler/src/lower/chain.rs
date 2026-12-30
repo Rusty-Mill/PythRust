@@ -98,7 +98,10 @@ impl FnBuilder<'_, '_> {
             return Ok(None);
         };
         // Two operands are a concat, unless a field may join as an int.
-        let fields = all.iter().any(|(e, _)| shown(e).is_some());
+        let mut fields = all.iter().any(|(e, _)| shown(e).is_some());
+        for (e, _) in &all {
+            fields |= self.str_of_int(e)?.is_some();
+        }
         if (rest.len() < 2 && !fields) || matches!(first.kind, ExprKind::Name(_)) {
             return Ok(None);
         }
@@ -155,6 +158,10 @@ impl FnBuilder<'_, '_> {
             let v = self.expr(e)?;
             return Ok((v, self.ty(v) == Ty::Str));
         };
+        // `str(n)` of an int shows it as a field does (D339).
+        if let Some(n) = self.str_of_int(e)? {
+            return Ok((self.expr(n)?, true));
+        }
         let Some(value) = shown(e) else {
             let v = self.expr(e)?;
             return Ok((v, self.ty(v) == Ty::Str));
@@ -164,6 +171,26 @@ impl FnBuilder<'_, '_> {
             return Ok((v, true));
         }
         Ok((self.format_field(args, &[v], e.span)?, true))
+    }
+
+    /// The argument of `e` when it is the builtin `str` called on one
+    /// int.
+    fn str_of_int<'e>(&mut self, e: &'e Expr) -> Result<Option<&'e Expr>> {
+        let ExprKind::Call { func, args } = &e.kind else {
+            return Ok(None);
+        };
+        let ([arg], ExprKind::Name(name)) = (args.as_slice(), &func.kind) else {
+            return Ok(None);
+        };
+        let hidden = self.names.contains_key("str")
+            || self.scope.contains("str")
+            || self.cx.python.contains("str")
+            || self.cx.seqs.declared("str").is_some()
+            || self.cx.defs.contains_key("str");
+        if name != "str" || arg.name.is_some() || hidden {
+            return Ok(None);
+        }
+        Ok((self.ty_at(arg.value.span)? == Ty::Int).then_some(&arg.value))
     }
 
     /// `run`, two or more pieces, as one string: a concat of two

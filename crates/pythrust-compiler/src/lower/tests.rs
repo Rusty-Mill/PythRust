@@ -1455,3 +1455,48 @@ fn a_comprehension_of_a_lists_own_items_is_a_copy() {
         assert_eq!(copies(&f(body)), 0, "{body}");
     }
 }
+
+#[test]
+fn str_of_an_int_joins_a_chain_as_the_int() {
+    let f = |body: &str| {
+        format!("def g(s: str) -> str:\n    return s\ndef f(i: int, s: str, x: float) -> str:\n    return {body}\nprint(f(1, 'a', 1.5))\n")
+    };
+    let texts = |src: &str| {
+        let program = lowered(src);
+        let insts = program
+            .funcs
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .flat_map(|b| &b.insts);
+        insts
+            .filter(|inst| {
+                matches!(
+                    inst,
+                    Inst::Assign {
+                        value: Rvalue::ToStr(_),
+                        ..
+                    }
+                )
+            })
+            .count()
+    };
+    // No string is made for the int: the join writes its digits.
+    for (body, runs) in [
+        ("'id' + str(i) + ':'", vec![3]),
+        ("str(i) + s", vec![2]),
+        ("s + 'x' + str(i)", vec![]),
+        ("'a' + str(i) + ':' + str(i * 2)", vec![3, 2]),
+    ] {
+        let src = f(body);
+        assert_eq!(joins(&src).0, runs, "{body}");
+        assert_eq!(texts(&src), usize::from(body.starts_with("s +")), "{body}");
+    }
+    // First before a call, its string is made where it stood (D333);
+    // `str` of anything but an int is the call it was.
+    assert_eq!(texts(&f("str(i) + g(s) + 'x'")), 1);
+    assert_eq!(joins(&f("'a' + str(x) + 'b'")).0, vec![3]);
+    assert_eq!(texts(&f("'a' + str(x) + 'b'")), 1);
+    // A `str` of the program's own is its call.
+    let own = "def str(n: int) -> int:\n    return n\ndef f(i: int) -> int:\n    return str(i) + str(i)\nprint(f(2))\n";
+    assert_eq!(joins(own), (vec![], 0));
+}
