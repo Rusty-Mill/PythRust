@@ -16,7 +16,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-WRAPS = ['pt_str_new', 'pt_static_str', 'pt_str_concat', 'pt_str_concat3', 'pt_str_chain', 'malloc', 'calloc', 'realloc', 'free', 'memcpy', 'memmove']
+WRAPS = ['pt_str_new', 'pt_static_str', 'pt_str_concat', 'pt_str_concat3', 'pt_str_chain', 'pt_str_from_int', 'malloc', 'calloc', 'realloc', 'free', 'memcpy', 'memmove']
 
 
 def run(cmd, env=None):
