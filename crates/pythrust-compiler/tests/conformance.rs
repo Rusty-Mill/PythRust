@@ -846,6 +846,7 @@ const NATIVE: &[&str] = &[
     "tasks_result_marked",
     "str_append_in_place",
     "fstring_literal_tail",
+    "sort_floats",
     "tasks_result_released",
     "tasks_submit",
     "tasks_string_chain",

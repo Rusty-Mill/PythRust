@@ -1,0 +1,36 @@
+# Floats sort by value: a long list by its bytes, one holding -0.0 or a
+# short one by comparing, and equal ones keep their order either way.
+def score(i: int) -> float:
+    return ((i * 7919) % 211) * 0.25 - 20.0
+
+
+xs = [score(i) for i in range(600)]
+ys = sorted(xs)
+print(ys[0], ys[1], ys[299], ys[599], len(ys))
+zs = sorted(xs, reverse=True)
+print(zs[0], zs[1], zs[299], zs[599])
+ok = True
+for i in range(599):
+    if ys[i] > ys[i + 1] or zs[i] < zs[i + 1]:
+        ok = False
+print(ok)
+
+print(sorted([0.0, -0.0, 0.0, -0.0]), sorted([0.0, -0.0, 0.0, -0.0], reverse=True))
+print(sorted([2.5, -1e300, 1e-300, -1e-300, 1e300, -2.5, 0.0]))
+ws = [score(i) for i in range(400)]
+ws.append(-0.0)
+ws.append(0.0)
+ws.sort()
+print(ws[0], ws[200], ws[401])
+big = 1e308 * 10.0
+print(sorted([1.0, big, -big, 0.5]), sorted([1.0, big, -big, 0.5], reverse=True))
+
+ids = [i for i in range(500)]
+by = sorted(ids, key=score)
+print(by[0], by[1], by[2], by[499])
+back = sorted(ids, key=score, reverse=True)
+print(back[0], back[1], back[499])
+pairs = sorted([(score(i), i) for i in range(300)])
+print(pairs[0], pairs[1], pairs[299])
+few = sorted([(0.0, 2), (-0.0, 1), (0.0, 0), (-1.5, 9)])
+print(few)
