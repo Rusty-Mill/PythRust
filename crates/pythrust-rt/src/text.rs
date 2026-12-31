@@ -780,6 +780,16 @@ mod tests {
                 assert_eq!(byte_from(&hay, b, from), plain, "{b} from {from}");
             }
         }
+        // One byte in a text too short to scan by words: from every
+        // start, at the ends, absent, and past the end.
+        let short = b"a,b,,c,";
+        assert!(short.len() < BY_WORDS);
+        for needle in [b",", b"a", b"c", b"z"] {
+            for from in 0..=short.len() + 1 {
+                let plain = (from..short.len()).find(|at| short[*at] == needle[0]);
+                assert_eq!(find_from(short, needle, from), plain, "{needle:?} {from}");
+            }
+        }
         assert_eq!(find_from(b"abc", b"", 0), None);
         assert_eq!(find_from(b"abcabc", b"bc", 2), Some(4));
         assert_eq!(find_from(b"abc", b"bc", 3), None);
