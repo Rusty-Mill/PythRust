@@ -1,7 +1,8 @@
 # Reads of a list of lists by two indexes (D345): by names, literals
 # and a name plus or minus a literal, from the end, and out of range at
 # either index, for ints, floats and bools; inside a loop over the
-# outer list; and a ragged list.
+# outer list; a ragged list; and an inner index that is not bound when
+# the row is out of range, which is the row's error.
 def show(g: list[list[int]], fs: list[list[float]], bs: list[list[bool]]) -> None:
     i = 1
     j = 2
@@ -32,4 +33,14 @@ def show(g: list[list[int]], fs: list[list[float]], bs: list[list[bool]]) -> Non
         print(g[7][j + 99])
     except IndexError as e:
         print("both", e)
+def late(g: list[list[int]], i: int, c: bool) -> None:
+    if c:
+        j = 1
+    try:
+        print(g[i][j], g[i][j - 1])
+    except IndexError as e:
+        print("row first", e)
+late([[1, 2]], 0, True)
+late([[1, 2]], 5, True)
+late([[1, 2]], 5, False)
 show([[1, 2, 3], [4, 5, 6], [7]], [[0.5, 1.5, 2.5], [3.5, 4.5, 5.5]], [[True, False], [False, True]])

@@ -440,6 +440,45 @@ impl FnBuilder<'_, '_> {
         Ok(())
     }
 
+    /// [`FnBuilder::loop_body`] of the `for` loop `l`, just after its
+    /// target is bound. A target that is one plain name is then bound
+    /// all through the body, unless a statement there unbinds it (`del`,
+    /// or a handler that binds it and ends): its reads in the body test
+    /// no flag.
+    fn loop_body_of(
+        &mut self,
+        l: &Looped,
+        body: &Block,
+        next: BlockId,
+        exit: BlockId,
+    ) -> Result<()> {
+        let kept = self.body_bound.len();
+        if let Some(target) = self.steady_target(l, body) {
+            self.body_bound.push(target);
+        }
+        let lowered = self.loop_body(body, next, exit);
+        self.body_bound.truncate(kept);
+        lowered
+    }
+
+    /// The local of loop `l`'s target when it is one plain name, held
+    /// in no cell, that no statement of `body` unbinds.
+    fn steady_target(&self, l: &Looped, body: &Block) -> Option<LocalId> {
+        let Looped::For { target, .. } = l else {
+            return None;
+        };
+        let TargetKind::Name(name) = &target.kind else {
+            return None;
+        };
+        let var = self.names.get(name.as_str())?;
+        let mut deleted = false;
+        crate::infer::scope::walk(body, &mut |s| {
+            deleted |= matches!(&s.kind, StmtKind::DelName(n) if n.name == *name);
+        });
+        let unbound = deleted || self.caught.contains(name.as_str()) || var.boxed.is_some();
+        (!unbound).then_some(var.local)
+    }
+
     fn for_stmt(
         &mut self,
         target: &Target,
@@ -691,7 +730,7 @@ impl FnBuilder<'_, '_> {
                     self.took_result(*at)?;
                 }
                 bind(self)?;
-                self.loop_body(body, latch, end)
+                self.loop_body_of(l, body, latch, end)
             }
             Looped::Comp {
                 ifs,

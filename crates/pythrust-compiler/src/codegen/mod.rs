@@ -2636,6 +2636,28 @@ mod tests {
                 "{element} {index}: {made:?}"
             );
         }
+        // A name whose read first checks that it is bound keeps the two
+        // reads, alone or in a sum: the check stays after the row's
+        // read. A local that may be unbound, a module variable read
+        // from a function, and a variable in a cell.
+        for index in ["j", "j + 1"] {
+            for body in [
+                format!("    if c:\n        j = 0\n    print(xs[0][{index}])"),
+                format!("    print(xs[0][m{}])", index.trim_start_matches('j')),
+                format!("    j = 0\n    def g() -> int:\n        nonlocal j\n        j += 1\n        return j\n    print(g(), xs[0][{index}])"),
+            ] {
+                let src = format!("m = 0\ndef f(xs: list[list[int]], c: bool) -> None:\n{body}\nf([[7, 8, 9]], True)\n");
+                let made = list_calls(&src);
+                assert!(!made.contains(&"pt_seq_get2"), "{src}: {made:?}");
+            }
+        }
+        // A `for` loop's target is bound all through its body, so it is
+        // read freely there, past any branch.
+        let looped = list_calls(
+            "def f(xs: list[list[int]], c: bool) -> None:\n    for j in range(3):\n        if c:\n            print(j)\n        print(xs[0][j], xs[0][j - 1])\nf([[7, 8, 9]], True)\n",
+        );
+        assert!(looped.contains(&"pt_seq_get2"), "{looped:?}");
+        assert!(!looped.contains(&"pt_seq_get"), "{looped:?}");
         // A loop over the outer list still holds it.
         let held = list_calls(
             "def f(xs: list[list[int]], i: int) -> None:\n    for row in xs:\n        print(row[0], xs[i][0])\nf([[7]], 0)\n",

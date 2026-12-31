@@ -59,7 +59,7 @@ impl FnBuilder<'_, '_> {
         let Some(flag) = var.flag else {
             return self.narrow(v, span);
         };
-        let known = self.always_bound.contains(&var.local) || self.block_bound.contains(&var.local);
+        let known = self.known_bound(var.local);
         if !known {
             let unbound = Rvalue::Cmp(CmpOp::Eq, Operand::Local(flag), Operand::Bool(false));
             let message = self.unbound_message(name);
@@ -67,6 +67,33 @@ impl FnBuilder<'_, '_> {
             self.block_bound.insert(var.local);
         }
         self.narrow(v, span)
+    }
+
+    /// Whether local `l` is bound wherever control is now, so that a
+    /// read of it need not test its flag.
+    fn known_bound(&self, l: LocalId) -> bool {
+        self.always_bound.contains(&l)
+            || self.block_bound.contains(&l)
+            || self.body_bound.contains(&l)
+    }
+
+    /// Whether [`FnBuilder::read`] of `name` here is only the use of a
+    /// local: it tests nothing and cannot stop the program. Not so for
+    /// a module variable read from a function, a variable in a cell, a
+    /// name never bound, or a local not known bound on every path here,
+    /// each of which a read checks first.
+    pub(super) fn reads_freely(&self, name: &str) -> bool {
+        if self.defined.is_none() && !self.scope.contains(name) && self.cx.is_shared(name) {
+            return false;
+        }
+        if let Some(Hint::Unbound) = self.hints.get(name) {
+            return false;
+        }
+        let Some(var) = self.names.get(name) else {
+            return false;
+        };
+        let known = self.known_bound(var.local);
+        var.boxed.is_none() && (var.flag.is_none() || known)
     }
 
     /// Assigns `value` to `name` and marks it bound from here on; a

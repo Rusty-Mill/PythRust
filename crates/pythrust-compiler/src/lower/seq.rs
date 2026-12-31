@@ -129,10 +129,11 @@ impl FnBuilder<'_, '_> {
 
     /// `g[i][j]` read by one [`Rvalue::Index2`] (D345), when `g` is a
     /// list of lists of numbers or bools and `j` is a name, an int
-    /// literal, or a name plus or minus a literal. Reading a name
-    /// cannot fail or change anything, so reading `g[i]` after it, not
-    /// before, is the same program; the sum is made after `g[i]` is
-    /// found, as it was. `None` for any other read.
+    /// literal, or a name plus or minus a literal, and that name's read
+    /// is only a local's use ([`FnBuilder::reads_freely`]): it cannot
+    /// fail or change anything, so reading `g[i]` after it, not before,
+    /// is the same program; the sum is made after `g[i]` is found, as
+    /// it was. `None` for any other read.
     fn subscript2(&mut self, value: &Expr, index: &Expr, span: Span) -> Result<Option<Operand>> {
         let ExprKind::Subscript { value: g, index: i } = &value.kind else {
             return Ok(None);
@@ -150,6 +151,12 @@ impl FnBuilder<'_, '_> {
         let boxed = [g.span, i.span, j.span, value.span, index.span];
         if !ints || boxed.iter().any(|s| types.dyn_check(*s).is_some()) {
             return Ok(None);
+        }
+        // A name whose read checks that it is bound would be checked
+        // before the row is read, where it was checked after.
+        match &j.kind {
+            ExprKind::Name(name) if !self.reads_freely(name) => return Ok(None),
+            _ => {}
         }
         let (list, row, at) = (self.expr(g)?, self.expr(i)?, self.expr(j)?);
         let read = Rvalue::Index2 {
