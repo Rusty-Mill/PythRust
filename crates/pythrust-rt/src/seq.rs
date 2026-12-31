@@ -2215,6 +2215,53 @@ pub unsafe extern "C" fn pt_seq_item_held(s: *const PtSeq, i: i64, status: *mut 
     found.unwrap_or(0)
 }
 
+/// `s[i]` under a hold, as [`pt_seq_get_held`], for an `i` the caller
+/// found in range: at least 0 and under the length it took under this
+/// hold, which no writer can change while the hold lasts. So there is
+/// no status to report, and the caller's loop keeps the item in a
+/// register where a status byte goes through memory at every step. The
+/// index is still checked here: one out of range, which no caller
+/// passes, reads as 0 and takes no reference.
+///
+/// # Safety
+///
+/// `s` is a hold from [`pt_seq_hold`] that has not ended.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_seq_get_at_held(s: *const PtSeq, i: i64) -> u64 {
+    // SAFETY: guaranteed by the caller.
+    let s = unsafe { seq(s as u64) };
+    // SAFETY: the caller's hold is a read borrow of `s.items`.
+    let items = unsafe { s.items.held() };
+    let Some((k, v)) = usize::try_from(i)
+        .ok()
+        .and_then(|k| Some((k, *items.get(k)?)))
+    else {
+        return 0;
+    };
+    if !plain_only(s.desc) {
+        inc(slot(s.desc, k), v);
+    }
+    v
+}
+
+/// `s[i]` under a hold, borrowed, as [`pt_seq_item_held`], for an `i`
+/// the caller found in range as [`pt_seq_get_at_held`]'s is; also that
+/// function's read of a number, a bool or `None`, which owns no
+/// reference, with no look at the list's type.
+///
+/// # Safety
+///
+/// `s` is a hold from [`pt_seq_hold`] that has not ended.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_seq_item_at_held(s: *const PtSeq, i: i64) -> u64 {
+    // SAFETY: guaranteed by the caller.
+    let s = unsafe { seq(s as u64) };
+    // SAFETY: the caller's hold is a read borrow of `s.items`.
+    let items = unsafe { s.items.held() };
+    let at = usize::try_from(i).ok().and_then(|k| items.get(k));
+    at.copied().unwrap_or(0)
+}
+
 /// `s[i] = v` on a list: adds a reference to `v`'s target and drops the
 /// old slot's. Gives 1, changing nothing, when `i` is out of range, else
 /// 0.
@@ -5008,6 +5055,50 @@ mod tests {
             assert_eq!(seq(list as u64).rc.get(), 1);
             pt_seq_dec(list);
             pt_seq_dec(inner);
+        }
+    }
+
+    #[test]
+    fn a_held_item_in_range_is_read_with_no_status() {
+        let inner = make(b"li", &[1]);
+        let list = make(b"lli", &[inner as u64, inner as u64]);
+        let ints = make(b"li", &[7, 8, 9]);
+        let mut status = 9;
+        // SAFETY: all live until their last dec; the holds end before.
+        unsafe {
+            seq(list as u64).rc.inc();
+            let h = pt_seq_hold(list) as *mut PtSeq;
+            let before = seq(inner as u64).rc.get();
+            // Borrowed: the item, and no reference.
+            assert_eq!(pt_seq_item_at_held(h, 1), inner as u64);
+            assert_eq!(seq(inner as u64).rc.get(), before);
+            // Counted: the same item as the read with a status, and
+            // one reference, as that read takes.
+            assert_eq!(pt_seq_get_at_held(h, 0), inner as u64);
+            assert_eq!(seq(inner as u64).rc.get(), before + 1);
+            assert_eq!(pt_seq_get_held(h, 0, &mut status), inner as u64);
+            assert_eq!(seq(inner as u64).rc.get(), before + 2);
+            pt_seq_dec(inner);
+            pt_seq_dec(inner);
+            // Out of range, which no caller passes: 0, and no reference.
+            for i in [2, -1, i64::MIN, i64::MAX] {
+                assert_eq!(pt_seq_item_at_held(h, i), 0, "{i}");
+                assert_eq!(pt_seq_get_at_held(h, i), 0, "{i}");
+            }
+            assert_eq!(seq(inner as u64).rc.get(), before);
+            pt_seq_release_held(h);
+            pt_seq_dec(list);
+            pt_seq_dec(inner);
+            // A list of numbers: every place, by either read.
+            seq(ints as u64).rc.inc();
+            let h = pt_seq_hold(ints) as *mut PtSeq;
+            for (i, want) in [7, 8, 9].into_iter().enumerate() {
+                assert_eq!(pt_seq_item_at_held(h, i as i64), want);
+                assert_eq!(pt_seq_get_at_held(h, i as i64), want);
+            }
+            assert_eq!(pt_seq_get_at_held(h, 3), 0);
+            pt_seq_release_held(h);
+            pt_seq_dec(ints);
         }
     }
 

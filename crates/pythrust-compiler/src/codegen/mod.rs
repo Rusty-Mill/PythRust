@@ -189,6 +189,8 @@ enum Rt {
     SeqLenHeld,
     SeqGetHeld,
     SeqItemHeld,
+    SeqGetAtHeld,
+    SeqItemAtHeld,
     ListSet,
     IntListSet,
     PlainListSet,
@@ -310,7 +312,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 172] = [
+    const ALL: [Rt; 174] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -365,6 +367,8 @@ impl Rt {
         Rt::SeqLenHeld,
         Rt::SeqGetHeld,
         Rt::SeqItemHeld,
+        Rt::SeqGetAtHeld,
+        Rt::SeqItemAtHeld,
         Rt::ListSet,
         Rt::IntListSet,
         Rt::PlainListSet,
@@ -541,6 +545,8 @@ impl Rt {
             Rt::SeqLenHeld => "pt_seq_len_held",
             Rt::SeqGetHeld => "pt_seq_get_held",
             Rt::SeqItemHeld => "pt_seq_item_held",
+            Rt::SeqGetAtHeld => "pt_seq_get_at_held",
+            Rt::SeqItemAtHeld => "pt_seq_item_at_held",
             Rt::ListSet => "pt_list_set",
             Rt::IntListSet => "pt_int_list_set",
             Rt::PlainListSet => "pt_plain_list_set",
@@ -703,6 +709,7 @@ impl Rt {
             Rt::FieldSet => (vec![ptr, I64, I64, ptr, ptr], None),
             Rt::FieldPush => (vec![ptr, I64, ptr, ptr], None),
             Rt::SeqLen | Rt::SeqLenHeld => (vec![ptr], Some(I64)),
+            Rt::SeqGetAtHeld | Rt::SeqItemAtHeld => (vec![ptr, I64], Some(I64)),
             Rt::SeqGet | Rt::IntListGet | Rt::PlainListGet | Rt::SeqGetHeld | Rt::SeqItemHeld => {
                 (vec![ptr, I64, ptr], Some(I64))
             }
@@ -1081,6 +1088,10 @@ struct FnGen<'b, 'c, 'r> {
     vars: Vec<Variable>,
     /// Proven pair temporaries (and, in a clone, its return chain).
     pair_vars: HashMap<LocalId, [Variable; 2]>,
+    /// For each loop's hold, the length of its list as taken when the
+    /// hold was, and a place for a read's item to meet from its two
+    /// paths ([`FnGen::held_item`]).
+    held_vars: HashMap<LocalId, [Variable; 2]>,
     /// The locals that only hold string literals, which are not counted.
     literals: lit::Literals,
     scalar_return: bool,
@@ -1149,6 +1160,8 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             pair_locals.extend(&plan.returns);
         }
         let pair_vars = pair::variables(&mut b, pair_locals);
+        let holds = (0..func.locals.len()).filter(|l| matches!(func.locals[*l], Ty::Held(_)));
+        let held_vars = pair::variables(&mut b, holds.map(LocalId).collect());
         let mut g = FnGen {
             cg,
             b,
@@ -1157,6 +1170,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             types,
             vars,
             pair_vars,
+            held_vars,
             literals: lit::literals(func),
             scalar_return,
             blocks,
@@ -1647,10 +1661,10 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
                 self.item(Rt::SeqGet, *s, *i, dest, span)
             }
             Rvalue::Index(s, i) if matches!(self.func.ty(*s), Ty::Held(_)) => {
-                self.item(Rt::SeqGetHeld, *s, *i, dest, span)
+                self.held_item(Rt::SeqGetHeld, *s, *i, dest, span)
             }
             Rvalue::Item(s, i) if matches!(self.func.ty(*s), Ty::Held(_)) => {
-                self.item(Rt::SeqItemHeld, *s, *i, dest, span)
+                self.held_item(Rt::SeqItemHeld, *s, *i, dest, span)
             }
             Rvalue::Item(..) => Err(backend(
                 "an uncounted element read of a list no loop holds".to_string(),
@@ -1667,7 +1681,14 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             Rvalue::Len(s) if matches!(self.func.ty(*s), Ty::Held(_)) => {
                 self.rt_on(Rt::SeqLenHeld, &[*s])
             }
-            Rvalue::Hold(s) => self.rt_on(Rt::SeqHold, &[*s]),
+            Rvalue::Hold(s) => {
+                let held = self.rt_on(Rt::SeqHold, &[*s])?;
+                if let Some([len, _]) = self.held_vars.get(&dest).copied() {
+                    let n = self.call_rt_value(Rt::SeqLenHeld, &[held])?;
+                    self.b.def_var(len, n);
+                }
+                Ok(held)
+            }
             Rvalue::Entry(t, i, part) => self.entry(*t, *i, *part, dest),
             Rvalue::View(d) => self.view(*d, self.func.locals[dest.0]),
             Rvalue::Contains { hay, needle } if is_table(self.func.ty(*hay)) => {

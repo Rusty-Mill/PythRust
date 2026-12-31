@@ -159,6 +159,67 @@ impl FnGen<'_, '_, '_> {
         Ok(self.unslot(v, self.func.locals[dest.0]))
     }
 
+    /// `s[i]` under a loop's hold `s`, into `dest`, where `get` reads it
+    /// with a status ([`Rt::SeqGetHeld`], counted, or
+    /// [`Rt::SeqItemHeld`], borrowed). The hold's length was taken with
+    /// it and cannot change under it, so an `i` from 0 up to it is in
+    /// range and is read by the call that reports no status: the loop's
+    /// own read at every step. Any other `i`, negative or past the end,
+    /// takes `get`, which resolves or raises as it always did. The
+    /// runtime checks the index either way.
+    pub(super) fn held_item(
+        &mut self,
+        get: Rt,
+        s: Operand,
+        i: Operand,
+        dest: LocalId,
+        span: Span,
+    ) -> Result<Value> {
+        let vars = match s {
+            Operand::Local(l) => self.held_vars.get(&l).copied(),
+            _ => None,
+        };
+        let Some([len, met]) = vars else {
+            return self.item(get, s, i, dest, span);
+        };
+        // A number, bool or `None` owns no reference to count.
+        let plain = matches!(self.func.ty(s), Ty::Held(id) if self.plain_list(id));
+        let at = match get {
+            Rt::SeqGetHeld if !plain => Rt::SeqGetAtHeld,
+            _ => Rt::SeqItemAtHeld,
+        };
+        let (s, i) = (self.operand(s), self.operand(i));
+        let len = self.b.use_var(len);
+        let inside = self.b.ins().icmp(IntCC::UnsignedLessThan, i, len);
+        let (near, far, done) = (
+            self.b.create_block(),
+            self.b.create_block(),
+            self.b.create_block(),
+        );
+        self.b.set_cold_block(far);
+        self.b.ins().brif(inside, near, &[], far, &[]);
+        self.b.switch_to_block(near);
+        let v = self.call_rt_value(at, &[s, i])?;
+        self.b.def_var(met, v);
+        self.b.ins().jump(done, &[]);
+        self.b.switch_to_block(far);
+        let (v, status) = self.with_status(get, &[s, i])?;
+        self.raise_on(status, ExcKind::Index, LIST_INDEX, span)?;
+        self.b.def_var(met, v);
+        self.b.ins().jump(done, &[]);
+        self.b.switch_to_block(done);
+        let v = self.b.use_var(met);
+        Ok(self.unslot(v, self.func.locals[dest.0]))
+    }
+
+    /// Whether `types[id]` is a list of numbers, bools or `None`.
+    fn plain_list(&self, id: TypeId) -> bool {
+        matches!(
+            self.types.get(id.0),
+            Some(Compound::List(Ty::Int | Ty::Float | Ty::Bool | Ty::None))
+        )
+    }
+
     /// Field `k` of tuple `t`, into `dest`. Lowering checked the range.
     pub(super) fn field(&mut self, t: Operand, k: usize, dest: LocalId) -> Result<Value> {
         let owner = self.func.ty(t);
