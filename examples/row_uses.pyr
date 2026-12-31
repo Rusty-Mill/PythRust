@@ -35,6 +35,18 @@ def sizes(g: list[list[int]], words: list[list[str]], nested: list[list[list[int
         finally:
             g[-1].append(len(g[1]))
     print(g)
+def names(g: list[list[int]], i: int) -> None:
+    n = 5
+    try:
+        n = len(g[9])
+    except IndexError as e:
+        print("kept", n, e)
+    for row in g:
+        g[i].append(len(g[-1]))
+        g[-1].append(7)
+    g[i].append(i)
+    i = len(g[i])
+    print(n, i, g[0])
 def others() -> None:
     fs: list[list[float]] = [[0.5], []]
     bs: list[list[bool]] = [[], [True]]
@@ -51,4 +63,5 @@ def others() -> None:
 g = build(4)
 print(g)
 sizes(g, [["a", "b"], []], [[[1], [2]]])
+names([[4, 4]], 0)
 others()

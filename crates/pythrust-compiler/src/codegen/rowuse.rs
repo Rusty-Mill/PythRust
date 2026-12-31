@@ -1,4 +1,4 @@
-//! One call for `g[i].append(v)` and for `len(g[i])`.
+//! One call for `g[i].append(v)` and for `len(g[i])` (D351).
 //!
 //! Lowering uses a row as its read (which raises `IndexError` when it
 //! fails), the append to it or its length, and the release of the row:
@@ -99,7 +99,7 @@ fn row_use(func: &Func, block: &Block) -> Option<Use> {
     // where it stood after: it may only rename or convert a value,
     // which neither fails nor is seen, into a local the read is not
     // made with.
-    let before = next.iter().take_while(|i| renames(i, &[*list, *row]));
+    let before = next.iter().take_while(|i| renames(func, i, &[*list, *row]));
     let made = before.count();
     let kind = match next.get(made)? {
         Inst::Append {
@@ -126,17 +126,19 @@ fn row_use(func: &Func, block: &Block) -> Option<Use> {
     })
 }
 
-/// Whether `inst` only renames or converts a value, into a local that
-/// is none of `named`.
-fn renames(inst: &Inst, named: &[Operand]) -> bool {
+/// Whether `inst` only renames or converts a number or a bool, into a
+/// local that is none of `named`. Such a local holds nothing counted,
+/// so it owes no release where the row's read raises.
+fn renames(func: &Func, inst: &Inst, named: &[Operand]) -> bool {
     let Inst::Assign { dest, value, .. } = inst else {
         return false;
     };
+    let number = matches!(func.locals[dest.0], Ty::Int | Ty::Float | Ty::Bool);
     let plain = matches!(
         value,
         Rvalue::Use(_) | Rvalue::ToFloat(_) | Rvalue::BoolToInt(_)
     );
-    plain && !named.contains(&Operand::Local(*dest))
+    plain && number && !named.contains(&Operand::Local(*dest))
 }
 
 /// Whether `list` is a list of lists: of anything when `any`, else of
@@ -235,6 +237,11 @@ mod tests {
             ("int", "    print(len(g[i]))\n", "1", 1),
             // Beside another read of the row, which is its own.
             ("int", "    print(len(g[i]), g[i])\n", "1", 1),
+            // Under a loop over the outer list: the row's read was not
+            // made through the loop's hold, and neither is this. The
+            // hold is a reader, and admits another.
+            ("int", "    for row in g:\n        print(len(g[i]), row)\n", "1", 1),
+            ("int", "    for row in g:\n        g[i].append(j)\n        break\n", "1", 1),
             // A length whatever the row holds.
             ("str", "    print(len(g[i]))\n", "'a'", 1),
             ("list[int]", "    print(len(g[i]))\n", "[1]", 1),
@@ -254,6 +261,57 @@ mod tests {
         for (element, lines, value, count) in cases {
             let src = body(element, lines, value);
             assert_eq!(planned(&src), count, "{src}");
+        }
+    }
+
+    #[test]
+    fn only_a_number_is_renamed_before_the_rows_read() {
+        let src = "def f(g: list[list[int]], s: str, n: int) -> None:\n    t = s\n    m = n\n    print(t, m)\nf([[1]], 'a', 0)\n";
+        let ast = parser::parse(&lexer::lex(src).expect("lex")).expect("parse");
+        let tys = infer::infer(&ast).expect("infer");
+        let program = rc::elide(lower::lower(&ast, &tys).expect("lower"));
+        let func = program.funcs.iter().find(|f| f.name == "f").expect("f");
+        let copies = func.blocks.iter().flat_map(|b| &b.insts).filter(|i| {
+            matches!(
+                i,
+                Inst::Assign {
+                    value: Rvalue::Use(Operand::Local(_)),
+                    ..
+                }
+            )
+        });
+        let kinds: Vec<(Ty, bool)> = copies
+            .map(|i| match i {
+                Inst::Assign { dest, .. } => (func.locals[dest.0], renames(func, i, &[])),
+                _ => (Ty::None, false),
+            })
+            .collect();
+        // A copy of a string is no rename, a copy of an int is one, and
+        // not into a local the read is made with.
+        assert!(kinds.contains(&(Ty::Str, false)), "{kinds:?}");
+        assert!(kinds.contains(&(Ty::Int, true)), "{kinds:?}");
+        let int_copy = func.blocks.iter().flat_map(|b| &b.insts).find(|i| {
+            matches!(i, Inst::Assign { dest, value: Rvalue::Use(_), .. } if func.locals[dest.0] == Ty::Int)
+        });
+        let Some(Inst::Assign { dest, .. }) = int_copy else {
+            panic!("no int copy");
+        };
+        let copy = int_copy.expect("an int copy");
+        assert!(!renames(func, copy, &[Operand::Local(*dest)]));
+    }
+
+    #[test]
+    fn a_checked_value_keeps_the_appends_own_calls() {
+        // A local that may be unbound, a module variable read in a
+        // function and a variable in a cell are checked as they are
+        // read, after the row's read.
+        let unbound =
+            "def f(g: list[list[int]], i: int) -> None:\n    if i > 0:\n        v = 1\n    g[i].append(v)\nf([[1]], 0)\n";
+        let module =
+            "v = 0\ndef f(g: list[list[int]], i: int) -> None:\n    g[i].append(v)\nf([[1]], 0)\n";
+        let cell = "def f(g: list[list[int]], i: int) -> None:\n    v = 0\n    def h() -> int:\n        nonlocal v\n        v += 1\n        return v\n    g[i].append(v)\n    print(h())\nf([[1]], 0)\n";
+        for src in [unbound, module, cell] {
+            assert_eq!(planned(src), 0, "{src}");
         }
     }
 

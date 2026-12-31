@@ -1,0 +1,15 @@
+# expect-exit: 1
+# An append to a row and a row's length, each out of range inside a
+# function and never caught there: the length's is caught by the
+# caller, the append's ends the program at the row's read (D351).
+def grow(g: list[list[int]], i: int) -> int:
+    g[i].append(i)
+    return len(g[i + 1])
+g = [[1], []]
+print(grow(g, 0), g)
+try:
+    print(grow(g, 1))
+except IndexError as e:
+    print("caught", e, g)
+print(grow(g, 2))
+print("unreachable")
