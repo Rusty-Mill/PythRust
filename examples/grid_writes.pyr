@@ -84,6 +84,21 @@ def bump(g: list[list[int]], fs: list[list[float]]) -> None:
     twice[0][0] += 10
     twice[1][0] += 10
     print(g, twice)
+def later(g: list[list[int]]) -> None:
+    for k in [3, 0, -5, 1]:
+        try:
+            g[k][0] += 10
+        except IndexError as e:
+            print("row", k, e)
+        try:
+            g[0][k] *= 3
+        except IndexError as e:
+            print("item", k, e)
+        try:
+            g[1][-1] -= 1
+        finally:
+            g[0][0] += 100
+    print(g)
 def shared_row() -> None:
     row = [0, 0]
     g = [row, row, [1, 1]]
@@ -95,6 +110,11 @@ def lost(g: list[list[int]], i: int, j: int) -> int:
     return g[i][j]
 fill([[0, 0, 0], [0, 0, 0], [0, 0]], [[0.5, 1.5], [0.25]], [[True, False], [False]])
 bump([[1, 2, 3], [4, 5]], [[0.5, 2.0], [4.0]])
+late = [[1, 2], [3, 4]]
+try:
+    later(late)
+except IndexError as e:
+    print("late", e, late)
 shared_row()
 left = [[0, 0], [0, 0, 0]]
 try:

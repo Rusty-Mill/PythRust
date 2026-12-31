@@ -14,7 +14,7 @@
 //! null, as every local starts: the releases of it on the raising paths
 //! release nothing, and the one after the store is left out.
 //!
-//! `g[i][j] += v` is the row's read, the item's read from that row,
+//! `g[i][j] += v` (D350) is the row's read, the item's read from that row,
 //! the sum, and the store: four calls. Where only arithmetic stands
 //! between the item's read and the store, it is two: the one read of
 //! both indexes (`pt_seq_get2`, D345) and the one write. Arithmetic
@@ -374,6 +374,11 @@ mod tests {
             ("int", "    g[i][j] -= i * j\n", "1", 1),
             ("float", "    g[i][j] *= 2.0\n", "1.5", 1),
             ("float", "    g[i][j] += i\n", "1.5", 1),
+            // A division by a literal that is not zero raises nothing.
+            ("int", "    g[i][j] //= 2\n", "1", 1),
+            ("float", "    g[i][j] /= 2.0\n", "1.5", 1),
+            ("float", "    g[i][j] **= 2.0\n", "1.5", 1),
+            ("int", "    g[i][j] += True\n", "1", 1),
             // Under a loop over the outer list, which the write reads as
             // the row's read did.
             (
@@ -386,6 +391,26 @@ mod tests {
         for (element, lines, value, count) in cases {
             let src = body(element, lines, value);
             assert_eq!(planned(&src), count, "{src}");
+        }
+    }
+
+    #[test]
+    fn a_checked_name_keeps_the_stores_own_calls() {
+        // A module variable read in a function and a variable in a cell
+        // are checked as they are read, after the row's read: as the
+        // value and as the inner index, the four calls stay.
+        let module = |line: &str| {
+            format!("v = 0\ndef f(g: list[list[int]], i: int) -> None:\n    {line}\nf([[1]], 0)\n")
+        };
+        let cell = |line: &str| {
+            format!(
+                "def f(g: list[list[int]], i: int) -> None:\n    v = 0\n    def h() -> int:\n        nonlocal v\n        v += 1\n        return v\n    {line}\n    print(h())\nf([[1]], 0)\n"
+            )
+        };
+        for line in ["g[i][0] += v", "g[i][v] += 1"] {
+            for src in [module(line), cell(line)] {
+                assert_eq!(planned(&src), 0, "{src}");
+            }
         }
     }
 
@@ -409,6 +434,21 @@ mod tests {
             ("int", "    g[i][j] += len(g)\n", "1"),
             ("int", "    g[i][j] //= j\n", "1"),
             ("int", "    g[i][j] += g[j][i]\n", "1"),
+            ("int", "    g[i][j] %= j\n", "1"),
+            ("int", "    g[i][j] **= 2\n", "1"),
+            // A value or an inner index whose read is checked: a local
+            // that may be unbound, and a bool made an index.
+            (
+                "int",
+                "    if i > 0:\n        v = 1\n    g[i][j] += v\n",
+                "1",
+            ),
+            (
+                "int",
+                "    if i > 0:\n        k = 0\n    g[i][k] += 1\n",
+                "1",
+            ),
+            ("int", "    g[i][j > 0] += 1\n", "1"),
             // The row read from again after the store.
             (
                 "int",
