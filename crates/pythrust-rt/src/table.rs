@@ -759,6 +759,40 @@ pub unsafe extern "C" fn pt_dict_get(d: *const PtSeq, k: u64, status: *mut u8) -
     v.unwrap_or(0)
 }
 
+/// `d[k] = d[k] op v` on a dict `d` whose values are ints, by one
+/// search: `op` is 0 for `+`, 1 for `-` and 2 for `*`. The result is 0
+/// when the entry was updated, 1 when `k` is missing and 2 when the
+/// arithmetic overflows; nothing is stored for either.
+///
+/// # Safety
+///
+/// `d` is a live dict whose values are ints, and `k` a live value of
+/// its key type.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_dict_bump(d: *const PtSeq, k: u64, op: i64, v: i64) -> u8 {
+    // SAFETY: guaranteed by the caller.
+    let d = unsafe { table(d) };
+    let Some(entry) = lookup(d, k, |_, entry| Some(entry)) else {
+        return 1;
+    };
+    let mut items = d.items.borrow_mut();
+    let Some(slot) = items.get_mut(entry * 2 + 1) else {
+        return 1;
+    };
+    // An int's slot holds its bits.
+    let held = *slot as i64;
+    let next = match op {
+        0 => held.checked_add(v),
+        1 => held.checked_sub(v),
+        _ => held.checked_mul(v),
+    };
+    let Some(next) = next else {
+        return 2;
+    };
+    *slot = next as u64;
+    0
+}
+
 /// `d[k].append(v)` on a dict `d` whose values are lists of ints, floats
 /// or bools, by one call: the list is found under `d`'s borrow and
 /// appended to, with no reference to it taken. The result is 1 when it
@@ -1210,6 +1244,44 @@ mod tests {
                 );
                 pt_seq_dec(t);
             }
+        }
+    }
+
+    #[test]
+    fn a_dicts_int_is_updated_by_one_search() {
+        let d = empty(b"dii");
+        let mut status = 0u8;
+        // SAFETY: `d` is live and ours.
+        unsafe {
+            pt_dict_set(d, 7, 10);
+            pt_dict_set(d, 9, (-3_i64) as u64);
+            assert_eq!(pt_dict_bump(d, 7, 0, 5), 0);
+            assert_eq!(pt_dict_bump(d, 7, 1, 20), 0);
+            assert_eq!(pt_dict_bump(d, 9, 2, -4), 0);
+            assert_eq!(pt_dict_get(d, 7, &mut status) as i64, -5);
+            assert_eq!(pt_dict_get(d, 9, &mut status) as i64, 12);
+            // A missing key: nothing is added.
+            assert_eq!(pt_dict_bump(d, 8, 0, 1), 1);
+            assert_eq!(pt_seq_len(d), 2);
+            // Each operator's overflow leaves the entry as it was.
+            pt_dict_set(d, 7, i64::MAX as u64);
+            assert_eq!(pt_dict_bump(d, 7, 0, 1), 2);
+            assert_eq!(pt_dict_bump(d, 7, 2, 2), 2);
+            assert_eq!(pt_dict_get(d, 7, &mut status) as i64, i64::MAX);
+            pt_dict_set(d, 7, i64::MIN as u64);
+            assert_eq!(pt_dict_bump(d, 7, 1, 1), 2);
+            assert_eq!(pt_dict_bump(d, 7, 2, -1), 2);
+            assert_eq!(pt_dict_get(d, 7, &mut status) as i64, i64::MIN);
+            assert_eq!(pt_dict_bump(d, 7, 0, 1), 0);
+            assert_eq!(pt_dict_get(d, 7, &mut status) as i64, i64::MIN + 1);
+            pt_seq_dec(d);
+        }
+        // An empty dict, which has no index yet.
+        let none = empty(b"dii");
+        // SAFETY: `none` is live and ours.
+        unsafe {
+            assert_eq!(pt_dict_bump(none, 1, 0, 1), 1);
+            pt_seq_dec(none);
         }
     }
 

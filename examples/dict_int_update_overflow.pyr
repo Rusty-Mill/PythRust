@@ -1,0 +1,9 @@
+# expect-exit: 1
+# deviation: integer overflow is a runtime error, where Python's ints grow.
+# An update of a dict's int that overflows fails at the sum, and stores
+# nothing.
+d = {"a": 9223372036854775806}
+d["a"] += 1
+print(d)
+d["a"] += 1
+print("unreachable")
