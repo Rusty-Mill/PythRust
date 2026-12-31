@@ -1,4 +1,4 @@
-//! One search for `d[k] += v` on a dict of ints.
+//! One search for `d[k] += v` on a dict of ints (D353).
 //!
 //! `d[k] += v` lowers to the test for the key (which raises `KeyError`
 //! when it fails), the entry's read, the arithmetic and the store: the
@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::InstBuilder;
 
-use super::{dictread, rowuse, FnGen, Rt, OVERFLOW};
+use super::{backend, dictread, rowuse, FnGen, Rt, OVERFLOW};
 use crate::diag::Result;
 use crate::ir::{Block, BlockId, Compound, Func, Inst, IntOp, LocalId, Operand, Rvalue, Term, Ty};
 use crate::span::Span;
@@ -156,7 +156,12 @@ impl FnGen<'_, '_, '_> {
         let op = match bump.op {
             IntOp::Add => 0,
             IntOp::Sub => 1,
-            _ => 2,
+            IntOp::Mul => 2,
+            IntOp::FloorDiv | IntOp::Mod => {
+                return Err(backend(
+                    "a division planned as a dict's one-search update".to_string(),
+                ));
+            }
         };
         let op = self.b.ins().iconst(cranelift_codegen::ir::types::I64, op);
         let status = self.call_rt_value(Rt::DictBump, &[d, k, op, by])?;
@@ -212,7 +217,12 @@ mod tests {
                 "{1: 2}, 1",
                 2,
             ),
+            // Two in a row, and one after the key's own test.
+            ("int", "    d[k] += 1\n    d[k] *= 2\n", "{1: 2}, 1", 2),
+            ("int", "    if k in d:\n        d[k] += 1\n", "{1: 2}, 1", 1),
         ];
+        let nested = "def f(dd: dict[int, dict[int, int]], a: int, b: int) -> None:\n    dd[a][b] += 1\nf({1: {2: 3}}, 1, 2)\n";
+        assert_eq!(planned(nested), 1, "{nested}");
         for (key, lines, call, count) in cases {
             let src = body(key, "int", lines, call);
             assert_eq!(planned(&src), count, "{src}");
@@ -224,6 +234,16 @@ mod tests {
         let kept = [
             // The value read on the right of what does not commute.
             ("int", "int", "    d[k] = j - d[k]\n", "{1: 2}, 1"),
+            ("int", "int", "    d[k] -= d[k]\n", "{1: 2}, 1"),
+            // An amount worked out, or checked as it is read, after
+            // the entry's read: a sum, a local that may be unbound.
+            ("int", "int", "    d[k] += j + 1\n", "{1: 2}, 1"),
+            (
+                "int",
+                "int",
+                "    if j > 0:\n        v = 1\n    d[k] += v\n",
+                "{1: 2}, 1",
+            ),
             // Division, which has its own failure.
             ("int", "int", "    d[k] //= 2\n", "{1: 2}, 1"),
             ("int", "int", "    d[k] %= 2\n", "{1: 2}, 1"),
@@ -247,6 +267,14 @@ mod tests {
         for (key, value, lines, call) in kept {
             let src = body(key, value, lines, call);
             assert_eq!(planned(&src), 0, "{src}");
+        }
+        // An amount that is a module variable read in a function, and
+        // one in a cell.
+        let module =
+            "v = 1\ndef f(d: dict[int, int], k: int) -> None:\n    d[k] += v\nf({1: 2}, 1)\n";
+        let cell = "def f(d: dict[int, int], k: int) -> None:\n    v = 0\n    def h() -> int:\n        nonlocal v\n        v += 1\n        return v\n    d[k] += v\n    print(h())\nf({1: 2}, 1)\n";
+        for src in [module, cell] {
+            assert_eq!(planned(src), 0, "{src}");
         }
     }
 }

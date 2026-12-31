@@ -53,6 +53,38 @@ def keys() -> None:
     big[0] += 1
     big[0] -= 2
     print(big)
+def mixed(g: list[list[int]], lists: dict[int, list[int]], d: dict[int, int]) -> None:
+    g[0][1] = 4
+    d[1] += g[0][1]
+    g[0][0] += 2
+    d[1] *= 2
+    lists[1].append(9)
+    d[2] -= len(lists[1])
+    d[2] += 1
+    print(g, lists, d)
+def nested(dd: dict[int, dict[int, int]]) -> None:
+    for a, b in [(1, 2), (3, 2), (1, 5), (1, 2)]:
+        try:
+            dd[a][b] += 1
+        except KeyError as e:
+            print("nested", e)
+    print(dd)
+def odd_keys() -> None:
+    flags = {True: 1, False: 2}
+    maybe: dict[int | None, int] = {None: 3, 4: 5}
+    flags[True] += 10
+    flags[False] *= 10
+    maybe[None] -= 1
+    maybe[4] += 1
+    print(flags, maybe)
+    big = {1: 0}
+    try:
+        big[2] += 9223372036854775807
+    except KeyError as e:
+        print("first", e, big)
 print(count(["b", "a", "b", "c", "b", "a"]))
 updates({1: 1, 2: 0, 3: -4}, 5)
 keys()
+mixed([[1, 2]], {1: []}, {1: 0, 2: 0})
+nested({1: {2: 0}})
+odd_keys()

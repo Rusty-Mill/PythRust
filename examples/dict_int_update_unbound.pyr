@@ -1,0 +1,16 @@
+# expect-exit: 1
+# An amount that may be unbound is read after the entry: a missing key
+# is reported first, and with the key there the unbound amount is.
+def bump(d: dict[int, int], k: int, on: bool) -> None:
+    if on:
+        v = 2
+    d[k] += v
+    print(d)
+d = {1: 1}
+bump(d, 1, True)
+try:
+    bump(d, 2, False)
+except KeyError as e:
+    print("key", e)
+bump(d, 1, False)
+print("unreachable")
