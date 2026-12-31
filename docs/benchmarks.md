@@ -10,7 +10,7 @@ python3 bench/run.py --runs 7
 The raw evidence behind the reports in `docs/benchmarks/` (timings,
 disassembly and logs) is the asset of the
 [benchmark-evidence-v1](https://github.com/Rusty-Mill/PythRust/releases/tag/benchmark-evidence-v1)
-release (D501). The tests in `bench/` re-verify it: run
+release (D504). The tests in `bench/` re-verify it: run
 `python ci/fetch_evidence.py` first, which checks its pinned SHA-256. The
 reports link each file at the last commit that tracked it. Commit new
 reports, but publish new evidence as another release and update the pin.

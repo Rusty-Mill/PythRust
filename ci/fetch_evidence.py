@@ -3,7 +3,7 @@
 Usage: python ci/fetch_evidence.py [ARCHIVE]
 
 The evidence (timings, disassembly and logs behind the reports) is a GitHub
-release asset, not tracked files (D501). The bench tests re-verify it, so
+release asset, not tracked files (D504). The bench tests re-verify it, so
 run this before them. ARCHIVE is a local copy, for use offline. Published
 evidence never changes: new evidence is a new release, and a new pin here.
 """
