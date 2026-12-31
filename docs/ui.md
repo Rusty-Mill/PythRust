@@ -1205,7 +1205,8 @@ The editor and terminal share a draggable `ui.Split`. It stacks vertically
 below 970 logical pixels. `ui.TerminalView` draws the current screen and
 cursor. The optional `pythrust-mux` executable handles the local socket,
 input lease, terminal parser and restored screen using rusty_mill's own
-client and terminal core. Only the bundled Workbench can invoke it.
+client and terminal core. Its source is `rusty_mux_pythrust` in rusty_mill
+(D502). Only the bundled Workbench can invoke it.
 Ordinary UI applications and compiler builds have no rusty_mill dependency.
 
 Keep `PythRust` and `rusty_mill` in sibling directories. With Rust 1.98.1+
@@ -1213,8 +1214,8 @@ and the rusty_mill release server already built, run from PythRust in PowerShell
 
 ```powershell
 cargo build --locked --workspace
-cargo build --locked --manifest-path tools/mux-bridge/Cargo.toml --target-dir target
-.\tools\mux-bridge\workbench.ps1 examples/native-ui/counter.pyr
+cargo build --locked --manifest-path ../rusty_mill/Cargo.toml -p rusty_mux_pythrust --target-dir target
+.\tools\workbench.ps1 examples/native-ui/counter.pyr
 ```
 
 The launcher adds the sibling release directory to PATH for this run.
