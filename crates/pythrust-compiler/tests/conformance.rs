@@ -1795,9 +1795,15 @@ fn corpus_matches_native() -> Res<()> {
         }
     }
     // Written past the test harness's capture, which hides a passing
-    // test's prints: every lane's log shows it.
+    // test's prints: every lane's log shows it. A lane that cannot
+    // write it fails, so the report is never silently missing.
     if !sizes.is_empty() {
-        let _ = std::io::stderr().write_all(largest(&sizes).as_bytes());
+        let written = std::io::stderr().write_all(largest(&sizes).as_bytes());
+        failures.extend(
+            written
+                .err()
+                .map(|e| format!("cannot write the size report: {e}")),
+        );
     }
     report(failures);
     dir.pass();
