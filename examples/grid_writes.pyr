@@ -1,0 +1,55 @@
+# Writes to a list of lists by two indexes: by names and literals, from
+# the end, and out of range at either index, for ints, floats and
+# bools; a failed write changes nothing; a row that two outer slots
+# share is written once and seen twice; inside a loop over the outer
+# list; a ragged list; and a write whose row and item are both out of
+# range, which is the row's error.
+def fill(g: list[list[int]], fs: list[list[float]], bs: list[list[bool]]) -> None:
+    for i in range(len(g)):
+        for j in range(len(g[i])):
+            g[i][j] = i * 10 + j
+    print(g)
+    g[0][0] = -1
+    g[-1][-1] = 99
+    g[1][-2] = 7
+    i = 1
+    j = 0
+    g[i][j] = g[i][j] + 100
+    fs[i][j] = 2.5
+    fs[0][-1] = fs[i][j] * 2.0
+    bs[i][j] = not bs[i][j]
+    bs[-1][-1] = True
+    print(g, fs, bs)
+    for row in g:
+        g[i][j] = len(row) + g[i][j]
+    print(g)
+    for bad in [3, -4]:
+        try:
+            g[bad][j] = 5
+        except IndexError as e:
+            print("row", e)
+        try:
+            g[i][bad] = 5
+        except IndexError as e:
+            print("item", e)
+    try:
+        g[2][2] = 5
+    except IndexError as e:
+        print("ragged", e)
+    try:
+        g[7][99] = 5
+    except IndexError as e:
+        print("both", e)
+    print(g)
+def shared_row() -> None:
+    row = [0, 0]
+    g = [row, row, [1, 1]]
+    g[0][1] = 4
+    g[1][0] = 3
+    print(g, row)
+def lost(g: list[list[int]], i: int, j: int) -> int:
+    g[i][j] = 1
+    return g[i][j]
+fill([[0, 0, 0], [0, 0, 0], [0, 0]], [[0.5, 1.5], [0.25]], [[True, False], [False]])
+shared_row()
+print(lost([[0]], 0, 0))
