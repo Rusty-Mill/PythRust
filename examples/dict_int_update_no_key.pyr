@@ -1,0 +1,10 @@
+# expect-exit: 1
+# An update of a dict's int whose key is missing, inside a function
+# and never caught: the `KeyError` holds the key and nothing is added.
+def bump(d: dict[str, int], k: str) -> int:
+    d[k] += 1
+    return d[k]
+d = {"a": 0}
+print(bump(d, "a"), d)
+print(bump(d, "b"))
+print("unreachable")

@@ -34,6 +34,7 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 mod closure;
 mod concat;
 mod constarg;
+mod dictbump;
 mod dictread;
 mod exc;
 mod fieldkey;
@@ -191,6 +192,7 @@ enum Rt {
     SeqLen2,
     DictPush,
     DictLenOf,
+    DictBump,
     PlainListGet,
     SeqHold,
     SeqReleaseHeld,
@@ -320,7 +322,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 180] = [
+    const ALL: [Rt; 181] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -375,6 +377,7 @@ impl Rt {
         Rt::SeqLen2,
         Rt::DictPush,
         Rt::DictLenOf,
+        Rt::DictBump,
         Rt::PlainListGet,
         Rt::SeqHold,
         Rt::SeqReleaseHeld,
@@ -559,6 +562,7 @@ impl Rt {
             Rt::SeqLen2 => "pt_seq_len2",
             Rt::DictPush => "pt_dict_push",
             Rt::DictLenOf => "pt_dict_len_of",
+            Rt::DictBump => "pt_dict_bump",
             Rt::PlainListGet => "pt_plain_list_get",
             Rt::SeqHold => "pt_seq_hold",
             Rt::SeqReleaseHeld => "pt_seq_release_held",
@@ -735,6 +739,7 @@ impl Rt {
             Rt::SeqLen2 => (vec![ptr, I64], Some(I64)),
             Rt::DictPush => (vec![ptr, I64, I64], Some(I8)),
             Rt::DictLenOf => (vec![ptr, I64], Some(I64)),
+            Rt::DictBump => (vec![ptr, I64, I64, I64], Some(I8)),
             Rt::SeqGetAtHeld | Rt::SeqItemAtHeld => (vec![ptr, I64], Some(I64)),
             Rt::SeqGet | Rt::IntListGet | Rt::PlainListGet | Rt::SeqGetHeld | Rt::SeqItemHeld => {
                 (vec![ptr, I64, ptr], Some(I64))
@@ -1248,7 +1253,22 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
                 || g.field_keys.reads.contains_key(&b)
         });
         g.unread_rows = uses.values().map(|u| u.local).collect();
-        let used: BTreeMap<BlockId, usize> = uses.values().map(|u| (u.ok, u.made)).collect();
+        // An update of a dict's int is made where the test for its key
+        // stood, by one call; the block the test went on to begins
+        // after the store.
+        let bumps = dictbump::bumps(func, types, |b| {
+            merged.contains(&b)
+                || diamonds.contains_key(&b)
+                || writes.contains_key(&b)
+                || uses.contains_key(&b)
+                || g.field_keys.reads.contains_key(&b)
+        });
+        let bumped = bumps.values().map(|b| (b.ok, dictbump::MADE));
+        let used: BTreeMap<BlockId, usize> = uses
+            .values()
+            .map(|u| (u.ok, u.made))
+            .chain(bumped)
+            .collect();
         for (i, block) in func.blocks.iter().enumerate() {
             if merged.contains(&BlockId(i)) || written.contains(&BlockId(i)) {
                 continue;
@@ -1281,6 +1301,10 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             }
             if let Some(used) = uses.get(&BlockId(i)) {
                 g.use_head(block, used)?;
+                continue;
+            }
+            if let Some(bump) = bumps.get(&BlockId(i)) {
+                g.bump_head(block, bump)?;
                 continue;
             }
             match (

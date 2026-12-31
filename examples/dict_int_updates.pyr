@@ -1,0 +1,90 @@
+# `d[k] += v` on a dict of ints, by `+=`, `-=`, `*=` and spelled out:
+# int, str and tuple keys, a missing key (caught, with nothing added
+# and the key in the error), under `for k in d`, after `if k in d`,
+# with the amount read from the same dict, and the forms that keep
+# their own calls beside them (division, floats, another key).
+def count(words: list[str]) -> dict[str, int]:
+    seen: dict[str, int] = {}
+    for w in words:
+        if w not in seen:
+            seen[w] = 0
+        seen[w] += 1
+    return seen
+def updates(d: dict[int, int], j: int) -> None:
+    for k in d:
+        d[k] += k
+        d[k] *= 2
+        d[k] -= j
+    d[1] = d[1] + d[2]
+    d[2] = 3 * d[2]
+    d[3] += d[3]
+    d[2] = j - d[2]
+    d[1] //= 2
+    print(d)
+    for k in [1, 9, 2]:
+        try:
+            d[k] += 100
+        except KeyError as e:
+            print("missing", e, len(d))
+        if k in d:
+            d[k] -= 1
+        try:
+            try:
+                d[k + 1] *= -1
+            finally:
+                d[1] += 1
+        except KeyError as e:
+            print("late", e)
+    print(d)
+def keys() -> None:
+    at: dict[tuple[int, int], int] = {(0, 1): 5}
+    named: dict[tuple[str, int], int] = {("a", 1): 1}
+    spot = ("a", 1)
+    at[(0, 1)] += 2
+    named[spot] *= 7
+    fs: dict[int, float] = {1: 0.5}
+    fs[1] += 1.5
+    print(at, named, fs)
+    try:
+        named[("b", 1)] += 1
+    except KeyError as e:
+        print("named", e, named)
+    big = {0: 9223372036854775806}
+    big[0] += 1
+    big[0] -= 2
+    print(big)
+def mixed(g: list[list[int]], lists: dict[int, list[int]], d: dict[int, int]) -> None:
+    g[0][1] = 4
+    d[1] += g[0][1]
+    g[0][0] += 2
+    d[1] *= 2
+    lists[1].append(9)
+    d[2] -= len(lists[1])
+    d[2] += 1
+    print(g, lists, d)
+def nested(dd: dict[int, dict[int, int]]) -> None:
+    for a, b in [(1, 2), (3, 2), (1, 5), (1, 2)]:
+        try:
+            dd[a][b] += 1
+        except KeyError as e:
+            print("nested", e)
+    print(dd)
+def odd_keys() -> None:
+    flags = {True: 1, False: 2}
+    maybe: dict[int | None, int] = {None: 3, 4: 5}
+    flags[True] += 10
+    flags[False] *= 10
+    maybe[None] -= 1
+    maybe[4] += 1
+    print(flags, maybe)
+    big = {1: 0}
+    try:
+        big[2] += 9223372036854775807
+    except KeyError as e:
+        print("first", e, big)
+print(count(["b", "a", "b", "c", "b", "a"]))
+updates({1: 1, 2: 0, 3: -4}, 5)
+keys()
+mixed([[1, 2]], {1: []}, {1: 0, 2: 0})
+nested({1: {2: 0}})
+odd_keys()

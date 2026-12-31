@@ -252,7 +252,7 @@ fn rows(func: &Func, types: &[Compound], list: Operand, any: bool) -> bool {
 /// Whether the row `row` is named by its read and its one use and
 /// otherwise only released: nothing else then sees that it was never
 /// read.
-fn only_used(func: &Func, row: LocalId) -> bool {
+pub(super) fn only_used(func: &Func, row: LocalId) -> bool {
     let insts = || func.blocks.iter().flat_map(|b| &b.insts);
     let named = insts().filter(|i| i.mentions(row) && **i != Inst::Release(row));
     let ended = func.blocks.iter().any(|b| match b.term {
