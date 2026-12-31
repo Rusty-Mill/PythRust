@@ -121,6 +121,7 @@ impl PtFut {
         drop(done);
         if let Some(v) = touched.or(freed) {
             seq::dec(self.desc, v);
+            crate::sync::tsan::late_freed();
         }
     }
 
@@ -129,6 +130,9 @@ impl PtFut {
         let mut done = lock(&self.done);
         loop {
             if let Some(outcome) = done.outcome.as_ref() {
+                if matches!(outcome, Outcome::Value(_)) {
+                    crate::sync::tsan::await_late_free();
+                }
                 return take(outcome);
             }
             done = self
