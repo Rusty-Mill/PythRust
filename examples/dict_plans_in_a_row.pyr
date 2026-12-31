@@ -1,0 +1,36 @@
+# One-call dict statements one after another, each ending the block
+# the one before goes on to: an update then an append, a count then an
+# update, a count then a length, with the key a loop variable and a
+# name assigned in the loop's body, and a key missing at the first, the
+# second and the third of them.
+def tally(n: int) -> None:
+    c: dict[int, int] = {}
+    d: dict[int, list[int]] = {}
+    seen: dict[int, int] = {}
+    for u in range(n):
+        c[u] = 1
+        d[u] = []
+    for r in range(3):
+        for u in range(n):
+            m = (u * 7) % n
+            c[u] += r
+            d[u].append(r)
+            seen[m] = seen.get(m, 0) + 1
+            c[m] *= 2
+            seen[u] = seen.get(u, 0) + len(d[m])
+            d[m].append(len(d[u]))
+            c[m] -= len(d[m])
+    print(sum(c.values()), sum(seen.values()), d[0], d[n - 1], len(seen))
+def missing(c: dict[int, int], d: dict[int, list[int]], ks: list[int]) -> None:
+    for k in ks:
+        try:
+            c[k] += 1
+            d[k].append(k)
+            c[k + 1] -= 1
+            c[k] = c.get(k, 0) + len(d[k + 1])
+            d[k + 2].append(0)
+        except KeyError as e:
+            print("missing", e, c, d)
+    print(c, d)
+tally(50)
+missing({1: 0, 2: 0, 3: 0}, {1: [], 2: [], 4: []}, [1, 2, 3, 4, 0])

@@ -55,19 +55,22 @@ pub(super) struct Bump {
 }
 
 /// The updates of `func` to make with one call, by the block the test
-/// for the key ends; `apart` says which blocks are not emitted on
-/// their own.
+/// for the key ends. `apart` says which blocks are not emitted on
+/// their own or end in another plan's call, and `gone` which are not
+/// emitted at all: the block the test goes on to may itself end in
+/// another plan's call, which is made after the store.
 pub(super) fn bumps(
     func: &Func,
     types: &[Compound],
     apart: impl Fn(BlockId) -> bool,
+    gone: impl Fn(BlockId) -> bool,
 ) -> BTreeMap<BlockId, Bump> {
     let entries = dictread::entries(func);
     let heads = func.blocks.iter().enumerate();
     heads
         .filter_map(|(at, block)| {
             let bump = bump(func, block)?;
-            let own = bump.ok.0 != at && !apart(BlockId(at)) && !apart(bump.ok);
+            let own = bump.ok.0 != at && !apart(BlockId(at)) && !gone(bump.ok);
             let once = entries[bump.ok.0] == 1;
             let temps = rowuse::only_used(func, bump.read) && rowuse::only_used(func, bump.sum);
             let fits = own && once && temps && ints(func, types, bump.dict);
@@ -174,12 +177,13 @@ impl Tally {
 pub(super) const TALLIED: usize = 2;
 
 /// The counts of `func` to make with one call, by the block the test
-/// for the key ends; `apart` says which blocks are not emitted on
-/// their own.
+/// for the key ends; `apart` and `gone` are as for [`bumps`], and it is
+/// the block the arms meet in that may end in another plan's call.
 pub(super) fn tallies(
     func: &Func,
     types: &[Compound],
     apart: impl Fn(BlockId) -> bool,
+    gone: impl Fn(BlockId) -> bool,
 ) -> BTreeMap<BlockId, Tally> {
     let entries = dictread::entries(func);
     let heads = func.blocks.iter().enumerate();
@@ -188,7 +192,7 @@ pub(super) fn tallies(
             let tally = tally(func, block)?;
             let blocks = [BlockId(at), tally.arms[0], tally.arms[1], tally.join];
             let distinct = (0..4).all(|i| (0..i).all(|j| blocks[i] != blocks[j]));
-            let own = distinct && !blocks.iter().any(|b| apart(*b));
+            let own = distinct && !blocks[..3].iter().any(|b| apart(*b)) && !gone(tally.join);
             let once =
                 tally.arms.iter().all(|arm| entries[arm.0] == 1) && entries[tally.join.0] == 2;
             let fits = own && once && ints(func, types, tally.dict);
@@ -377,7 +381,7 @@ mod tests {
         let tys = infer::infer(&ast).expect("infer");
         let program = rc::elide(lower::lower(&ast, &tys).expect("lower"));
         let func = program.funcs.iter().find(|f| f.name == "f").expect("f");
-        bumps(func, &program.types, |_| false).len()
+        bumps(func, &program.types, |_| false, |_| false).len()
     }
 
     fn body(key: &str, value: &str, lines: &str, call: &str) -> String {
@@ -428,7 +432,7 @@ mod tests {
         let tys = infer::infer(&ast).expect("infer");
         let program = rc::elide(lower::lower(&ast, &tys).expect("lower"));
         let func = program.funcs.iter().find(|f| f.name == "f").expect("f");
-        tallies(func, &program.types, |_| false).len()
+        tallies(func, &program.types, |_| false, |_| false).len()
     }
 
     #[test]

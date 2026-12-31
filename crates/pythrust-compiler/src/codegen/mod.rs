@@ -1260,26 +1260,27 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
         // An update of a dict's int is made where the test for its key
         // stood, by one call; the block the test went on to begins
         // after the store.
-        let bumps = dictbump::bumps(func, types, |b| {
+        // A block one plan goes on to may end in another's call: the
+        // two are made one after the other. What it may not be is a
+        // block some other kind of plan emits its own way, or none.
+        let kept = |b: BlockId| {
             merged.contains(&b)
+                || written.contains(&b)
                 || diamonds.contains_key(&b)
                 || writes.contains_key(&b)
-                || uses.contains_key(&b)
                 || g.field_keys.reads.contains_key(&b)
-        });
+        };
+        let bumps = dictbump::bumps(func, types, |b| kept(b) || uses.contains_key(&b), kept);
         let bumped = bumps.values().map(|b| (b.ok, dictbump::MADE));
         // A count kept through `get` is made there too, updated or
         // added: neither arm is emitted, and the block they meet in
         // begins after the store.
-        let tallies = dictbump::tallies(func, types, |b| {
-            merged.contains(&b)
-                || diamonds.contains_key(&b)
-                || writes.contains_key(&b)
-                || written.contains(&b)
-                || uses.contains_key(&b)
-                || bumps.contains_key(&b)
-                || g.field_keys.reads.contains_key(&b)
-        });
+        let tallies = dictbump::tallies(
+            func,
+            types,
+            |b| kept(b) || uses.contains_key(&b) || bumps.contains_key(&b),
+            kept,
+        );
         let tallied = tallies.values().map(|t| (t.join, dictbump::TALLIED));
         let untaken: std::collections::BTreeSet<BlockId> =
             tallies.values().flat_map(|t| t.unemitted()).collect();
