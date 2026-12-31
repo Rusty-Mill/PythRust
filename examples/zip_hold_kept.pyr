@@ -103,7 +103,7 @@ print(tuples(fill(2), fill(3)), rows([[1], [2, 3], [4]], fill(2)))
 print(in_else(fill(3), [1, 2]), short_first(fill(3), [1, 2]), short_first(fill(2), [1, 2, 3]))
 rounds = 0
 total = 0
-while rounds < 20000:
+while rounds < 1000:
     total += lost(5)
     rounds += 1
 print(total)
