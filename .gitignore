@@ -1,4 +1,8 @@
 /target
+/crates/pythrust-surface/target/
+/artifacts/native-ui/*.png
+/ci/ui/*.png
+/.claude/worktrees/
 .pythrust/
 __pycache__/
 /.enjoy-logs/

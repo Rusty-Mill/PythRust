@@ -24,8 +24,26 @@ source -> lex -> parse -> infer -> (interp | lower -> ir -> own/rc -> codegen ->
 ```
 Modular monolith: `crates/pythrust-compiler` (one module per stage; stages meet only at `span diag token ast exc ir`), `crates/pythrust-rt` (runtime native programs link). Detail: `docs/design.md`, `docs/native.md`, `docs/research/`.
 
-## State (2026-12-28, main 7a9935c)
-M0–M5, M6a–M6d and post-M6 steps 1–5 are implemented; step 6 (functions as values) is done except its roadmap's unchecked items. M6e (research/python-bridge.md) is partly built: `dyn` and Python imports; `shared[T]`/channels remain parked. See [current handoff](../handoff.md#state) and [roadmap](../roadmap.md). Driver apps: fclone-lite (`apps/fclone-lite/`) and logsum (`apps/logsum/`).
+## State
+As of main `52df9e3` (2026-12-31). The [roadmap](../roadmap.md) is the implementation inventory; [grammar.md](../grammar.md) owns the language contract and CPython differences.
+
+**Implemented**
+- M0–M5 and M6a–M6d: interpreter and checker, native backend, tempering and ownership, stdlib, Rust bindings, tasks/`pause`, manifest/lockfile and embedded binding-runtime source.
+- Post-M6 steps 1 to 5: string methods and builtins, f-strings, `with open`, `try`/`finally`, comprehensions, multi-file modules, frozen records, user exceptions, mutable and plain classes, the cycle collector and user context managers.
+- Step 6 (functions as values), except the roadmap's unchecked items.
+- M6e so far: `dyn` (#1288) and Python imports (#1289).
+- Native desktop UI: `import ui`, Workbench and Designer ([ui.md](../ui.md)).
+
+**Not built**
+- M6e: the `[python]` manifest and lock (#1290), then its exit driver (#1150).
+- Step 7, generators ([research](../research/generators.md)).
+- Parked: `shared[T]` and channels, and the other items the roadmap lists with their triggers.
+
+**Worth knowing**
+- Driver apps: `apps/fclone-lite` and `apps/logsum`. Both are tempered: `logsum.pyr` and `fclone_fast.pyr` (`apps_stay_tempered` holds it). fclone-lite's `.py` programs stay plain Python, as CPython's oracle and the benchmarks' source.
+- Seeded differential testing (`tests/conformance/differential.rs`): generated programs of closures and exception cleanup must agree across CPython, `run` and `build`. `PYTHRUST_DIFF_SEED` and `PYTHRUST_DIFF_CASES` widen the search.
+- Performance experiments and their verdicts are in [benchmarks.md](../benchmarks.md) and `docs/benchmarks/`. #810 was rejected for a float-list regression; only its evidence was merged.
+- The original bootstrap plan is [archived](../archive/bootstrap-handoff.md).
 
 ## Acceptance — first slice (for a new thread)
 - [ ] `docs/roadmap.md` item for the thread is checked only with a test that holds it.

@@ -3,7 +3,7 @@ Claude Code: append here instead of stopping when a question isn't blocking.
 Format: `- [ ] Q<n> (<date>, blocking? y/n): <question> — interim choice: <what you did>`
 Resolved items are checked and point to the D#/QA entry that answers them.
 
-- [ ] Q1 (2026-11-03, n): Does `docs/handoff.md` stay as the historical Step-0/threads doc now that `docs/handoff/` exists, or merge into the pack? — interim: keep both; `CLAUDE.md` read-first still lists `docs/handoff.md`.
+- [x] Q1 (2026-11-03, n): Does `docs/handoff.md` stay as the historical Step-0/threads doc now that `docs/handoff/` exists, or merge into the pack? — interim: keep both; `CLAUDE.md` read-first still lists `docs/handoff.md`. Answered by the owner 2026-12-31: "Merge and archive (recommended)" → D503 [stated].
 - [x] Q2 (2026-11-03): 1.97 floor landed in #99 and the docs follow (grammar.md, rust-interop.md); see D34.
 - [x] Q3 (2026-11-03): Shared-list conflicts, per-function coarse sharing vs a call-site check (roadmap M6c rule 4 coarseness). Answered: Nano 2026-11-02 kept the conservative parameter aliasing, no call-site check, revisit only if a real program is rejected (remind-me mem_a7dfad0156c44c9c97c0ec9035e7e5fe item 1, a model paraphrase, so no [stated] row); parked in roadmap M6c (#107).
 - [x] Q4 (2026-11-03): "Ownership checks in tempered programs". Answered: Nano 2026-11-03T12:52Z, a lowering gap in a program containing `temper def` is a named error, not a silent skip → D44 [stated], wording D45 [default].

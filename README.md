@@ -46,11 +46,21 @@ for Mill Board, the decision inbox, Waiting on you and Portfolio.
 - [Design sketch](docs/design.md)
 - [Roadmap](docs/roadmap.md)
 - [Loose syntax grammar](docs/grammar.md)
-- [Claude Code handoff](docs/handoff.md)
+- [Spec and current state](docs/handoff/SPEC.md)
 - [Safety](docs/safety.md): what memory safety depends on, how it is checked and where the checks stop; not built: [task cancellation](docs/research/cancellation.md)
 - Research (decided 2026-10-25): [backend](docs/research/backend.md), [ownership](docs/research/ownership.md), [pause and shared syntax](docs/research/concurrency-syntax.md), [IR](docs/research/ir.md); M6b (decided 2026-10-31): [Rust interop](docs/research/rust-interop.md)
 
-Layout: `crates/pythrust-compiler` (compiler, written in Rust), `crates/pythrust-rt` (runtime linked into native programs), `docs/` (design and roadmap).
+## Layout
+
+- `crates/pythrust-compiler`: the compiler and interpreter, written in Rust
+- `crates/pythrust-rt`: the runtime linked into native programs
+- `crates/pythrust-surface`: the window, text and image backend for `import ui`
+- `stdlib/`: bundled `.pyr` modules
+- `apps/`: Workbench, Designer and the driver apps
+- `examples/`: the conformance corpus, plus `native-ui/` for desktop examples
+- `bench/`: benchmark programs and harnesses
+- `ci/`: scripts CI runs, and manual UI checks in `ci/ui/`
+- `docs/`: design, grammar, roadmap, decisions and research
 
 ## Capabilities
 

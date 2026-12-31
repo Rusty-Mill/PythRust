@@ -37,7 +37,7 @@ the area the diff touches: `docs/grammar.md` (Decided, D1 to D8 and the A6 and B
 choices; Deviations from Python; Deliberate omissions), `docs/research/ownership.md`
 (Model, Decided), `docs/research/faults.md`, `docs/research/ir.md`, `docs/native.md`
 (Choices made inside the settled design, Known gaps), `docs/roadmap.md` (the step the PR
-claims and its exit criteria) and `docs/handoff.md`. Stages meet only at the contract
+claims and its exit criteria) and `docs/handoff/SPEC.md`. Stages meet only at the contract
 types (`span`, `diag`, `token`, `ast`, `exc`, `ir`); the `own` stage is
 `crates/pythrust-compiler/src/own/`, refcount elision is `rc/`. Repository state and
 verified evidence are authoritative; a claim in the PR body is something to check.
