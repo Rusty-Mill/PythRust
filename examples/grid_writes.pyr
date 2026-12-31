@@ -3,7 +3,8 @@
 # bools; a failed write changes nothing; a row that two outer slots
 # share is written once and seen twice; inside a loop over the outer
 # list; a ragged list; and a write whose row and item are both out of
-# range, which is the row's error.
+# range, which is the row's error; and a write that succeeds after one
+# that failed in the same pass, and one under `finally` (D349).
 def fill(g: list[list[int]], fs: list[list[float]], bs: list[list[bool]]) -> None:
     for i in range(len(g)):
         for j in range(len(g[i])):
@@ -41,6 +42,18 @@ def fill(g: list[list[int]], fs: list[list[float]], bs: list[list[bool]]) -> Non
     except IndexError as e:
         print("both", e)
     print(g)
+def after(g: list[list[int]]) -> None:
+    for k in range(4):
+        try:
+            g[k][k] = 8
+        except IndexError as e:
+            print("caught", k, e)
+        g[0][0] = k
+        try:
+            g[1][k] = k
+        finally:
+            g[-1][0] = k + 50
+    print(g)
 def shared_row() -> None:
     row = [0, 0]
     g = [row, row, [1, 1]]
@@ -52,4 +65,9 @@ def lost(g: list[list[int]], i: int, j: int) -> int:
     return g[i][j]
 fill([[0, 0, 0], [0, 0, 0], [0, 0]], [[0.5, 1.5], [0.25]], [[True, False], [False]])
 shared_row()
+left = [[0, 0], [0, 0, 0]]
+try:
+    after(left)
+except IndexError as e:
+    print("left", e, left)
 print(lost([[0]], 0, 0))

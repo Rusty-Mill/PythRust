@@ -1,0 +1,8 @@
+# expect-exit: 1
+# A write by two indexes whose row is out of range, never caught: the
+# row's error, at the row's read (D349).
+g = [[1, 2], [3]]
+g[1][0] = 5
+print(g)
+g[2][0] = 6
+print("unreachable")

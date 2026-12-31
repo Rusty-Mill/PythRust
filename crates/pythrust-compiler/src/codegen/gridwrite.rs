@@ -1,4 +1,4 @@
-//! One call for `g[i][j] = v`.
+//! One call for `g[i][j] = v` (D349).
 //!
 //! Lowering writes an item of a row as the row's read (which raises
 //! `IndexError` when it fails), the store into that row, and the
@@ -62,7 +62,8 @@ pub(super) fn writes(
         .filter_map(|(at, block)| {
             let (row, write) = write(func, block)?;
             let blocks = [BlockId(at), write.ok, write.done];
-            let distinct = blocks[0] != blocks[1] && blocks[1] != blocks[2];
+            let distinct =
+                blocks[0] != blocks[1] && blocks[1] != blocks[2] && blocks[0] != blocks[2];
             let own = distinct && !blocks.iter().any(|b| apart(*b));
             let once = entries[write.ok.0] == 1;
             let fits = own && once && numbers(func, types, write.list) && only_stored(func, row);
@@ -134,9 +135,9 @@ fn branch(term: &Term, flag: LocalId) -> Option<(BlockId, BlockId)> {
     }
 }
 
-/// Whether `list` is a list of lists of numbers or bools that no loop
-/// holds: a row's slot is then a value, with nothing to release, and
-/// the list is read as any other is.
+/// Whether `list` is a list of lists of numbers or bools: a row's slot
+/// is then a value, with nothing to release. A loop's hold has a type
+/// of its own, so a list read through one is not such a list.
 fn numbers(func: &Func, types: &[Compound], list: Operand) -> bool {
     let element = |ty: Ty| match ty {
         Ty::List(id) => match types.get(id.0) {
@@ -146,13 +147,7 @@ fn numbers(func: &Func, types: &[Compound], list: Operand) -> bool {
         _ => None,
     };
     let plain = element(func.ty(list)).and_then(element);
-    let held = func.blocks.iter().flat_map(|b| &b.insts).any(|inst| {
-        let Inst::Assign { dest, value, .. } = inst else {
-            return false;
-        };
-        matches!(value, Rvalue::Hold(_)) && Operand::Local(*dest) == list
-    });
-    matches!(plain, Some(Ty::Int | Ty::Float | Ty::Bool)) && !held
+    matches!(plain, Some(Ty::Int | Ty::Float | Ty::Bool))
 }
 
 /// Whether the row `row` is read once, stored into once and otherwise
@@ -270,6 +265,9 @@ mod tests {
             // One index, and a read.
             ("int", "    g[i] = [5]\n", "1"),
             ("int", "    print(g[i][j])\n", "1"),
+            // A store of the old value changed: the row is read from too.
+            ("int", "    g[i][j] += 5\n", "1"),
+            ("float", "    g[i][j] *= 2.0\n", "1.5"),
             // A store whose index is worked out after the row's read.
             ("int", "    g[i][j + 1] = 5\n", "1"),
         ];
