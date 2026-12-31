@@ -1260,7 +1260,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
         // An update of a dict's int is made where the test for its key
         // stood, by one call; the block the test went on to begins
         // after the store.
-        // A block one plan goes on to may end in another's call: the
+        // A block one plan goes on to may end in another's call (D356): the
         // two are made one after the other. What it may not be is a
         // block some other kind of plan emits its own way, or none.
         let kept = |b: BlockId| {

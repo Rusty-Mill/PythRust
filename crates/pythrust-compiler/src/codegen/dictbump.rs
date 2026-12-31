@@ -58,7 +58,7 @@ pub(super) struct Bump {
 /// for the key ends. `apart` says which blocks are not emitted on
 /// their own or end in another plan's call, and `gone` which are not
 /// emitted at all: the block the test goes on to may itself end in
-/// another plan's call, which is made after the store.
+/// another plan's call, which is made after the store (D356).
 pub(super) fn bumps(
     func: &Func,
     types: &[Compound],
