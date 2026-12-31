@@ -1,4 +1,5 @@
-//! One call for `g[i].append(v)` and for `len(g[i])` (D351).
+//! One call for `g[i].append(v)` and for `len(g[i])` (D351), and for the
+//! same through a dict's key (D352).
 //!
 //! Lowering uses a row as its read (which raises `IndexError` when it
 //! fails), the append to it or its length, and the release of the row:
@@ -112,7 +113,7 @@ fn row_use(func: &Func, block: &Block) -> Option<Use> {
     };
     let (raised, ok) = gridwrite::branch(&block.term, *flag)?;
     let next = &func.blocks.get(ok.0)?.insts;
-    let (kind, made) = use_of(func, next, *local, &[*list, *row])?;
+    let (kind, made) = use_of(func, next, *local, *flag, &[*list, *row])?;
     Some(Use {
         list: *list,
         row: *row,
@@ -159,7 +160,7 @@ fn key_use(func: &Func, block: &Block) -> Option<Use> {
     };
     let dict = matches!(func.ty(*hay), Ty::Dict(_));
     let same = (d, k) == (hay, needle) && cond == *found && ok != orelse && local != found;
-    let (kind, made) = use_of(func, next.get(1..)?, *local, &[*hay, *needle])?;
+    let (kind, made) = use_of(func, next.get(1..)?, *local, *found, &[*hay, *needle])?;
     (dict && same).then_some(Use {
         list: *hay,
         row: *needle,
@@ -178,9 +179,16 @@ fn key_use(func: &Func, block: &Block) -> Option<Use> {
 /// What stands before an append is made before the row is read, where
 /// it stood after: it may only rename or convert a value, which
 /// neither fails nor is seen, into a local that is none of `named`,
-/// which the read is made with.
-fn use_of(func: &Func, next: &[Inst], local: LocalId, named: &[Operand]) -> Option<(Kind, usize)> {
-    let before = next.iter().take_while(|i| renames(func, i, named));
+/// which the read is made with, and without naming `flag`, which the
+/// call that follows it defines.
+fn use_of(
+    func: &Func,
+    next: &[Inst],
+    local: LocalId,
+    flag: LocalId,
+    named: &[Operand],
+) -> Option<(Kind, usize)> {
+    let before = next.iter().take_while(|i| renames(func, i, flag, named));
     let made = before.count();
     let kind = match next.get(made)? {
         Inst::Append {
@@ -199,18 +207,18 @@ fn use_of(func: &Func, next: &[Inst], local: LocalId, named: &[Operand]) -> Opti
 }
 
 /// Whether `inst` only renames or converts a number or a bool, into a
-/// local that is none of `named`. Such a local holds nothing counted,
+/// local that is none of `named`, naming `flag` nowhere. Such a local holds nothing counted,
 /// so it owes no release where the row's read raises.
-fn renames(func: &Func, inst: &Inst, named: &[Operand]) -> bool {
+fn renames(func: &Func, inst: &Inst, flag: LocalId, named: &[Operand]) -> bool {
     let Inst::Assign { dest, value, .. } = inst else {
         return false;
     };
     let number = matches!(func.locals[dest.0], Ty::Int | Ty::Float | Ty::Bool);
-    let plain = matches!(
-        value,
-        Rvalue::Use(_) | Rvalue::ToFloat(_) | Rvalue::BoolToInt(_)
-    );
-    plain && number && !named.contains(&Operand::Local(*dest))
+    let (Rvalue::Use(from) | Rvalue::ToFloat(from) | Rvalue::BoolToInt(from)) = value else {
+        return false;
+    };
+    let flagged = *dest == flag || *from == Operand::Local(flag);
+    number && !flagged && !named.contains(&Operand::Local(*dest))
 }
 
 /// Whether `list` is a list of lists, or a dict whose values are
@@ -393,7 +401,10 @@ mod tests {
         });
         let kinds: Vec<(Ty, bool)> = copies
             .map(|i| match i {
-                Inst::Assign { dest, .. } => (func.locals[dest.0], renames(func, i, &[])),
+                Inst::Assign { dest, .. } => (
+                    func.locals[dest.0],
+                    renames(func, i, LocalId(usize::MAX), &[]),
+                ),
                 _ => (Ty::None, false),
             })
             .collect();
@@ -408,7 +419,19 @@ mod tests {
             panic!("no int copy");
         };
         let copy = int_copy.expect("an int copy");
-        assert!(!renames(func, copy, &[Operand::Local(*dest)]));
+        let none = LocalId(usize::MAX);
+        assert!(!renames(func, copy, none, &[Operand::Local(*dest)]));
+        // Nor one that writes or reads the flag the call defines.
+        let Some(Inst::Assign {
+            value: Rvalue::Use(Operand::Local(from)),
+            ..
+        }) = int_copy
+        else {
+            panic!("no int copy of a local");
+        };
+        assert!(renames(func, copy, none, &[]));
+        assert!(!renames(func, copy, *dest, &[]));
+        assert!(!renames(func, copy, *from, &[]));
     }
 
     #[test]
@@ -423,6 +446,12 @@ mod tests {
         let cell = "def f(g: list[list[int]], i: int) -> None:\n    v = 0\n    def h() -> int:\n        nonlocal v\n        v += 1\n        return v\n    g[i].append(v)\n    print(h())\nf([[1]], 0)\n";
         for src in [unbound, module, cell] {
             assert_eq!(planned(src), 0, "{src}");
+            // And the same through a dict's key.
+            let keyed = src
+                .replace("list[list[int]]", "dict[int, list[int]]")
+                .replace("f([[1]], 0)", "f({0: [1]}, 0)");
+            assert_ne!(keyed, src);
+            assert_eq!(planned(&keyed), 0, "{keyed}");
         }
     }
 

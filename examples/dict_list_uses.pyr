@@ -57,6 +57,34 @@ def others() -> None:
         pairs[(2, 1)].append(5)
     except KeyError as e:
         print("pair", e, len(pairs[(1, 2)]))
+def keys() -> None:
+    at: dict[tuple[int, int], list[int]] = {(0, 1): [], (2, 3): [9]}
+    named: dict[tuple[str, int], list[float]] = {("a", 1): [], ("b", 2): [0.5]}
+    for key in [(0, 1), (2, 3), (0, 1)]:
+        at[key].append(len(at[key]))
+    spot = ("a", 1)
+    named[spot].append(1.5)
+    named[("b", 2)].append(2.5)
+    print(at, named, len(named[spot]), len(named[("b", 2)]))
+    try:
+        named[("a", 2)].append(0.0)
+    except KeyError as e:
+        print("named", e)
+    d: dict[int, list[int]] = {3: [], 1: [0], 2: []}
+    for k in d:
+        d[k].append(k)
+        d[k].append(len(d[k]))
+    for k in [1, 4, 2]:
+        if k in d:
+            d[k].append(-k)
+    k = 3
+    k = len(d[k])
+    print(k, d)
+    try:
+        k = len(d[k + 5])
+    except KeyError as e:
+        print("kept", k, e)
 print(group(["a", "bb", "c", "ddd", "ee"]))
 uses({"a": [1], "b": []}, {"a": ["x", "y"], "b": []})
 others()
+keys()
