@@ -1,0 +1,7 @@
+# expect-exit: 1
+# The length of a row that is out of range, never caught: the row's
+# error, at the row's read.
+g = [[1], []]
+print(len(g[-2]), len(g[1]))
+print(len(g[-3]))
+print("unreachable")

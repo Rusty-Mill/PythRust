@@ -222,7 +222,7 @@ fn read_once(func: &Func, old: LocalId) -> bool {
 
 /// Where a test of `flag` that ends a block goes when an exception is
 /// pending, and when none is.
-fn branch(term: &Term, flag: LocalId) -> Option<(BlockId, BlockId)> {
+pub(super) fn branch(term: &Term, flag: LocalId) -> Option<(BlockId, BlockId)> {
     match *term {
         Term::Branch {
             cond: Operand::Local(cond),

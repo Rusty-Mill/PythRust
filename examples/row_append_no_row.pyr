@@ -1,0 +1,8 @@
+# expect-exit: 1
+# An append to a row that is out of range, never caught: the row's
+# error, at the row's read.
+g = [[1], []]
+g[1].append(5)
+print(g)
+g[2].append(6)
+print("unreachable")
