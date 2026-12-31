@@ -1445,7 +1445,7 @@ fn ascii_part(whole: &PtStr, sep: &[u8], piece: u8) -> Option<*mut PtStr> {
     let part = match (text::find_from(bytes, sep, 0), piece) {
         (Some(at), 0) => bytes.get(..at)?,
         (Some(_), 1) => sep,
-        (Some(at), _) => bytes.get(at + sep.len()..)?,
+        (Some(at), 2) => bytes.get(at + sep.len()..)?,
         (None, 0) => bytes,
         (None, _) => &[],
     };
@@ -2691,6 +2691,8 @@ mod tests {
     #[test]
     fn ascii_text_is_partitioned_as_the_general_reading_partitions_it() {
         let long = "k".repeat(30) + "=" + &"v".repeat(40);
+        // Pieces of exactly the longest inline text and one byte more.
+        let edge = "k".repeat(INLINE) + "=" + &"v".repeat(INLINE + 1);
         let texts = [
             "",
             "a",
@@ -2705,6 +2707,7 @@ mod tests {
             "é=b",
             "a=é",
             &long,
+            &edge,
         ];
         let null = std::ptr::null();
         for (text, sep) in texts
@@ -2714,7 +2717,7 @@ mod tests {
             let (whole, by) = (into_ptr(s(text)), into_ptr(s(sep)));
             for right in [false, true] {
                 let want = text::partition(text, sep, right).unwrap_or_default();
-                for (piece, want) in (0_u8..).zip(want) {
+                for (piece, want) in (0_u8..).zip(want.into_iter().chain([""])) {
                     // SAFETY: both strings are live; the site is unused.
                     let got =
                         unsafe { pt_str_part(whole, by, piece, u8::from(right), null, 0, null, 0) };
