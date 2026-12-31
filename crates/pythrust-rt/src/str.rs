@@ -2684,6 +2684,56 @@ mod tests {
         }
     }
 
+    /// Each piece `partition` gives of ASCII text, split by bytes, is the
+    /// piece the general reading gives: separators found, absent, at
+    /// either end and repeated, texts short and long, pieces too long to
+    /// sit inline, and the texts left to the general reading (D366).
+    #[test]
+    fn ascii_text_is_partitioned_as_the_general_reading_partitions_it() {
+        let long = "k".repeat(30) + "=" + &"v".repeat(40);
+        let texts = [
+            "",
+            "a",
+            "=",
+            "a=b",
+            "=b",
+            "a=",
+            "a=b=c",
+            "none",
+            "a::b:c",
+            "name=alice",
+            "é=b",
+            "a=é",
+            &long,
+        ];
+        let null = std::ptr::null();
+        for (text, sep) in texts
+            .iter()
+            .flat_map(|t| ["=", "::", "b=", "é"].map(|by| (*t, by)))
+        {
+            let (whole, by) = (into_ptr(s(text)), into_ptr(s(sep)));
+            for right in [false, true] {
+                let want = text::partition(text, sep, right).unwrap_or_default();
+                for (piece, want) in (0_u8..).zip(want) {
+                    // SAFETY: both strings are live; the site is unused.
+                    let got =
+                        unsafe { pt_str_part(whole, by, piece, u8::from(right), null, 0, null, 0) };
+                    // SAFETY: `got` is a new string, released here.
+                    unsafe {
+                        assert_eq!(borrow(got).text(), want, "{text:?} {sep:?} {piece} {right}");
+                        assert_eq!(borrow(got).chars, want.chars().count());
+                        pt_str_dec(got);
+                    }
+                }
+            }
+            // SAFETY: the one reference of each.
+            unsafe {
+                pt_str_dec(whole);
+                pt_str_dec(by);
+            }
+        }
+    }
+
     /// `int` of plain digits read from bytes is `int` of the text: the
     /// short strings that sit inline, a long one, and what is left to
     /// the full reading or refused.
