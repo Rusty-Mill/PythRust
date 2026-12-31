@@ -4,7 +4,8 @@
 # queued. CI's race job also runs it against a runtime that skips every
 # mark (`PYTHRUST_FAULT=unmarked`), where ThreadSanitizer must still
 # report a race. Ints have no counts, so the only shared writes are the
-# holds themselves.
+# holds themselves. The loops are short for the reason in
+# `tasks_unmarked.pyr`.
 import concurrent.futures
 
 DATA: list[int] = [3, 1, 4, 1, 5, 9, 2, 6]
@@ -20,8 +21,8 @@ def total(n: int) -> int:
 
 def main() -> None:
     with concurrent.futures.ThreadPoolExecutor() as ex:
-        f = ex.submit(total, 5000)
-        print(total(5000), f.result())
+        f = ex.submit(total, 250)
+        print(total(250), f.result())
 
 
 main()

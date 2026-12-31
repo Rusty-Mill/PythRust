@@ -3243,7 +3243,7 @@ const TSAN_EXIT: i32 = 66;
 
 /// The race detector's calibration gate: with each fault of [`INJECTED`]
 /// it reports a race, and without it none. Runs pinned to one CPU,
-/// where both races show in every run. Needs `PYTHRUST_CALIBRATE_RT`
+/// where each race shows in every run. Needs `PYTHRUST_CALIBRATE_RT`
 /// (and `ci/tsan-cc` as `cc`); without it there is nothing to check.
 #[test]
 fn the_race_detector_reports_injected_races() -> Res<()> {

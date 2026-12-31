@@ -121,7 +121,8 @@ pub(crate) mod tsan {
     ///   handing it over (the race of M6c step 4a);
     /// - `late-free` has the worker drop one reference too many to a
     ///   task's result after handing it over, so a result no one else
-    ///   holds is freed on the worker while the submitter takes it.
+    ///   holds is freed on the worker while the submitter takes it
+    ///   ([`await_late_free`] keeps the submitter from taking it first).
     #[cfg(pythrust_calibrate)]
     pub(crate) fn fault(name: &str) -> bool {
         static FAULT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
@@ -135,6 +136,35 @@ pub(crate) mod tsan {
     pub(crate) const fn fault(_name: &str) -> bool {
         false
     }
+
+    /// Whether the worker has done its `late-free` drop. Relaxed on both
+    /// sides, so the detector sees no order between that free and the
+    /// submitter's use: the race stays, only its schedule is fixed.
+    #[cfg(pythrust_calibrate)]
+    static LATE_FREED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// The worker has dropped the result `late-free` names.
+    #[cfg(pythrust_calibrate)]
+    pub(crate) fn late_freed() {
+        LATE_FREED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[cfg(not(pythrust_calibrate))]
+    pub(crate) const fn late_freed() {}
+
+    /// Under `late-free`, waits for the worker's drop before the
+    /// submitter takes the result. Were the submitter first, it would
+    /// hold its own reference, the worker's drop would free nothing, and
+    /// there would be no race to report. For a program of one task.
+    #[cfg(pythrust_calibrate)]
+    pub(crate) fn await_late_free() {
+        while fault("late-free") && !LATE_FREED.load(std::sync::atomic::Ordering::Relaxed) {
+            std::thread::yield_now();
+        }
+    }
+
+    #[cfg(not(pythrust_calibrate))]
+    pub(crate) const fn await_late_free() {}
 
     #[cfg(pythrust_tsan)]
     unsafe extern "C" {

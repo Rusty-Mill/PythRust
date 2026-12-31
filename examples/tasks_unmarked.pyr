@@ -2,6 +2,9 @@
 # as written: the list is marked before the task is queued. CI's race job
 # also runs it against a runtime that skips every mark
 # (`PYTHRUST_FAULT=unmarked`), where ThreadSanitizer must report a race.
+# The loops are short because the detector records only the first of a
+# thread's identical accesses, and drops a race whose record has left its
+# history: at 5000 passes it missed about half the runs.
 import concurrent.futures
 
 DATA: list[int] = [3, 1, 4, 1, 5, 9, 2, 6]
@@ -16,9 +19,9 @@ def total(n: int) -> int:
 
 def main() -> None:
     with concurrent.futures.ThreadPoolExecutor() as ex:
-        f = ex.submit(total, 20000)
+        f = ex.submit(total, 1000)
         t = 0
-        for i in range(20000):
+        for i in range(1000):
             t += DATA[i % 8]
         print(t, f.result())
 
