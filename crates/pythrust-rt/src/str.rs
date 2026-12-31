@@ -1447,7 +1447,7 @@ fn ascii_part(whole: &PtStr, sep: &[u8], piece: u8) -> Option<*mut PtStr> {
         (Some(_), 1) => sep,
         (Some(at), 2) => bytes.get(at + sep.len()..)?,
         (None, 0) => bytes,
-        (None, _) => &[],
+        (None | Some(_), _) => &[],
     };
     short(part.len(), part.len(), &[part])
 }
