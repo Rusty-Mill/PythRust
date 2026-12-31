@@ -2371,6 +2371,48 @@ pub unsafe extern "C" fn pt_seq_set2(g: *const PtSeq, i: i64, j: i64, v: u64) ->
     }
 }
 
+/// `g[i].append(v)` on a list `g` of lists of ints, floats or bools, by
+/// one call: the row is found under `g`'s borrow and appended to, with
+/// no reference to it taken. The result is 1, and nothing is appended,
+/// when `i` is out of range; else 0.
+///
+/// # Safety
+///
+/// `g` is a live list whose elements are lists of ints, floats or
+/// bools.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_seq_push2(g: *const PtSeq, i: i64, v: u64) -> u8 {
+    // SAFETY: guaranteed by the caller.
+    let g = unsafe { seq(g as u64) };
+    let rows = g.items.borrow();
+    let Some(row) = position(i, rows.len()).and_then(|k| rows.get(k)) else {
+        return 1;
+    };
+    // SAFETY: an element of a live list of lists is a live list, and
+    // stays one while the outer list is borrowed.
+    unsafe { seq(*row) }.items.push(v, |_, _| {});
+    0
+}
+
+/// `len(g[i])` on a list `g` of lists, by one call, with no reference
+/// to the row taken: its length, or -1 when `i` is out of range.
+///
+/// # Safety
+///
+/// `g` is a live list whose elements are lists.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_seq_len2(g: *const PtSeq, i: i64) -> i64 {
+    // SAFETY: guaranteed by the caller.
+    let g = unsafe { seq(g as u64) };
+    let rows = g.items.borrow();
+    let Some(row) = position(i, rows.len()).and_then(|k| rows.get(k)) else {
+        return -1;
+    };
+    // SAFETY: as in `pt_seq_push2`.
+    let n = unsafe { seq(*row) }.items.borrow().len();
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
 /// Ordinary integer-list store. A failed bounds check changes nothing.
 /// The same `Slot::replace` borrow/synchronization path is retained;
 /// integer slots need no retain, transitive marking or release.
@@ -5161,6 +5203,46 @@ mod tests {
             pt_seq_push(a, 4);
             assert_eq!(write(0, 3, 40), 0);
             assert_eq!(row(a), vec![10, 2, 30, 40]);
+            pt_seq_dec(g);
+            pt_seq_dec(a);
+            pt_seq_dec(b);
+        }
+    }
+
+    #[test]
+    fn two_indexes_append_to_a_row_and_take_its_length() {
+        let (a, b) = (make(b"li", &[1, 2, 3]), make(b"li", &[]));
+        let g = make(b"lli", &[a as u64, b as u64]);
+        let row = |s: *mut PtSeq| {
+            // SAFETY: `g` and its rows live until their decs below.
+            unsafe { seq(s as u64) }.items.borrow().to_vec()
+        };
+        // SAFETY: as above.
+        let rows = unsafe { (seq(a as u64).rc.get(), seq(b as u64).rc.get()) };
+        // SAFETY: as above.
+        unsafe {
+            assert_eq!((pt_seq_len2(g, 0), pt_seq_len2(g, 1)), (3, 0));
+            assert_eq!((pt_seq_len2(g, -1), pt_seq_len2(g, -2)), (0, 3));
+            // A row from either end, an empty one too, growing past
+            // what it was made to hold.
+            assert_eq!(pt_seq_push2(g, 0, 4), 0);
+            assert_eq!(pt_seq_push2(g, -1, 7), 0);
+            for v in 8..40 {
+                assert_eq!(pt_seq_push2(g, 1, v), 0);
+            }
+            assert_eq!(row(a), vec![1, 2, 3, 4]);
+            assert_eq!(row(b), (7..40).collect::<Vec<u64>>());
+            assert_eq!((pt_seq_len2(g, 0), pt_seq_len2(g, 1)), (4, 33));
+            // The row out of range: nothing appended, no length.
+            for i in [2, -3, i64::MAX, i64::MIN] {
+                assert_eq!(pt_seq_push2(g, i, 9), 1, "{i}");
+                assert_eq!(pt_seq_len2(g, i), -1, "{i}");
+            }
+            assert_eq!((row(a).len(), row(b).len()), (4, 33));
+            // None took a reference to a row, and none holds a borrow.
+            assert_eq!((seq(a as u64).rc.get(), seq(b as u64).rc.get()), rows);
+            pt_seq_push(a, 5);
+            assert_eq!(pt_seq_len2(g, 0), 5);
             pt_seq_dec(g);
             pt_seq_dec(a);
             pt_seq_dec(b);

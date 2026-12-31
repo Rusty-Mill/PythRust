@@ -45,6 +45,7 @@ mod opt;
 mod pair;
 mod python;
 mod repr;
+mod rowuse;
 mod select;
 mod seq;
 mod stdlib;
@@ -186,6 +187,8 @@ enum Rt {
     IntListGet,
     SeqGet2,
     SeqSet2,
+    SeqPush2,
+    SeqLen2,
     PlainListGet,
     SeqHold,
     SeqReleaseHeld,
@@ -315,7 +318,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 176] = [
+    const ALL: [Rt; 178] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -366,6 +369,8 @@ impl Rt {
         Rt::IntListGet,
         Rt::SeqGet2,
         Rt::SeqSet2,
+        Rt::SeqPush2,
+        Rt::SeqLen2,
         Rt::PlainListGet,
         Rt::SeqHold,
         Rt::SeqReleaseHeld,
@@ -546,6 +551,8 @@ impl Rt {
             Rt::IntListGet => "pt_int_list_get",
             Rt::SeqGet2 => "pt_seq_get2",
             Rt::SeqSet2 => "pt_seq_set2",
+            Rt::SeqPush2 => "pt_seq_push2",
+            Rt::SeqLen2 => "pt_seq_len2",
             Rt::PlainListGet => "pt_plain_list_get",
             Rt::SeqHold => "pt_seq_hold",
             Rt::SeqReleaseHeld => "pt_seq_release_held",
@@ -718,6 +725,8 @@ impl Rt {
             Rt::SeqLen | Rt::SeqLenHeld => (vec![ptr], Some(I64)),
             Rt::SeqGet2 => (vec![ptr, I64, I64, I64, ptr], Some(I64)),
             Rt::SeqSet2 => (vec![ptr, I64, I64, I64], Some(I8)),
+            Rt::SeqPush2 => (vec![ptr, I64, I64], Some(I8)),
+            Rt::SeqLen2 => (vec![ptr, I64], Some(I64)),
             Rt::SeqGetAtHeld | Rt::SeqItemAtHeld => (vec![ptr, I64], Some(I64)),
             Rt::SeqGet | Rt::IntListGet | Rt::PlainListGet | Rt::SeqGetHeld | Rt::SeqItemHeld => {
                 (vec![ptr, I64, ptr], Some(I64))
@@ -1119,6 +1128,9 @@ struct FnGen<'b, 'c, 'r> {
     fail_mask: Option<Value>,
     /// The searches made by a tuple key's fields, without the tuple.
     field_keys: fieldkey::FieldKeys,
+    /// The rows used where they are, never read into their locals
+    /// ([`rowuse`]): a release of one releases nothing.
+    unread_rows: std::collections::BTreeSet<LocalId>,
 }
 
 impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
@@ -1188,6 +1200,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             bound,
             fail_mask: None,
             field_keys: fieldkey::FieldKeys::default(),
+            unread_rows: std::collections::BTreeSet::new(),
         };
         if registers {
             g.register_reprs()?;
@@ -1215,6 +1228,14 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             writes.values().flat_map(|w| w.unemitted()).collect();
         let undropped: std::collections::BTreeSet<BlockId> =
             writes.values().filter_map(|w| w.drops).collect();
+        // An append to a row, or a row's length, is made where the row's
+        // read stood, by one call; the block it went on to begins after
+        // the append or the length.
+        let uses = rowuse::uses(func, types, |b| {
+            merged.contains(&b) || diamonds.contains_key(&b) || writes.contains_key(&b)
+        });
+        g.unread_rows = uses.values().map(|u| u.local).collect();
+        let used: BTreeMap<BlockId, usize> = uses.values().map(|u| (u.ok, u.made)).collect();
         for (i, block) in func.blocks.iter().enumerate() {
             if merged.contains(&BlockId(i)) || written.contains(&BlockId(i)) {
                 continue;
@@ -1227,10 +1248,14 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             }
             let rest;
             let headless = read_at.contains(&BlockId(i)) || undropped.contains(&BlockId(i));
-            let block = match headless {
+            let made = used
+                .get(&BlockId(i))
+                .copied()
+                .unwrap_or(usize::from(headless));
+            let block = match made > 0 {
                 true => {
                     rest = ir::Block {
-                        insts: block.insts.iter().skip(1).cloned().collect(),
+                        insts: block.insts.iter().skip(made).cloned().collect(),
                         term: block.term.clone(),
                     };
                     &rest
@@ -1239,6 +1264,10 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             };
             if let Some(write) = writes.get(&BlockId(i)) {
                 g.write_head(block, write)?;
+                continue;
+            }
+            if let Some(used) = uses.get(&BlockId(i)) {
+                g.use_head(block, used)?;
                 continue;
             }
             match (
@@ -1330,6 +1359,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             // A literal's references are not counted.
             Inst::Retain(l) if self.literals.only.contains(l) => {}
             Inst::Release(l) if self.literals.only.contains(l) => self.forget(*l),
+            Inst::Release(l) if self.unread_rows.contains(l) => self.forget(*l),
             Inst::SetField {
                 obj, field, value, ..
             } => {

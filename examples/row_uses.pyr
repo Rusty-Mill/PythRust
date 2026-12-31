@@ -1,0 +1,67 @@
+# An append to a row and a row's length, each through the outer list's
+# index: for rows of ints, floats and bools, from the end, out of range
+# (caught, with nothing appended), a row two outer slots share, inside
+# a loop over the outer list, one that fails on one pass and succeeds on
+# a later one, and under `finally`; a length whatever the row holds.
+def build(n: int) -> list[list[int]]:
+    adj: list[list[int]] = [[] for _ in range(n)]
+    for u in range(n):
+        for v in range(u):
+            adj[u].append(v)
+            adj[v].append(u)
+    adj[-1].append(99)
+    return adj
+def sizes(g: list[list[int]], words: list[list[str]], nested: list[list[list[int]]]) -> None:
+    t = 0
+    for i in range(len(g)):
+        t += len(g[i])
+        for k in range(len(g[i])):
+            t += k
+    print(t, len(g[0]), len(g[-1]), len(words[0]), len(words[-1]), len(nested[0]))
+    for row in g:
+        g[0].append(len(row) + len(g[1]))
+    print(g[0])
+    for bad in [9, 0, -9, 1]:
+        try:
+            g[bad].append(7)
+        except IndexError as e:
+            print("append", bad, e)
+        try:
+            print(len(g[bad]))
+        except IndexError as e:
+            print("len", bad, e)
+        try:
+            g[1].append(bad)
+        finally:
+            g[-1].append(len(g[1]))
+    print(g)
+def names(g: list[list[int]], i: int) -> None:
+    n = 5
+    try:
+        n = len(g[9])
+    except IndexError as e:
+        print("kept", n, e)
+    for row in g:
+        g[i].append(len(g[-1]))
+        g[-1].append(7)
+    g[i].append(i)
+    i = len(g[i])
+    print(n, i, g[0])
+def others() -> None:
+    fs: list[list[float]] = [[0.5], []]
+    bs: list[list[bool]] = [[], [True]]
+    x = 2.5
+    fs[1].append(x)
+    fs[0].append(1.5)
+    bs[0].append(False)
+    bs[-1].append(len(fs[0]) > 1)
+    row = [1]
+    twice = [row, row]
+    twice[0].append(2)
+    twice[1].append(3)
+    print(fs, bs, twice, row, len(twice[1]))
+g = build(4)
+print(g)
+sizes(g, [["a", "b"], []], [[[1], [2]]])
+names([[4, 4]], 0)
+others()
