@@ -7,7 +7,8 @@
 //! Keys are ints, strings, bools, `None`, and tuples and optionals of
 //! them (inference allows no other), so hashing never meets a float, a
 //! list or a table. Removing an entry (`d.pop`, `del d[k]`, D70) shifts
-//! the later ones down and rebuilds the index.
+//! the later ones down and rebuilds the index. Where the keys are not
+//! ints or bools the index keeps their hashes ([`Index::Hashed`], DNNN).
 
 #![allow(unsafe_code)] // Slots are pointers; the C ABI below.
 
@@ -23,10 +24,29 @@ use crate::seq::{self, kind, new_seq, slot, Kind, PtSeq};
 /// ([`NARROW`]) and eight past that: the index is the memory a search
 /// touches at random, so its size is most of what a large table costs
 /// to build and to search (D340).
+///
+/// A table whose keys are not ints or bools (strings, tuples) keeps in
+/// each slot, above the entry number, the low half of its key's hash
+/// ([`Index::Hashed`]). Hashing such a key reads the memory it points
+/// to, so an index that grew by hashing every key again read every key
+/// the table holds, wherever it lay; with the hash in the slot the
+/// entries move without their keys being read, and a search reads only
+/// the keys whose hash matches. Its walk is by that half of the hash,
+/// so a slot says all that placing its entry again needs. Past
+/// [`NARROW`] slots such a table has plain slots like any other.
 #[derive(Debug)]
 pub enum Index {
     Narrow(Vec<u32>),
     Wide(Vec<usize>),
+    Hashed(Vec<u64>),
+}
+
+/// Where a search that missed ended: the free slot `at`, and the hash
+/// that led there, which the slot keeps when the key goes in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Free {
+    at: usize,
+    hash: usize,
 }
 
 const EMPTY: usize = usize::MAX;
@@ -35,6 +55,15 @@ const EMPTY: usize = usize::MAX;
 /// full, so its entry numbers stay under `u32::MAX` and each plus one
 /// fits a slot. Tests take it small, to reach the wide form.
 const NARROW: usize = if cfg!(test) { 512 } else { 1 << 31 };
+
+/// The most slots an index that keeps hashes has while it stays half
+/// free. A larger one fills to three quarters: its eight-byte slots
+/// then take about the memory four-byte ones would, which is new memory
+/// from the system at each growth and most of what building a large
+/// table costs, and a walk passes a slot of another key by its hash
+/// with no key read. A small index is memory already at hand, and
+/// there the shorter walks of a half-free one are worth more.
+const ROOMY: usize = if cfg!(test) { 64 } else { 1 << 14 };
 
 // The cast in `Index::set` keeps an entry number only under this.
 const _: () = assert!(NARROW / 2 < u32::MAX as usize);
@@ -46,18 +75,45 @@ impl Default for Index {
 }
 
 impl Index {
-    /// An index of `slots` free slots: zeroes.
-    fn free(slots: usize) -> Index {
-        if slots <= NARROW {
-            return Index::Narrow(vec![0; slots]);
+    /// An index of `slots` free slots: zeroes. `hashed` asks for slots
+    /// that keep their keys' hashes, which only a narrow index has.
+    fn free(slots: usize, hashed: bool) -> Index {
+        match (slots <= NARROW, hashed) {
+            (true, true) => Index::Hashed(vec![0; slots]),
+            (true, false) => Index::Narrow(vec![0; slots]),
+            (false, _) => Index::Wide(vec![0; slots]),
         }
-        Index::Wide(vec![0; slots])
+    }
+
+    /// An index for `entries` entries whose slots keep hashes, where
+    /// it may: the least that [`Index::holds`] them.
+    fn room(entries: usize) -> Index {
+        let half = (entries * 2).next_power_of_two();
+        if half <= ROOMY {
+            return Index::free(half, true);
+        }
+        let tight = (entries * 4).div_ceil(3).next_power_of_two().max(ROOMY * 2);
+        if tight <= NARROW {
+            return Index::free(tight, true);
+        }
+        Index::free(half, false)
+    }
+
+    /// Whether `entries` entries leave this index as free as it must
+    /// stay: half of it, or a quarter where the slots keep hashes and
+    /// there are more than [`ROOMY`] of them.
+    fn holds(&self, entries: usize) -> bool {
+        match self {
+            Index::Hashed(slots) if slots.len() > ROOMY => entries * 4 <= slots.len() * 3,
+            _ => entries * 2 <= self.len(),
+        }
     }
 
     fn len(&self) -> usize {
         match self {
             Index::Narrow(slots) => slots.len(),
             Index::Wide(slots) => slots.len(),
+            Index::Hashed(slots) => slots.len(),
         }
     }
 
@@ -66,13 +122,16 @@ impl Index {
         match self {
             Index::Narrow(slots) => slots.get(at).map(|e| (*e as usize).wrapping_sub(1)),
             Index::Wide(slots) => slots.get(at).map(|e| e.wrapping_sub(1)),
+            Index::Hashed(slots) => slots.get(at).map(|e| (*e as u32 as usize).wrapping_sub(1)),
         }
     }
 
-    /// Puts `entry` in slot `at`, as itself plus one. A narrow index
-    /// holds only entry numbers under `u32::MAX` ([`NARROW`]), so the
-    /// cast keeps it and the sum does not wrap.
-    fn set(&mut self, at: usize, entry: usize) {
+    /// Puts `entry`, whose key hashes to `hash`, in slot `at`, as
+    /// itself plus one, under the half of the hash where the slots keep
+    /// one. An index of four-byte entry numbers holds only those under
+    /// `u32::MAX` ([`NARROW`]), so the cast keeps it and the sum does
+    /// not wrap.
+    fn set(&mut self, at: usize, entry: usize, hash: usize) {
         match self {
             Index::Narrow(slots) => {
                 debug_assert!(entry < u32::MAX as usize);
@@ -85,8 +144,37 @@ impl Index {
                     *slot = entry.wrapping_add(1);
                 }
             }
+            Index::Hashed(slots) => {
+                debug_assert!(entry < u32::MAX as usize);
+                if let Some(slot) = slots.get_mut(at) {
+                    *slot = tagged(hash, entry);
+                }
+            }
         }
     }
+}
+
+/// A slot of an [`Index::Hashed`]: `entry` plus one under the low half
+/// of its key's `hash`.
+fn tagged(hash: usize, entry: usize) -> u64 {
+    u64::from(hash as u32) << 32 | u64::from((entry as u32).wrapping_add(1))
+}
+
+/// The entry number in a slot of an [`Index::Hashed`] that is not free.
+fn entry_of(slot: u64) -> usize {
+    (slot as u32 as usize).wrapping_sub(1)
+}
+
+/// The half of its key's hash a slot of an [`Index::Hashed`] keeps:
+/// such an index is walked by this half alone ([`walk`]), so the slot
+/// says all that placing its entry again needs.
+fn half_of(slot: u64) -> usize {
+    (slot >> 32) as usize
+}
+
+/// The walk of an [`Index::Hashed`] of `slots` slots for `hash`.
+fn walk(hash: usize, slots: usize) -> Probe {
+    Probe::new(hash as u32 as usize, slots)
 }
 
 /// The slots to try for a hash, in order: CPython's walk. It starts at
@@ -121,6 +209,13 @@ impl Probe {
 
 /// Slots per entry: 2 for a dict, else 1.
 pub(crate) fn stride(desc: &[u8]) -> usize {
+    // A dict's or a set's own type says which it is in its first byte:
+    // no call for the kind at each search.
+    match desc.first() {
+        Some(b'd') => return 2,
+        Some(b'e') => return 1,
+        _ => {}
+    }
     match kind(desc) {
         Kind::Dict => 2,
         _ => 1,
@@ -454,23 +549,73 @@ fn lookup<R>(t: &PtSeq, k: u64, found: impl FnOnce(&[u64], usize) -> Option<R>) 
 /// The entry of `t` holding key `k`, or else the free slot of the index
 /// where the search for it ended, which is where an entry for `k` goes
 /// while the index stays as it is; no slot when there is no index yet.
-fn search(t: &PtSeq, items: &[u64], slots: &Index, k: u64) -> Result<usize, Option<usize>> {
+fn search(t: &PtSeq, items: &[u64], slots: &Index, k: u64) -> Result<usize, Option<Free>> {
     if slots.len() == 0 {
         return Err(None);
     }
     let step = stride(t.desc);
     let desc = key_desc(t);
     let keyed = Keyed::of(desc);
+    if matches!(keyed, Keyed::Plain) {
+        return search_plain(items, slots, step, k);
+    }
     let hash = keyed.hash(desc, k);
+    let same = |entry: usize| {
+        let stored = items.get(entry * step).copied()?;
+        Some(keyed.same(desc, stored, k))
+    };
+    if let Index::Hashed(slots) = slots {
+        return search_hashed(slots, hash, same);
+    }
     let mut probe = Probe::new(hash, slots.len());
     loop {
         let entry = slots.entry(probe.at).ok_or(None)?;
         if entry == EMPTY {
-            return Err(Some(probe.at));
+            return Err(Some(Free { at: probe.at, hash }));
         }
-        let stored = items.get(entry * step).copied().ok_or(None)?;
-        if keyed.same(desc, stored, k) {
+        if same(entry).ok_or(None)? {
             return Ok(entry);
+        }
+        probe.step();
+    }
+}
+
+/// [`search`] for an int or bool: the key is its own hash and equal to
+/// another when the slots are ([`Keyed::Plain`]), so the walk is these
+/// few instructions with no call in them.
+fn search_plain(items: &[u64], slots: &Index, step: usize, k: u64) -> Result<usize, Option<Free>> {
+    let hash = k as usize;
+    let mut probe = Probe::new(hash, slots.len());
+    loop {
+        let entry = slots.entry(probe.at).ok_or(None)?;
+        if entry == EMPTY {
+            return Err(Some(Free { at: probe.at, hash }));
+        }
+        if items.get(entry * step).copied().ok_or(None)? == k {
+            return Ok(entry);
+        }
+        probe.step();
+    }
+}
+
+/// [`search`] over the slots of an [`Index::Hashed`] for a key that
+/// hashes to `hash`: `same(entry)` says whether an entry's key is that
+/// key (`None` for an entry the table lacks), and is asked only of the
+/// entries whose slot keeps this hash's half, so a key with another
+/// hash is passed without being read.
+fn search_hashed(
+    slots: &[u64],
+    hash: usize,
+    same: impl Fn(usize) -> Option<bool>,
+) -> Result<usize, Option<Free>> {
+    let mut probe = walk(hash, slots.len());
+    loop {
+        let slot = slots.get(probe.at).copied().ok_or(None)?;
+        if slot == 0 {
+            return Err(Some(Free { at: probe.at, hash }));
+        }
+        if half_of(slot) == hash as u32 as usize && same(entry_of(slot)).ok_or(None)? {
+            return Ok(entry_of(slot));
         }
         probe.step();
     }
@@ -492,15 +637,23 @@ fn lookup_fields<R>(
         return None;
     }
     let step = stride(t.desc);
-    let mut probe = Probe::new(hash_slots(fields), slots.len());
+    let hash = hash_slots(fields);
+    let same = |entry: usize| {
+        let stored = items.get(entry * step).copied()?;
+        // SAFETY: a tuple key holds a live tuple.
+        Some(*unsafe { seq::seq(stored) }.items.borrow() == *fields)
+    };
+    if let Index::Hashed(slots) = &**slots {
+        let entry = search_hashed(slots, hash, same).ok()?;
+        return found(&items, entry);
+    }
+    let mut probe = Probe::new(hash, slots.len());
     loop {
         let entry = slots.entry(probe.at)?;
         if entry == EMPTY {
             return None;
         }
-        let stored = items.get(entry * step).copied()?;
-        // SAFETY: a tuple key holds a live tuple.
-        if *unsafe { seq::seq(stored) }.items.borrow() == *fields {
+        if same(entry)? {
             return found(&items, entry);
         }
         probe.step();
@@ -508,7 +661,7 @@ fn lookup_fields<R>(
 }
 
 /// [`find`], or on a miss the free slot [`search`] ended at.
-fn find_or_free(t: &PtSeq, k: u64) -> Result<usize, Option<usize>> {
+fn find_or_free(t: &PtSeq, k: u64) -> Result<usize, Option<Free>> {
     let items = t.items.borrow();
     let index = t.index.borrow();
     match index.as_ref() {
@@ -517,20 +670,35 @@ fn find_or_free(t: &PtSeq, k: u64) -> Result<usize, Option<usize>> {
     }
 }
 
-/// Records entry `entry`, keyed by `k`, in `slots`.
+/// Records entry `entry`, whose key hashes to `hash`, in `slots`.
 fn place(slots: &mut Index, hash: usize, entry: usize) {
+    if let Index::Hashed(slots) = slots {
+        return place_hashed(slots, hash, entry);
+    }
     let mut probe = Probe::new(hash, slots.len());
     while slots.entry(probe.at).is_some_and(|e| e != EMPTY) {
         probe.step();
     }
-    slots.set(probe.at, entry);
+    slots.set(probe.at, entry, hash);
+}
+
+/// [`place`] in the slots of an [`Index::Hashed`]; `hash` may be the
+/// half a slot kept.
+fn place_hashed(slots: &mut [u64], hash: usize, entry: usize) {
+    let mut probe = walk(hash, slots.len());
+    while slots.get(probe.at).is_some_and(|slot| *slot != 0) {
+        probe.step();
+    }
+    if let Some(slot) = slots.get_mut(probe.at) {
+        *slot = tagged(hash, entry);
+    }
 }
 
 /// Appends key `k` (and value `v` for a dict), adding references, and
 /// indexes it. The key must be absent. `free` is the index's slot where
 /// the search that found it absent ended ([`find_or_free`]): the entry
 /// goes there, with no second walk, unless the index must grow first.
-fn append(t: &PtSeq, k: u64, v: Option<u64>, free: Option<usize>) {
+fn append(t: &PtSeq, k: u64, v: Option<u64>, free: Option<Free>) {
     let key = key_desc(t);
     let value = v.map(|v| (value_desc(t), v));
     seq::mark_stored(t, key, k);
@@ -549,25 +717,76 @@ fn append(t: &PtSeq, k: u64, v: Option<u64>, free: Option<usize>) {
     };
     let mut index = t.index.borrow_mut();
     let slots = &mut **index.get_or_insert_with(Box::default);
-    if entries * 2 > slots.len() {
-        grow(t, slots, entries);
+    if !slots.holds(entries) {
+        grow(t, slots, entries, None);
         return;
     }
     // Still free: nothing has touched the index since the search.
-    match free.filter(|at| slots.entry(*at) == Some(EMPTY)) {
-        Some(at) => slots.set(at, entries - 1),
+    match free.filter(|free| slots.entry(free.at) == Some(EMPTY)) {
+        Some(free) => slots.set(free.at, entries - 1, free.hash),
         None => place(slots, hash_of(key, k), entries - 1),
     }
 }
 
-/// Rebuilds `slots` with room for twice `entries`.
-fn grow(t: &PtSeq, slots: &mut Index, entries: usize) {
-    *slots = Index::free((entries * 2).next_power_of_two());
+/// Rebuilds `slots` with room for twice `entries`, the table's count
+/// now: after entries were appended, or after entry `gone` was removed
+/// and the later ones shifted down. A table of ints or bools hashes
+/// its keys again, which are in its items. Any other moves the entries
+/// its old index held by the hashes in the slots where it kept them
+/// ([`moved`]), and hashes only the rest from their keys.
+fn grow(t: &PtSeq, slots: &mut Index, entries: usize, gone: Option<usize>) {
+    let key = key_desc(t);
+    if matches!(Keyed::of(key), Keyed::Plain) {
+        *slots = Index::free((entries * 2).next_power_of_two(), false);
+        return rehash(t, key, slots, 0);
+    }
+    let old = std::mem::replace(slots, Index::room(entries));
+    let done = moved(&old, slots, entries, gone).unwrap_or_else(|| {
+        // The old index did not account for the entries: start over.
+        *slots = Index::room(entries);
+        0
+    });
+    drop(old);
+    rehash(t, key, slots, done);
+}
+
+/// Places the entries of `t` from number `from` on in `slots` by the
+/// hashes of their keys, of type `key`.
+fn rehash(t: &PtSeq, key: &'static [u8], slots: &mut Index, from: usize) {
     let items = t.items.borrow();
-    let (step, key) = (stride(t.desc), key_desc(t));
-    for (entry, k) in items.iter().step_by(step).enumerate() {
+    let keys = items.iter().step_by(stride(t.desc)).enumerate();
+    for (entry, k) in keys.skip(from) {
         place(slots, hash_of(key, *k), entry);
     }
+}
+
+/// Moves the entries of `old` into `slots` by the hashes in its slots,
+/// with no key read, when both keep them: every entry but `gone`, and
+/// those after `gone` one lower, as removing it left the table. The
+/// count moved, which are the table's first entries; `None`, with
+/// `slots` then to be made anew, unless the old index accounts for the
+/// table: no entry beyond `entries`, and where one was removed, that
+/// one and every other.
+fn moved(old: &Index, slots: &mut Index, entries: usize, gone: Option<usize>) -> Option<usize> {
+    let (Index::Hashed(from), Index::Hashed(to)) = (old, slots) else {
+        return Some(0);
+    };
+    let (mut count, mut dropped) = (0, false);
+    for slot in from.iter().filter(|slot| **slot != 0) {
+        let entry = entry_of(*slot);
+        if Some(entry) == gone {
+            dropped = true;
+            continue;
+        }
+        let entry = entry - usize::from(gone.is_some_and(|gone| entry > gone));
+        if entry >= entries {
+            return None;
+        }
+        place_hashed(to, half_of(*slot), entry);
+        count += 1;
+    }
+    let whole = gone.is_none() || (dropped && count == entries);
+    whole.then_some(count)
 }
 
 /// Tables `a` and `b` of one type, read through their items `x` and `y`:
@@ -658,7 +877,7 @@ pub unsafe extern "C" fn pt_table_remove(d: *const PtSeq, k: u64) {
         let mut index = d.index.borrow_mut();
         let slots = &mut **index.get_or_insert_with(Box::default);
         let entries = d.items.borrow().len() / step;
-        grow(d, slots, entries);
+        grow(d, slots, entries, Some(entry));
     }
     // Dropped after the borrows end: freeing may reach other sequences.
     for (k, v) in removed.into_iter().enumerate() {
@@ -995,7 +1214,10 @@ mod tests {
                 // Where the search ended, unless the index grew for it.
                 let held = all.iter().position(|s| *s == entry).unwrap();
                 let grew = slots.len() != before;
-                assert!(grew || free == Some(held), "{k}: {free:?}, {held}");
+                assert!(
+                    grew || free.map(|f| f.at) == Some(held),
+                    "{k}: {free:?}, {held}"
+                );
                 assert_eq!(all.iter().filter(|s| **s != EMPTY).count(), entry + 1);
                 // Four-byte slots up to NARROW of them, eight past it.
                 assert_eq!(matches!(**slots, Index::Narrow(_)), slots.len() <= NARROW);
@@ -1723,6 +1945,188 @@ mod tests {
             [x, y, pairs].into_iter().for_each(|s| pt_seq_dec(s));
             crate::str::pt_str_dec(b as *mut _);
             crate::str::pt_str_dec(b2 as *mut _);
+        }
+    }
+
+    /// The kind of index a table has now.
+    fn index_kind(t: &PtSeq) -> &'static str {
+        match t.index.borrow().as_deref() {
+            None => "none",
+            Some(Index::Narrow(_)) => "narrow",
+            Some(Index::Wide(_)) => "wide",
+            Some(Index::Hashed(_)) => "hashed",
+        }
+    }
+
+    /// A table of strings keeps each key's hash in its index, through
+    /// every size the index takes: half free while small, a quarter
+    /// free past `ROOMY` slots, and plain slots past `NARROW`. Every
+    /// key is found after every growth, a key never added is not, and
+    /// removing entries, which shifts the later ones down, leaves the
+    /// rest found with their values, back down to an empty table.
+    #[test]
+    fn a_string_table_keeps_its_hashes_as_it_grows_and_shrinks() {
+        let key =
+            |n: u64| crate::str::into_ptr(crate::str::PtStr::new(format!("k{n}").into())) as u64;
+        let keys: Vec<u64> = (0..700).map(key).collect();
+        let absent = key(9999);
+        let d = empty(b"dsi");
+        let mut kinds = Vec::new();
+        let mut status = 0;
+        // SAFETY: `d` and the keys are live until dropped below.
+        unsafe {
+            let t = table(d);
+            for (n, k) in keys.iter().enumerate() {
+                pt_dict_set(d, *k, n as u64);
+                let index = t.index.borrow();
+                let slots = index.as_ref().unwrap();
+                assert!(slots.holds(n + 1), "{n}");
+                // A quarter free at the least, so a walk ends.
+                assert!((n + 1) * 4 <= slots.len() * 3, "{n}");
+                assert_eq!(
+                    matches!(**slots, Index::Wide(_)),
+                    slots.len() > NARROW,
+                    "{n}"
+                );
+                if kinds.last() != Some(&(index_kind(t), slots.len())) {
+                    kinds.push((index_kind(t), slots.len()));
+                    drop(index);
+                    for (m, k) in keys.iter().take(n + 1).enumerate() {
+                        assert_eq!(pt_dict_get(d, *k, &mut status), m as u64, "{n} {m}");
+                        assert_eq!(status, 0);
+                    }
+                    assert_eq!(find(t, absent), None);
+                }
+            }
+            // Half free up to ROOMY slots, then three quarters full.
+            assert!(kinds.contains(&("hashed", ROOMY)), "{kinds:?}");
+            assert!(kinds.contains(&("hashed", NARROW)), "{kinds:?}");
+            assert_eq!(kinds.last(), Some(&("wide", 2048)), "{kinds:?}");
+            assert_eq!(kinds.iter().filter(|(_, slots)| *slots == ROOMY).count(), 1);
+            assert_eq!(
+                kinds
+                    .iter()
+                    .filter(|(_, slots)| *slots == ROOMY / 2)
+                    .count(),
+                1
+            );
+            // Remove from the front, the middle and the back.
+            let mut left: Vec<(u64, u64)> = keys.iter().copied().zip(0..).collect();
+            while !left.is_empty() {
+                let at = [0, left.len() / 2, left.len() - 1][left.len() % 3];
+                let (gone, _) = left.remove(at);
+                pt_table_remove(d, gone);
+                assert_eq!(find(t, gone), None);
+                assert_eq!(pt_seq_len(d), left.len() as i64);
+                if left.len().is_multiple_of(37) || left.len() < 40 {
+                    for (m, (k, v)) in left.iter().enumerate() {
+                        assert_eq!(find(t, *k), Some(m), "{} left", left.len());
+                        assert_eq!(pt_dict_get(d, *k, &mut status), *v);
+                    }
+                }
+            }
+            assert_eq!(shown(d), "{}");
+            pt_dict_set(d, absent, 7);
+            assert_eq!(shown(d), "{'k9999': 7}");
+            pt_seq_dec(d);
+            for k in keys.into_iter().chain([absent]) {
+                crate::str::pt_str_dec(k as *mut _);
+            }
+        }
+    }
+
+    /// An index is made with the room its own rule asks for, at every
+    /// count: an insert that grows it does not grow it again.
+    #[test]
+    fn a_new_index_holds_the_entries_it_was_made_for() {
+        for entries in 0..3000 {
+            let made = Index::room(entries);
+            assert!(made.holds(entries), "{entries}");
+            assert!(made.len().is_power_of_two(), "{entries}");
+            // And no more than twice what would do.
+            let Index::Hashed(slots) = &made else {
+                assert!(made.len() > NARROW, "{entries}");
+                continue;
+            };
+            let less = Index::Hashed(vec![0; slots.len() / 2]);
+            assert!(slots.len() <= 1 || !less.holds(entries), "{entries}");
+        }
+    }
+
+    /// Entries move from one index to the next by the hashes in its
+    /// slots: all of them, or all but the one removed with the later
+    /// ones a number lower, each still under its hash. An old index
+    /// that does not account for the table's entries moves nothing.
+    #[test]
+    fn entries_move_by_the_hashes_their_slots_keep() {
+        let old = |entries: &[(usize, usize)]| {
+            let mut index = Index::free(16, true);
+            for (hash, entry) in entries {
+                place(&mut index, *hash, *entry);
+            }
+            index
+        };
+        let held = |index: &Index| {
+            let Index::Hashed(slots) = index else {
+                panic!("not hashed");
+            };
+            let mut all: Vec<(usize, usize)> = (slots.iter().filter(|slot| **slot != 0))
+                .map(|slot| (half_of(*slot), entry_of(*slot)))
+                .collect();
+            all.sort_by_key(|(_, entry)| *entry);
+            all
+        };
+        // Hashes that share their low bits, and one wider than a slot's half.
+        let from = old(&[(5, 0), (21, 1), (37, 2), (0x1_0000_0009, 3)]);
+        let mut to = Index::free(32, true);
+        assert_eq!(moved(&from, &mut to, 5, None), Some(4));
+        assert_eq!(held(&to), [(5, 0), (21, 1), (37, 2), (9, 3)]);
+        let mut to = Index::free(8, true);
+        assert_eq!(moved(&from, &mut to, 3, Some(1)), Some(3));
+        assert_eq!(held(&to), [(5, 0), (37, 1), (9, 2)]);
+        // Each is found where a search by its hash walks.
+        let Index::Hashed(slots) = &to else {
+            panic!("not hashed");
+        };
+        for (hash, entry) in [(5, 0), (37, 1), (0x1_0000_0009, 2)] {
+            assert_eq!(search_hashed(slots, hash, |e| Some(e == entry)), Ok(entry));
+        }
+        let missed = search_hashed(slots, 13, |_| Some(true));
+        assert!(
+            matches!(missed, Err(Some(Free { hash: 13, .. }))),
+            "{missed:?}"
+        );
+        // More entries than the table has, or fewer after a removal.
+        assert_eq!(moved(&from, &mut Index::free(32, true), 3, None), None);
+        assert_eq!(moved(&from, &mut Index::free(32, true), 2, Some(1)), None);
+        assert_eq!(moved(&from, &mut Index::free(32, true), 4, Some(9)), None);
+        // An index without hashes moves nothing and is no fault.
+        let plain = Index::free(16, false);
+        assert_eq!(moved(&plain, &mut Index::free(32, true), 4, None), Some(0));
+        assert_eq!(moved(&from, &mut Index::free(32, false), 4, None), Some(0));
+    }
+
+    /// A table of ints has plain slots and stays half free; its search
+    /// is by the key itself.
+    #[test]
+    fn an_int_table_keeps_no_hashes() {
+        let d = empty(b"dii");
+        let mut status = 0;
+        // SAFETY: `d` is a live dict of ints.
+        unsafe {
+            let t = table(d);
+            for k in 0..300u64 {
+                pt_dict_set(d, k * 64 + 7, k);
+                let index = t.index.borrow();
+                let slots = index.as_ref().unwrap();
+                assert!(!matches!(**slots, Index::Hashed(_)));
+                assert!((k as usize + 1) * 2 <= slots.len());
+            }
+            for k in 0..300u64 {
+                assert_eq!(pt_dict_get(d, k * 64 + 7, &mut status), k);
+            }
+            assert_eq!(find(t, 8), None);
+            pt_seq_dec(d);
         }
     }
 
