@@ -1132,8 +1132,10 @@ enum Replaced {
     /// changes, as CPython gives it.
     Unchanged,
     Made(PtStr),
-    /// An empty `old`, which [`text::replace`] puts around every code
-    /// point.
+    /// Left to [`text::replace`]: an empty `old`, which goes around
+    /// every code point, an `old` longer than [`text::SHORT_NEEDLE`],
+    /// or a piece cut off a character boundary, which no match of
+    /// whole text in whole text gives.
     Other,
 }
 
@@ -2573,6 +2575,39 @@ mod tests {
             pt_str_dec(padded);
             pt_str_dec(s);
         }
+    }
+
+    /// A result too long to sit in the string is built here, not left
+    /// to the general path: at, past and far past the matches the
+    /// counting pass remembers (D360).
+    #[test]
+    fn a_long_replaced_text_is_built_in_place() {
+        for (text, old, new) in [
+            ("a,b,c,d,e,f,g,h,i", ",", " and "),
+            ("a,b,c,d,e,f,g,h,i,j", ",", " and "),
+            ("a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t", ",", "; "),
+            (
+                "é,ö,ü,é,ö,ü,é,ö,ü,é,ö,ü",
+                "ö",
+                "long enough to leave the string",
+            ),
+            ("a-b-c-d", "-", " and then "),
+        ] {
+            let Replaced::Made(made) = replaced(&s(text), &s(old), &s(new)) else {
+                panic!("{text:?} was left to the general path");
+            };
+            assert_eq!(made.text(), text.replace(old, new));
+            assert!(made.text().len() > INLINE, "{text:?}");
+        }
+        assert!(matches!(
+            replaced(&s("abc"), &s(""), &s("-")),
+            Replaced::Other
+        ));
+        let long = "x".repeat(text::SHORT_NEEDLE + 1);
+        assert!(matches!(
+            replaced(&s(&long), &s(&long), &s("y")),
+            Replaced::Other
+        ));
     }
 
     #[test]
