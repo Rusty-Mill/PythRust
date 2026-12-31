@@ -1,0 +1,14 @@
+# expect-exit: 1
+# The length of a dict's list whose key is missing, inside a function:
+# caught by the caller once, then never caught (D352).
+def size(d: dict[str, list[int]], k: str) -> int:
+    n = len(d[k])
+    return n + 1
+d = {"a": [1, 2]}
+print(size(d, "a"))
+try:
+    print(size(d, "b"))
+except KeyError as e:
+    print("caught", e, d)
+print(size(d, "c"))
+print("unreachable")

@@ -759,6 +759,49 @@ pub unsafe extern "C" fn pt_dict_get(d: *const PtSeq, k: u64, status: *mut u8) -
     v.unwrap_or(0)
 }
 
+/// `d[k].append(v)` on a dict `d` whose values are lists of ints, floats
+/// or bools, by one call: the list is found under `d`'s borrow and
+/// appended to, with no reference to it taken. The result is 1 when it
+/// was appended to and 0, with nothing done, when `k` is missing.
+///
+/// # Safety
+///
+/// `d` is a live dict whose values are lists of ints, floats or bools,
+/// and `k` a live value of its key type.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_dict_push(d: *const PtSeq, k: u64, v: u64) -> u8 {
+    // SAFETY: guaranteed by the caller.
+    let d = unsafe { table(d) };
+    let pushed = lookup(d, k, |items, entry| {
+        let list = items.get(entry * 2 + 1).copied()?;
+        // SAFETY: a value of a live dict of lists is a live list, and
+        // stays one while the dict is borrowed.
+        unsafe { seq::seq(list) }.items.push(v, |_, _| {});
+        Some(())
+    });
+    u8::from(pushed.is_some())
+}
+
+/// `len(d[k])` on a dict `d` whose values are lists, by one call, with
+/// no reference to the list taken: its length, or -1 when `k` is
+/// missing.
+///
+/// # Safety
+///
+/// `d` is a live dict whose values are lists, and `k` a live value of
+/// its key type.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_dict_len_of(d: *const PtSeq, k: u64) -> i64 {
+    // SAFETY: guaranteed by the caller.
+    let d = unsafe { table(d) };
+    let n = lookup(d, k, |items, entry| {
+        let list = items.get(entry * 2 + 1).copied()?;
+        // SAFETY: as in `pt_dict_push`.
+        Some(unsafe { seq::seq(list) }.items.borrow().len())
+    });
+    n.map_or(-1, |n| i64::try_from(n).unwrap_or(i64::MAX))
+}
+
 /// Part `part` (0 the key, 1 a dict's value) of entry `entry` of table
 /// `t`, a new reference. Lowering keeps `entry` below the length.
 ///
@@ -1167,6 +1210,48 @@ mod tests {
                 );
                 pt_seq_dec(t);
             }
+        }
+    }
+
+    #[test]
+    fn a_dicts_list_is_appended_to_and_measured_where_it_is() {
+        let d = empty(b"dili");
+        // SAFETY: `d` and both lists are live until their decs below.
+        unsafe {
+            let (a, b) = (
+                pt_seq_new(b"li".as_ptr(), 2, 0),
+                pt_seq_new(b"li".as_ptr(), 2, 0),
+            );
+            pt_dict_set(d, 7, a as u64);
+            pt_dict_set(d, 300, b as u64);
+            let counts = (seq::seq(a as u64).rc.get(), seq::seq(b as u64).rc.get());
+            assert_eq!((pt_dict_len_of(d, 7), pt_dict_len_of(d, 300)), (0, 0));
+            // Each list grows past what it was made to hold.
+            for v in 0..40 {
+                assert_eq!(pt_dict_push(d, 7, v), 1);
+            }
+            assert_eq!(pt_dict_push(d, 300, 9), 1);
+            assert_eq!((pt_dict_len_of(d, 7), pt_dict_len_of(d, 300)), (40, 1));
+            assert_eq!((pt_seq_len(a), pt_seq_len(b)), (40, 1));
+            // A missing key: nothing appended, no length.
+            assert_eq!((pt_dict_push(d, 8, 1), pt_dict_len_of(d, 8)), (0, -1));
+            assert_eq!((pt_seq_len(a), pt_seq_len(b), pt_seq_len(d)), (40, 1, 2));
+            // None took a reference to a list, and none holds a borrow.
+            let after = (seq::seq(a as u64).rc.get(), seq::seq(b as u64).rc.get());
+            assert_eq!(after, counts);
+            seq::pt_seq_push(a, 5);
+            pt_dict_set(d, 8, a as u64);
+            assert_eq!(pt_dict_len_of(d, 8), 41);
+            pt_seq_dec(d);
+            pt_seq_dec(a);
+            pt_seq_dec(b);
+        }
+        // An empty dict, which has no index yet.
+        let none = empty(b"dili");
+        // SAFETY: `none` is live and ours.
+        unsafe {
+            assert_eq!((pt_dict_push(none, 1, 1), pt_dict_len_of(none, 1)), (0, -1));
+            pt_seq_dec(none);
         }
     }
 

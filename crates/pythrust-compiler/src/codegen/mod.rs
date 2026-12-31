@@ -189,6 +189,8 @@ enum Rt {
     SeqSet2,
     SeqPush2,
     SeqLen2,
+    DictPush,
+    DictLenOf,
     PlainListGet,
     SeqHold,
     SeqReleaseHeld,
@@ -318,7 +320,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 178] = [
+    const ALL: [Rt; 180] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -371,6 +373,8 @@ impl Rt {
         Rt::SeqSet2,
         Rt::SeqPush2,
         Rt::SeqLen2,
+        Rt::DictPush,
+        Rt::DictLenOf,
         Rt::PlainListGet,
         Rt::SeqHold,
         Rt::SeqReleaseHeld,
@@ -553,6 +557,8 @@ impl Rt {
             Rt::SeqSet2 => "pt_seq_set2",
             Rt::SeqPush2 => "pt_seq_push2",
             Rt::SeqLen2 => "pt_seq_len2",
+            Rt::DictPush => "pt_dict_push",
+            Rt::DictLenOf => "pt_dict_len_of",
             Rt::PlainListGet => "pt_plain_list_get",
             Rt::SeqHold => "pt_seq_hold",
             Rt::SeqReleaseHeld => "pt_seq_release_held",
@@ -727,6 +733,8 @@ impl Rt {
             Rt::SeqSet2 => (vec![ptr, I64, I64, I64], Some(I8)),
             Rt::SeqPush2 => (vec![ptr, I64, I64], Some(I8)),
             Rt::SeqLen2 => (vec![ptr, I64], Some(I64)),
+            Rt::DictPush => (vec![ptr, I64, I64], Some(I8)),
+            Rt::DictLenOf => (vec![ptr, I64], Some(I64)),
             Rt::SeqGetAtHeld | Rt::SeqItemAtHeld => (vec![ptr, I64], Some(I64)),
             Rt::SeqGet | Rt::IntListGet | Rt::PlainListGet | Rt::SeqGetHeld | Rt::SeqItemHeld => {
                 (vec![ptr, I64, ptr], Some(I64))
@@ -1230,9 +1238,14 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             writes.values().filter_map(|w| w.drops).collect();
         // An append to a row, or a row's length, is made where the row's
         // read stood, by one call; the block it went on to begins after
-        // the append or the length.
+        // the append or the length. A dict's list read for one of
+        // those is planned here and as a one-search read both: this plan
+        // is the one emitted, below.
         let uses = rowuse::uses(func, types, |b| {
-            merged.contains(&b) || diamonds.contains_key(&b) || writes.contains_key(&b)
+            merged.contains(&b)
+                || diamonds.contains_key(&b)
+                || writes.contains_key(&b)
+                || g.field_keys.reads.contains_key(&b)
         });
         g.unread_rows = uses.values().map(|u| u.local).collect();
         let used: BTreeMap<BlockId, usize> = uses.values().map(|u| (u.ok, u.made)).collect();

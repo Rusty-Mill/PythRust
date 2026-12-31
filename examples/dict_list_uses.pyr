@@ -1,0 +1,90 @@
+# An append to a dict's list and that list's length, each through the
+# dict's key: for int, str and tuple keys, lists of ints, floats and
+# bools, a missing key (caught, with nothing appended, and the key in
+# the error), one that fails on one pass and succeeds on a later one,
+# under `finally`, a list two keys share, and a length whatever the
+# list holds.
+def group(words: list[str]) -> dict[int, list[int]]:
+    by_len: dict[int, list[int]] = {}
+    for i in range(len(words)):
+        n = len(words[i])
+        if n not in by_len:
+            by_len[n] = []
+        by_len[n].append(i)
+    return by_len
+def uses(d: dict[str, list[int]], names: dict[str, list[str]]) -> None:
+    t = 0
+    for key in ["a", "b", "a"]:
+        d[key].append(len(d[key]))
+        t += len(d[key]) + len(names[key])
+    print(t, d)
+    for key in ["zz", "a", "", "b"]:
+        try:
+            d[key].append(7)
+        except KeyError as e:
+            print("append", e)
+        try:
+            print(len(d[key]))
+        except KeyError as e:
+            print("len", e)
+        try:
+            d["a"].append(len(key))
+        finally:
+            d["b"].append(len(d["a"]))
+    print(d)
+def others() -> None:
+    fs: dict[int, list[float]] = {1: [0.5], 2: []}
+    bs: dict[int, list[bool]] = {0: []}
+    pairs: dict[tuple[int, int], list[int]] = {(1, 2): [3]}
+    x = 2.5
+    fs[2].append(x)
+    fs[1].append(1.5)
+    bs[0].append(False)
+    pairs[(1, 2)].append(4)
+    row = [1]
+    twice = {1: row, 2: row}
+    twice[1].append(2)
+    twice[2].append(3)
+    print(fs, bs, pairs, len(pairs[(1, 2)]), twice, row, len(twice[2]))
+    n = 5
+    try:
+        n = len(twice[3])
+    except KeyError as e:
+        print("kept", n, e)
+    n = len(twice[1])
+    print(n)
+    try:
+        pairs[(2, 1)].append(5)
+    except KeyError as e:
+        print("pair", e, len(pairs[(1, 2)]))
+def keys() -> None:
+    at: dict[tuple[int, int], list[int]] = {(0, 1): [], (2, 3): [9]}
+    named: dict[tuple[str, int], list[float]] = {("a", 1): [], ("b", 2): [0.5]}
+    for key in [(0, 1), (2, 3), (0, 1)]:
+        at[key].append(len(at[key]))
+    spot = ("a", 1)
+    named[spot].append(1.5)
+    named[("b", 2)].append(2.5)
+    print(at, named, len(named[spot]), len(named[("b", 2)]))
+    try:
+        named[("a", 2)].append(0.0)
+    except KeyError as e:
+        print("named", e)
+    d: dict[int, list[int]] = {3: [], 1: [0], 2: []}
+    for k in d:
+        d[k].append(k)
+        d[k].append(len(d[k]))
+    for k in [1, 4, 2]:
+        if k in d:
+            d[k].append(-k)
+    k = 3
+    k = len(d[k])
+    print(k, d)
+    try:
+        k = len(d[k + 5])
+    except KeyError as e:
+        print("kept", k, e)
+print(group(["a", "bb", "c", "ddd", "ee"]))
+uses({"a": [1], "b": []}, {"a": ["x", "y"], "b": []})
+others()
+keys()
