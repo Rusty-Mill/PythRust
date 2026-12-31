@@ -1,4 +1,5 @@
-//! One search for `d[k] += v` on a dict of ints (D353).
+//! One search for `d[k] += v` on a dict of ints (D353), and for a
+//! count kept through `get` (D354).
 //!
 //! `d[k] += v` lowers to the test for the key (which raises `KeyError`
 //! when it fails), the entry's read, the arithmetic and the store: the
@@ -450,6 +451,26 @@ mod tests {
                 "{1: 2}, 1",
                 2,
             ),
+            // A default that may be unbound is read before the test.
+            (
+                "int",
+                "    if j > 0:\n        v = 1\n    d[k] = d.get(k, v) + 1\n",
+                "{1: 2}, 1",
+                1,
+            ),
+            // After an update, and before a plain read.
+            (
+                "int",
+                "    d[k] += 1\n    d[k] = d.get(k, 0) + 1\n",
+                "{1: 2}, 1",
+                1,
+            ),
+            (
+                "int",
+                "    d[k] = d.get(k, 0) + 1\n    print(d[k])\n",
+                "{1: 2}, 1",
+                1,
+            ),
         ];
         for (key, lines, call, count) in cases {
             let src = body(key, "int", lines, call);
@@ -467,7 +488,36 @@ mod tests {
             (
                 "int",
                 "int",
-                "    d[k] = d.get(k, 0) + j + 1\n",
+                "    d[k] = d.get(k, 0) + (j + 1)\n",
+                "{1: 2}, 1",
+            ),
+            // An amount that may be unbound, checked after the read.
+            (
+                "int",
+                "int",
+                "    if j > 0:\n        v = 1\n    d[k] = d.get(k, 0) + v\n",
+                "{1: 2}, 1",
+            ),
+            // A key assigned in a loop's body, whose flag is tested
+            // again before the store, and a key spelled twice.
+            (
+                "int",
+                "int",
+                "    for n in range(j):\n        m = n % 7\n        d[m] = d.get(m, 0) + 1\n",
+                "{1: 2}, 1",
+            ),
+            (
+                "int",
+                "int",
+                "    d[k % 7] = d.get(k % 7, 0) + 1\n",
+                "{1: 2}, 1",
+            ),
+            // The value `get` gives as the amount of another read.
+            ("int", "int", "    d[k] -= d.get(k, 0)\n", "{1: 2}, 1"),
+            (
+                "int",
+                "int",
+                "    d[k] = d.get(k, 0) + d.get(j, 0)\n",
                 "{1: 2}, 1",
             ),
             // Another key stored under, and another read.
