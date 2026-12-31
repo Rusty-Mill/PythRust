@@ -2567,3 +2567,35 @@ print(run(g, [2]), run(h, [3]))
     let (_, aliases) = modes(src, "run");
     assert!(aliases[1], "one candidate returns its argument");
 }
+
+#[test]
+fn a_loop_is_ordered_before_the_blocks_after_it() {
+    // Loops beside and inside each other, and a comprehension of two
+    // clauses many times over: the shape whose walk grew with the cube
+    // of its length.
+    let mut src = String::from(
+        "def f(xs: list[list[int]]) -> int:\n    total = 0\n    for row in xs:\n        for x in row:\n            if x > 2:\n                continue\n            total += x\n    while total > 9:\n        total -= 1\n",
+    );
+    for _ in 0..40 {
+        src += "    total += len([y for a in xs for y in a])\n";
+    }
+    src += "    return total\nprint(f([[1, 2], [3]]))\n";
+    let module = lexer::lex(&src).and_then(|t| parser::parse(&t)).unwrap();
+    let types = infer::infer(&module).unwrap();
+    let program = crate::lower::lower_every(&module, &types).unwrap();
+    let mut loops = 0;
+    for func in &program.funcs {
+        let rank = super::body::loop_order(func);
+        assert_eq!(rank.len(), func.blocks.len());
+        for (b, block) in func.blocks.iter().enumerate() {
+            for s in super::body::successors(&block.term) {
+                // Forwards, or back within one loop.
+                assert!(rank[b] <= rank[s], "{b} -> {s} in {}", func.name);
+                loops += usize::from(s <= b && rank[s] == rank[b]);
+            }
+        }
+    }
+    assert!(loops >= 43, "{loops} back edges");
+    // And the analysis of it is what it is of one such line.
+    assert_eq!(modes(&src, "f"), (vec![Mode::Read], vec![false]));
+}

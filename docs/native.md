@@ -173,9 +173,14 @@ ordinary `PtStr`. Output longer than 22 bytes needs at most **two** allocations:
 one buffer and one object, rather than two of each. Output of at most 22 bytes
 sits in the object itself and needs the object alone, which a thread takes from
 its pool of freed string objects when one is there, allocating nothing.
-Each thread keeps up to 65,536 freed string objects and as many freed list
-and tuple objects (with buffers of at most 16 slots) for reuse, about 17 MB
-at most, held until the thread ends (D318, D319). `s += t` and `s = s + t` append to `s` itself when nothing else holds it, is on another thread, or it is a literal (`pt_str_append`, D320): a loop of appends copies each piece once, and a string built that way may hold up to about twice its text while it lives.
+String objects come 256 to an allocation and are never given back to the
+system (D336): a freed one goes to its thread's free objects, an ending
+thread's to a list any thread refills from, so a process keeps the most
+string objects it had at one time, 40 bytes each, until it exits. Text
+longer than 22 bytes is still its own allocation, freed with the string.
+Each thread keeps up to 65,536 freed list and tuple objects (with buffers
+of at most 16 slots) for reuse, about 14 MB at most, held until the
+thread ends (D318). `s += t` and `s = s + t` append to `s` itself when nothing else holds it, is on another thread, or it is a literal (`pt_str_append`, D320): a loop of appends copies each piece once, and a string built that way may hold up to about twice its text while it lives.
 A failed size uses std's fatal capacity-overflow path; allocation failure uses
 std's fatal allocator path, as binary concat does. Neither becomes pending or
 catchable. Eliminating allocations changes exhaustion thresholds and requested

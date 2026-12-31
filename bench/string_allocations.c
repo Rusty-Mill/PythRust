@@ -50,11 +50,19 @@ static void copying(void *d,size_t n) {
     if(used == 8) { probe_overflow++; return; }
     active[used++] = (struct allocation){into,n};
 }
+/* Whether live block `block` is the one `object` lies in: string objects
+ * come several to a block (D336), so the object's is not its own. */
+static int holds(void *block,void *object) {
+    uintptr_t base=(uintptr_t)block, addr=(uintptr_t)object;
+    for(size_t i=0;i<live_used;i++)
+        if(live[i].ptr == block) return addr>=base && addr-base<live[i].size;
+    return block == object;
+}
 static void finish(void *object) {
     /* Exclude stack traffic and the returned object's construction;
      * count actual copies into the separate text buffers. */
     for(size_t i=0;i<used;i++)
-        if(active[i].ptr != object) copied+=active[i].copied;
+        if(!holds(active[i].ptr,object)) copied+=active[i].copied;
     used=0;
 }
 extern void *__real_malloc(size_t);

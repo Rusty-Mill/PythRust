@@ -105,7 +105,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install nightly --profile minimal --component miri && cargo +nightly miri setup
       # Quoted: `sync:: task::` would otherwise read as a YAML mapping.
-      - run: "cargo +nightly miri test --locked -p pythrust-rt -- sync:: task:: gc:: seq::tests::a_static_closure seq::tests::a_hold seq::tests::a_held_item seq::tests::marked_holds seq::tests::integer_access str::tests::threads_racing_for_a_literal_share_one_object"
+      - run: "cargo +nightly miri test --locked -p pythrust-rt -- sync:: task:: gc:: seq::tests::a_static_closure seq::tests::a_hold seq::tests::a_held_item seq::tests::marked_holds seq::tests::integer_access str::tests::threads_racing_for_a_literal_share_one_object str::tests::string_objects_come_in_blocks str::tests::an_ending_thread_hands"
         env:
           MIRIFLAGS: "-Zmiri-permissive-provenance -Zmiri-many-seeds=0..8"
 

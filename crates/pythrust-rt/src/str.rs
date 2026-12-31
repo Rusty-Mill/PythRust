@@ -6,6 +6,15 @@
 //! "no string" (an unbound variable); inc and dec ignore it. The other
 //! functions borrow their arguments, which must be live strings.
 //!
+//! A string object is one of a block of 256 that is allocated at once
+//! and never given back to the system (D336): a freed string's object
+//! goes to its thread's free objects, and an ending thread's to a list
+//! any thread refills from (a string made by a thread whose locals are
+//! already gone gets an object of its own, kept the same way). A
+//! process keeps the most string objects it
+//! had at one time, 40 bytes each, until it exits; text too long for the
+//! object is its own allocation, freed with the string.
+//!
 //! Indexing and `len` count chars, as Python does. The char count is
 //! kept, so ASCII strings index in O(1); others walk the bytes.
 
@@ -327,19 +336,77 @@ pub(crate) fn repr(s: &str) -> String {
     text::repr(s)
 }
 
-/// The most freed string objects a thread keeps to reuse (D319): enough
-/// for a list of tens of thousands of short strings dropped and built
-/// again. A kept object holds no heap text, so this is at most about
-/// 3 MB a thread, held until it ends.
-const POOL_MAX: usize = 65536;
+/// How many string objects one allocation makes ([`refill`]).
+const BLOCK: usize = 256;
+
+/// A string object with no owner: one of a block, which is never freed.
+type Free = &'static mut PtStr;
+
+/// The free string objects of threads that have ended, for any thread's
+/// next block's worth.
+static FREE: std::sync::Mutex<Vec<Free>> = std::sync::Mutex::new(Vec::new());
+
+/// A thread's free string objects, handed to [`FREE`] when it ends.
+struct Pool(Vec<Free>);
+
+impl Drop for Pool {
+    fn drop(&mut self) {
+        // A poisoned lock: the objects stay allocated and unused.
+        if let Ok(mut free) = FREE.lock() {
+            free.append(&mut self.0);
+        }
+    }
+}
 
 thread_local! {
-    /// This thread's freed string objects, each holding no heap text, which
-    /// the next strings it makes reuse: a short string then costs no
-    /// allocation. Freed with the thread.
-    // The boxes are the point: each is an allocation kept for reuse.
-    #[allow(clippy::vec_box)]
-    static POOL: RefCell<Vec<Box<PtStr>>> = const { RefCell::new(Vec::new()) };
+    /// This thread's free string objects, each holding no heap text, which
+    /// the next strings it makes take (D336). String objects come a
+    /// [`BLOCK`] at a time and are never given back to the system: the
+    /// system's own allocation of one costs several times what a short
+    /// string's text does to write. A process so keeps the most string
+    /// objects it ever had at once, 40 bytes each, until it exits; a
+    /// string's heap text is still freed with it ([`keep`]).
+    static POOL: RefCell<Pool> = const { RefCell::new(Pool(Vec::new())) };
+}
+
+/// A string object for a new string, holding no heap text.
+fn free_object() -> Free {
+    let kept = POOL.try_with(|pool| {
+        let pool = &mut pool.borrow_mut().0;
+        if pool.is_empty() {
+            refill(pool);
+        }
+        pool.pop()
+    });
+    match kept {
+        Ok(Some(kept)) => kept,
+        // The thread's locals are gone (it is ending): one of its own.
+        _ => Box::leak(Box::new(blank())),
+    }
+}
+
+/// Fills an empty `pool` with a block's worth of free objects: those
+/// ended threads left, or else a new block.
+fn refill(pool: &mut Vec<Free>) {
+    if let Ok(mut free) = FREE.try_lock() {
+        let from = free.len().saturating_sub(BLOCK);
+        pool.extend(free.drain(from..));
+    }
+    if !pool.is_empty() {
+        return;
+    }
+    let mut block = Vec::with_capacity(BLOCK);
+    block.resize_with(BLOCK, blank);
+    pool.extend(Box::leak(block.into_boxed_slice()).iter_mut());
+}
+
+/// A string object that holds nothing.
+fn blank() -> PtStr {
+    PtStr {
+        rc: crate::sync::Count::new(),
+        chars: 0,
+        text: Text::join(&[], 0),
+    }
 }
 
 /// The longest heap text whose buffer a thread keeps when its string is
@@ -396,21 +463,14 @@ fn keep(text: Box<str>) {
 
 pub(crate) fn into_ptr(s: PtStr) -> *mut PtStr {
     crate::live_inc();
-    // No pool once the thread's locals are gone: allocate as before.
-    let boxed = match POOL.try_with(|pool| pool.borrow_mut().pop()) {
-        Ok(Some(mut reused)) => {
-            *reused = s;
-            reused
-        }
-        _ => Box::new(s),
-    };
-    Box::into_raw(boxed)
+    let object = free_object();
+    *object = s;
+    object
 }
 
 /// A new string of `chars` characters whose `len` bytes of text `fill`
-/// writes, whole UTF-8, straight into a kept object: `None`, having done
-/// nothing, when the text is too long to sit in the object or this
-/// thread has none kept.
+/// writes, whole UTF-8, straight into a free object: `None`, having done
+/// nothing, when the text is too long to sit in the object.
 ///
 /// A string built aside and moved in ([`into_ptr`]) is copied in wider
 /// pieces than its bytes were written in, which the processor waits on:
@@ -419,8 +479,8 @@ fn short_with(chars: usize, len: usize, fill: impl FnOnce(&mut [u8])) -> Option<
     if len > INLINE {
         return None;
     }
-    let mut kept = POOL.try_with(|pool| pool.borrow_mut().pop()).ok()??;
-    // A kept object's text is inline already ([`recycle`]).
+    let kept = free_object();
+    // A free object's text is inline already ([`recycle`]).
     if !matches!(kept.text, Text::Inline { .. }) {
         kept.text = Text::join(&[], 0);
     }
@@ -433,7 +493,7 @@ fn short_with(chars: usize, len: usize, fill: impl FnOnce(&mut [u8])) -> Option<
     kept.chars = chars;
     kept.rc = crate::sync::Count::new();
     crate::live_inc();
-    Some(Box::into_raw(kept))
+    Some(kept)
 }
 
 /// [`short_with`] for text that is `parts` in order, `len` bytes together.
@@ -474,27 +534,31 @@ fn concat_ptr(a: &PtStr, b: &PtStr) -> *mut PtStr {
     short(a.chars + b.chars, len, &[a.bytes(), b.bytes()]).unwrap_or_else(|| into_ptr(concat(a, b)))
 }
 
-/// Frees a string object whose last reference is gone, keeping it for
-/// reuse when this thread's pool has room.
-fn recycle(mut dead: Box<PtStr>) {
-    // A heap buffer leaves now, so a pooled object holds only itself.
+/// Frees a string whose last reference is gone: its heap text leaves,
+/// and its object is this thread's to reuse.
+fn recycle(dead: Free) {
+    // A heap buffer leaves now, so a free object holds only itself.
     if let Text::Heap(text) = std::mem::replace(&mut dead.text, Text::join(&[], 0)) {
         keep(text);
     }
-    // Without a pool (the thread is ending) or room, `dead` drops here.
-    let _ = POOL.try_with(|pool| {
-        let mut pool = pool.borrow_mut();
-        if pool.len() < POOL_MAX {
-            pool.push(dead);
-        }
-    });
+    let mut dead = Some(dead);
+    let _ = POOL.try_with(|pool| pool.borrow_mut().0.extend(dead.take()));
+    // Without the thread's locals (it is ending), any thread's. The
+    // lock is taken only then: it costs more than the free itself.
+    let Some(dead) = dead else {
+        return;
+    };
+    if let Ok(mut free) = FREE.lock() {
+        free.push(dead);
+    }
 }
 
 /// Borrows a live string.
 ///
 /// # Safety
 ///
-/// `p` came from `into_ptr` and its count is at least 1 for the borrow.
+/// `p` came from `into_ptr` (an object of a block that is never freed,
+/// so the pointer stays valid) and its count is at least 1 for the borrow.
 pub(crate) unsafe fn borrow<'a>(p: *const PtStr) -> &'a PtStr {
     // SAFETY: guaranteed by the caller.
     unsafe { &*p }
@@ -595,9 +659,10 @@ pub unsafe extern "C" fn pt_str_dec(s: *mut PtStr) {
     if live.is_literal() || !live.rc.dec() {
         return;
     }
-    // SAFETY: the last reference: `s` came from `Box::into_raw` and no
-    // other reference remains.
-    recycle(unsafe { Box::from_raw(s) });
+    // SAFETY: the last reference, so nothing else reads or writes the
+    // object, and it is one of a block that is never freed
+    // ([`free_object`]), so it stays valid in the pool.
+    recycle(unsafe { &mut *s });
     crate::live_dec();
 }
 
@@ -2046,8 +2111,6 @@ mod tests {
         // Each on a thread of its own, so the pool is this test's alone.
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                // Nothing kept yet: `short` declines, and the copy is new.
-                assert!(short(1, 1, &[b"a"]).is_none());
                 let first = copied_ptr("a longer text, kept");
                 // SAFETY: `first` is ours; after the dec the pool holds it.
                 unsafe { pt_str_dec(first) };
@@ -2076,8 +2139,9 @@ mod tests {
                 // SAFETY: ours; the pool holds it after the dec.
                 unsafe { pt_str_dec(kept) };
                 // One byte too many leaves the kept object where it is.
+                let free = free_here();
                 assert!(short(INLINE + 1, INLINE + 1, &[over.as_bytes()]).is_none());
-                assert_eq!(POOL.with(|pool| pool.borrow().len()), 1);
+                assert_eq!(free_here(), free);
                 let full = copied_ptr(&fits);
                 assert_eq!(full, kept);
                 // SAFETY: live strings of ours, each freed once.
@@ -2117,7 +2181,7 @@ mod tests {
                     for _ in 0..8 {
                         pt_str_dec(copied_ptr("stale text to overwrite"));
                     }
-                    let kept = POOL.with(|pool| pool.borrow().len());
+                    let kept = free_here();
                     let upper = pt_str_case(word, 1);
                     let lower = pt_str_case(word, 0);
                     let other = pt_str_case(accented, 0);
@@ -2139,10 +2203,7 @@ mod tests {
                     );
                     assert_eq!(borrow(joined).chars, 14);
                     assert_eq!(borrow(run).chars, 6);
-                    assert!(
-                        POOL.with(|pool| pool.borrow().len()) < kept,
-                        "kept objects were used"
-                    );
+                    assert!(free_here() < kept, "kept objects were used");
                     for p in [upper, lower, other, run, none, joined, sep] {
                         pt_str_dec(p);
                     }
@@ -2178,14 +2239,69 @@ mod tests {
         }
     }
 
+    /// How many free string objects this thread holds.
+    fn free_here() -> usize {
+        POOL.with(|pool| pool.borrow().0.len())
+    }
+
     #[test]
-    fn the_pool_keeps_a_bounded_number_of_objects() {
-        let made: Vec<*mut PtStr> = (0..2 * POOL_MAX).map(|_| into_ptr(s("p"))).collect();
-        for p in made {
-            // SAFETY: each is a live string of ours, freed once.
-            unsafe { pt_str_dec(p) };
-        }
-        assert_eq!(POOL.with(|pool| pool.borrow().len()), POOL_MAX);
+    fn string_objects_come_in_blocks_and_are_used_again() {
+        let made = |n: usize| -> Vec<*mut PtStr> {
+            (0..n).map(|i| copied_ptr(&format!("s{i}"))).collect()
+        };
+        let free = |made: Vec<*mut PtStr>| {
+            for p in made {
+                // SAFETY: each is a live string of ours, freed once.
+                unsafe { pt_str_dec(p) };
+            }
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                // More than two blocks, each object its own.
+                let first = made(2 * BLOCK + 3);
+                let mut places: Vec<usize> = first.iter().map(|p| *p as usize).collect();
+                places.sort_unstable();
+                places.dedup();
+                assert_eq!(places.len(), first.len());
+                for (i, p) in first.iter().enumerate() {
+                    // SAFETY: live until freed below.
+                    assert_eq!(unsafe { borrow(*p) }.text(), format!("s{i}"));
+                }
+                let before = free_here();
+                free(first);
+                assert_eq!(free_here(), before + 2 * BLOCK + 3);
+                // The same objects again, and no new block.
+                let again = made(2 * BLOCK + 3);
+                assert_eq!(free_here(), before);
+                assert!(again
+                    .iter()
+                    .all(|p| places.binary_search(&(*p as usize)).is_ok()));
+                // A long text is freed with its string; the object stays.
+                let long = copied_ptr(&"x".repeat(4 * INLINE));
+                // SAFETY: ours, freed once.
+                unsafe { pt_str_dec(long) };
+                assert_eq!(free_here(), before);
+                free(again);
+            });
+        });
+    }
+
+    #[test]
+    fn an_ending_thread_hands_its_free_objects_on() {
+        // The objects a thread leaves stay reachable (`FREE`), which
+        // Miri's leak check holds this test to; and a thread that began
+        // after one ended takes a block's worth of them, not a new block.
+        let ended = std::thread::spawn(|| {
+            // SAFETY: ours, freed once.
+            unsafe { pt_str_dec(copied_ptr("made and freed")) };
+            free_here()
+        });
+        assert!(ended.join().unwrap_or(0) >= 1);
+        let mut pool = Vec::new();
+        refill(&mut pool);
+        assert!((1..=BLOCK).contains(&pool.len()));
+        // Back for any thread's use.
+        drop(Pool(pool));
     }
 
     #[test]
