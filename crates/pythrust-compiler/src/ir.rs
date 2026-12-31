@@ -507,6 +507,22 @@ pub enum Rvalue {
     /// null or 0. On a dict, the value of key `i`, which lowering proved
     /// present.
     Index(Operand, Operand),
+    /// `list[row][item + plus]` on a list of lists of numbers or bools:
+    /// the element, with no reference to the inner list taken between
+    /// (D345). What two [`Rvalue::Index`] reads and the sum between
+    /// them do, in their order: raises `IndexError` at `spans[0]` (the
+    /// span of `list[row]`) when `row` is out of range, ends the
+    /// program with an overflow at `spans[1]` (the inner index's) when
+    /// `item + plus` does not fit an `Int`, and raises `IndexError` at
+    /// the statement's own span when that sum is out of range. Gives 0
+    /// when it raises.
+    Index2 {
+        list: Operand,
+        row: Operand,
+        item: Operand,
+        plus: i64,
+        spans: [Span; 2],
+    },
     /// `len(s)` of a `Str` (in chars), list, tuple, range, dict, set,
     /// view or `Bytes`: an `Int`. For a range whose length does not fit in one, -1.
     Len(Operand),
@@ -848,6 +864,9 @@ impl Rvalue {
             | Rvalue::Entry(a, b, _)
             | Rvalue::Float(_, a, b)
             | Rvalue::IntPow(a, b) => vec![*a, *b],
+            Rvalue::Index2 {
+                list, row, item, ..
+            } => vec![*list, *row, *item],
             Rvalue::Slice { source, bounds, .. } => {
                 std::iter::once(*source).chain(*bounds).collect()
             }

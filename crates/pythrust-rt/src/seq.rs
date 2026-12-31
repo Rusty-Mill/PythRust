@@ -2304,6 +2304,46 @@ pub unsafe extern "C" fn pt_int_list_get(s: *const PtSeq, i: i64, status: *mut u
     v
 }
 
+/// `g[i][j + plus]` on a list of lists of numbers or bools: the
+/// element, read under both lists' borrows with no reference to the
+/// inner list taken, where two reads took one and dropped it (D345).
+/// Each index is resolved and checked as [`pt_seq_get`] does its own,
+/// in the order the two reads and the sum between them ran. `status`
+/// is 0 for an element, 1 when `i` is out of range, 3 when `j + plus`
+/// overflows and 2 when that sum is out of range; the result is then 0.
+///
+/// # Safety
+///
+/// `g` is a live list whose elements are lists of ints, floats or
+/// bools, and `status` points to a writable byte.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_seq_get2(
+    g: *const PtSeq,
+    i: i64,
+    j: i64,
+    plus: i64,
+    status: *mut u8,
+) -> u64 {
+    // SAFETY: guaranteed by the caller.
+    let g = unsafe { seq(g as u64) };
+    let found = item2(&g.items.borrow(), i, j, plus);
+    // SAFETY: guaranteed by the caller.
+    unsafe { report(status, found.err().unwrap_or(0)) };
+    found.unwrap_or(0)
+}
+
+/// [`pt_seq_get2`] over the outer list's slots `rows`: the element, or
+/// the status that says why there is none.
+fn item2(rows: &[u64], i: i64, j: i64, plus: i64) -> Result<u64, u8> {
+    let row = position(i, rows.len()).and_then(|k| rows.get(k));
+    // SAFETY: an element of a live list of lists is a live list, and
+    // stays one while the outer list is borrowed.
+    let row = unsafe { seq(*row.ok_or(1)?) }.items.borrow();
+    let j = j.checked_add(plus).ok_or(3)?;
+    let at = position(j, row.len()).and_then(|k| row.get(k));
+    at.copied().ok_or(2)
+}
+
 /// Ordinary integer-list store. A failed bounds check changes nothing.
 /// The same `Slot::replace` borrow/synchronization path is retained;
 /// integer slots need no retain, transitive marking or release.
@@ -5055,6 +5095,48 @@ mod tests {
             assert_eq!(seq(list as u64).rc.get(), 1);
             pt_seq_dec(list);
             pt_seq_dec(inner);
+        }
+    }
+
+    #[test]
+    fn two_indexes_read_an_element_and_say_which_step_failed() {
+        let (a, b) = (make(b"li", &[1, 2, 3]), make(b"li", &[7]));
+        let g = make(b"lli", &[a as u64, b as u64]);
+        let read = |i, j, plus| {
+            let mut status = 9;
+            // SAFETY: `g` and its rows live until their decs below.
+            let v = unsafe { pt_seq_get2(g, i, j, plus, &mut status) };
+            (v, status)
+        };
+        // SAFETY: as above.
+        let rows = unsafe { (seq(a as u64).rc.get(), seq(b as u64).rc.get()) };
+        // An element, from either end, with and without the sum.
+        assert_eq!(read(0, 2, 0), (3, 0));
+        assert_eq!(read(0, 1, 1), (3, 0));
+        assert_eq!(read(0, 1, -1), (1, 0));
+        assert_eq!(read(-1, -1, 0), (7, 0));
+        assert_eq!(read(-2, -4, 1), (1, 0));
+        // The outer index out of range, whatever the inner one is.
+        for i in [2, -3, i64::MAX, i64::MIN] {
+            assert_eq!(read(i, 0, 0), (0, 1), "{i}");
+            assert_eq!(read(i, i64::MAX, 1), (0, 1), "{i}");
+        }
+        // The sum does not fit, then the sum out of range.
+        assert_eq!(read(0, i64::MAX, 1), (0, 3));
+        assert_eq!(read(0, i64::MIN, -1), (0, 3));
+        for (j, plus) in [(3, 0), (2, 1), (-4, 0), (0, -4), (i64::MAX, 0)] {
+            assert_eq!(read(0, j, plus), (0, 2), "{j} {plus}");
+        }
+        assert_eq!(read(1, 1, 0), (0, 2));
+        // No read took a reference to a row, and none holds a borrow.
+        // SAFETY: as above.
+        unsafe {
+            assert_eq!((seq(a as u64).rc.get(), seq(b as u64).rc.get()), rows);
+            pt_seq_push(a, 4);
+            assert_eq!(read(0, 3, 0), (4, 0));
+            pt_seq_dec(g);
+            pt_seq_dec(a);
+            pt_seq_dec(b);
         }
     }
 

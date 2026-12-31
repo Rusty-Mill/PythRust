@@ -822,6 +822,11 @@ struct FnBuilder<'c, 'a> {
     always_bound: HashSet<LocalId>,
     /// Locals assigned earlier in the current block.
     block_bound: HashSet<LocalId>,
+    /// The targets of the `for` loops whose bodies are being lowered,
+    /// where no statement of the body unbinds one: each is assigned
+    /// before every pass over its body, so it is bound all through it
+    /// ([`FnBuilder::loop_body_of`]).
+    body_bound: Vec<LocalId>,
     /// In the module's code: the functions whose `def` has run so far.
     defined: Option<HashSet<String>>,
     locals: Vec<Ty>,
@@ -896,6 +901,7 @@ impl<'c, 'a> FnBuilder<'c, 'a> {
             names: HashMap::new(),
             always_bound: HashSet::new(),
             block_bound: HashSet::new(),
+            body_bound: Vec::new(),
             defined: None,
             locals: Vec::new(),
             blocks: Vec::new(),

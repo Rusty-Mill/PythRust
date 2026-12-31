@@ -1,7 +1,7 @@
 //! Lists, tuples and ranges: displays, indexing, `append`, item
 //! assignment and unpacking.
 
-use crate::ast::{Arg, Expr, ExprKind, Target, TargetKind, UnaryOp};
+use crate::ast::{Arg, BinOp, Expr, ExprKind, Target, TargetKind, UnaryOp};
 use crate::diag::Result;
 use crate::exc::ExcKind;
 use crate::infer::Type;
@@ -104,6 +104,9 @@ impl FnBuilder<'_, '_> {
 
     /// `value[index]` on a string, list, tuple or range.
     pub(super) fn subscript(&mut self, value: &Expr, index: &Expr, span: Span) -> Result<Operand> {
+        if let Some(item) = self.subscript2(value, index, span)? {
+            return Ok(item);
+        }
         let s = self.expr(value)?;
         let ty = self.ty(s);
         if let Ty::Tuple(_) = ty {
@@ -122,6 +125,50 @@ impl FnBuilder<'_, '_> {
         let item = self.temp(item, Rvalue::Index(s, i), span);
         self.check_raised(span)?;
         Ok(item)
+    }
+
+    /// `g[i][j]` read by one [`Rvalue::Index2`] (D345), when `g` is a
+    /// list of lists of numbers or bools and `j` is a name, an int
+    /// literal, or a name plus or minus a literal, and that name's read
+    /// is only a local's use ([`FnBuilder::reads_freely`]): it cannot
+    /// fail or change anything, so reading `g[i]` after it, not before,
+    /// is the same program; the sum is made after `g[i]` is found, as
+    /// it was. `None` for any other read.
+    fn subscript2(&mut self, value: &Expr, index: &Expr, span: Span) -> Result<Option<Operand>> {
+        let ExprKind::Subscript { value: g, index: i } = &value.kind else {
+            return Ok(None);
+        };
+        let Some((j, plus)) = name_plus(index) else {
+            return Ok(None);
+        };
+        let types = self.cx.types;
+        let Some(item) = types.at(g.span).and_then(grid_item) else {
+            return Ok(None);
+        };
+        let ints = [i.span, j.span]
+            .iter()
+            .all(|s| types.at(*s) == Some(&Type::Int));
+        let boxed = [g.span, i.span, j.span, value.span, index.span];
+        if !ints || boxed.iter().any(|s| types.dyn_check(*s).is_some()) {
+            return Ok(None);
+        }
+        // A name whose read checks that it is bound would be checked
+        // before the row is read, where it was checked after.
+        match &j.kind {
+            ExprKind::Name(name) if !self.reads_freely(name) => return Ok(None),
+            _ => {}
+        }
+        let (list, row, at) = (self.expr(g)?, self.expr(i)?, self.expr(j)?);
+        let read = Rvalue::Index2 {
+            list,
+            row,
+            item: at,
+            plus,
+            spans: [value.span, index.span],
+        };
+        let read = self.temp(item, read, span);
+        self.check_raised(span)?;
+        Ok(Some(read))
     }
 
     /// The field a tuple index names: a literal, as inference requires,
@@ -363,4 +410,42 @@ impl FnBuilder<'_, '_> {
         }
         Ok(())
     }
+}
+
+/// The element type of a list of lists of numbers or bools, which own
+/// no reference: what [`Rvalue::Index2`] reads.
+fn grid_item(ty: &Type) -> Option<Ty> {
+    let Type::List(row) = ty else {
+        return None;
+    };
+    let Type::List(item) = &**row else {
+        return None;
+    };
+    match **item {
+        Type::Int => Some(Ty::Int),
+        Type::Float => Some(Ty::Float),
+        Type::Bool => Some(Ty::Bool),
+        _ => None,
+    }
+}
+
+/// `index` as a name or int literal and a constant added to it: `j`,
+/// `3`, `j + 1`, `j - 1`. `None` for any other expression.
+fn name_plus(index: &Expr) -> Option<(&Expr, i64)> {
+    let simple = |e: &Expr| matches!(e.kind, ExprKind::Name(_) | ExprKind::Int(_));
+    if simple(index) {
+        return Some((index, 0));
+    }
+    let ExprKind::Binary { op, left, right } = &index.kind else {
+        return None;
+    };
+    let ExprKind::Int(k) = right.kind else {
+        return None;
+    };
+    let plus = match op {
+        BinOp::Add => k,
+        BinOp::Sub => k.checked_neg()?,
+        _ => return None,
+    };
+    matches!(left.kind, ExprKind::Name(_)).then_some((&**left, plus))
 }
