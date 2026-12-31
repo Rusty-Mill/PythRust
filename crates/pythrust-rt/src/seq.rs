@@ -96,6 +96,9 @@ pub(crate) enum Kind {
     Dyn,
 }
 
+// Inlined across the runtime's modules even where it is built as more
+// than one unit, as a program with Rust bindings builds it (D358).
+#[inline]
 pub(crate) fn kind(desc: &[u8]) -> Kind {
     match desc.first() {
         Some(b'f') => Kind::Float,
