@@ -1287,6 +1287,48 @@ fn a_zip_or_enumerate_loop_holds_the_lists_it_steps() {
     }
 }
 
+/// A statement that unpacks `partition`'s result at once binds the
+/// three pieces and builds no tuple (D367); any other use of the call,
+/// and an unpacking of a tuple built earlier, builds it.
+#[test]
+fn an_unpacked_partition_builds_no_tuple() {
+    let tuples = |body: &str| {
+        let src = format!(
+            "def cut(line: str, right: bool) -> str:\n{body}    return a + b + c\nprint(cut('k=v', False))\n"
+        );
+        let module = lowered(&src);
+        let insts = func(&module, "cut").blocks.iter().flat_map(|b| &b.insts);
+        insts
+            .filter(|i| {
+                matches!(
+                    i,
+                    Inst::Assign {
+                        value: Rvalue::NewSeq(_),
+                        ..
+                    }
+                )
+            })
+            .count()
+    };
+    for (body, want) in [
+        ("    a, b, c = line.partition('=')\n", 0),
+        ("    a, b, c = line.rpartition('=')\n", 0),
+        ("    t = line.partition('=')\n    a, b, c = t\n", 1),
+        (
+            "    t = line.partition('=')\n    u = line.partition('-')\n    a, b, c = t\n",
+            2,
+        ),
+        // The tuple is one of two a branch joins: both are built.
+        (
+            "    a, b, c = line.rpartition('=') if right else line.partition('=')\n",
+            2,
+        ),
+        ("    a, b, c = (line.partition('=')[0], 'x', 'y')\n", 1),
+    ] {
+        assert_eq!(tuples(body), want, "{body}");
+    }
+}
+
 #[test]
 fn analysis_never_holds() {
     let module =

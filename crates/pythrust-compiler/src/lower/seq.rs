@@ -286,7 +286,11 @@ impl FnBuilder<'_, '_> {
         }
         self.bind_display(&pieces, span)?;
         let ty = self.ty_at(span)?;
-        Ok(self.temp(ty, Rvalue::NewSeq(pieces), span))
+        let tuple = self.temp(ty, Rvalue::NewSeq(pieces), span);
+        if let Operand::Local(dest) = tuple {
+            self.parted = Some((dest, self.cur));
+        }
+        Ok(tuple)
     }
 
     /// `list[index] = v`, the list and index evaluated now.
@@ -356,7 +360,9 @@ impl FnBuilder<'_, '_> {
     fn unpack(&mut self, targets: &[Target], s: Operand, span: Span) -> Result<()> {
         let ty = self.ty(s);
         let mut items = Vec::new();
-        if let Ty::Dict(_) | Ty::Set(_) = ty {
+        if let Some(pieces) = self.take_pieces(s, targets.len()) {
+            items = pieces;
+        } else if let Ty::Dict(_) | Ty::Set(_) = ty {
             self.check_unpack_len(s, targets.len(), span)?;
             for k in 0..targets.len() {
                 let i = Operand::Int(i64::try_from(k).unwrap_or(i64::MAX));
@@ -385,6 +391,34 @@ impl FnBuilder<'_, '_> {
             .iter()
             .zip(items)
             .try_for_each(|(target, v)| self.bind(target, v))
+    }
+
+    /// The pieces of `s.partition(sep)` when `s` is the tuple just built
+    /// of them and `want` is their count, with that tuple unbuilt: a
+    /// statement that unpacks the call at once binds the pieces and
+    /// never makes the tuple (D367). Only the last instruction of the
+    /// current block is looked at, so nothing can have read the tuple.
+    fn take_pieces(&mut self, s: Operand, want: usize) -> Option<Vec<Operand>> {
+        let (tuple, block) = self.parted.take()?;
+        if block != self.cur {
+            return None;
+        }
+        let insts = &mut self.blocks[self.cur.0].insts;
+        let built = matches!(
+            insts.last(),
+            Some(Inst::Assign { dest, value: Rvalue::NewSeq(pieces), .. })
+                if Operand::Local(*dest) == s && *dest == tuple && pieces.len() == want
+        );
+        if !built {
+            return None;
+        }
+        match insts.pop() {
+            Some(Inst::Assign {
+                value: Rvalue::NewSeq(pieces),
+                ..
+            }) => Some(pieces),
+            _ => None,
+        }
     }
 
     /// Raises Python's `ValueError` unless list, string or range `s` has
