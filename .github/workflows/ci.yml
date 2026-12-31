@@ -67,6 +67,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           cargo clippy --locked -p pythrust-compiler --no-default-features --all-targets --target-dir target/no-ui -- -D warnings
+          cargo build --locked -p pythrust-rt --target-dir target/no-ui
           cargo test --locked -p pythrust-compiler --no-default-features --target-dir target/no-ui --bins --lib --test cli --test interop
       - name: Benchmark harness logic (no performance gate)
         if: runner.os == 'Linux'
