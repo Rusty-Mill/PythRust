@@ -67,7 +67,7 @@
 //!   CI's gate cannot pass without calibrating.
 
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1601,15 +1601,93 @@ const MAX_NATIVE_BYTES: u64 = 3 << 19;
 /// AArch64 and macOS (Nano, 2026-11-02). It still catches 5 MB.
 const MAX_TASKS_NATIVE_BYTES: u64 = 2 << 20;
 
-/// Fails a native binary larger than its bound: [`MAX_TASKS_NATIVE_BYTES`]
-/// when the program uses tasks, else [`MAX_NATIVE_BYTES`].
-fn oversized(exe: &Path, tasks: bool) -> Res<Option<String>> {
-    let max = match tasks {
-        true => MAX_TASKS_NATIVE_BYTES,
-        false => MAX_NATIVE_BYTES,
+/// A native binary's size and the bound it is held to:
+/// [`MAX_TASKS_NATIVE_BYTES`] when the program uses tasks, else
+/// [`MAX_NATIVE_BYTES`].
+struct Sized {
+    name: String,
+    bytes: u64,
+    max: u64,
+}
+
+impl Sized {
+    fn of(exe: &Path, name: &str, tasks: bool) -> Res<Sized> {
+        let max = match tasks {
+            true => MAX_TASKS_NATIVE_BYTES,
+            false => MAX_NATIVE_BYTES,
+        };
+        let bytes = fs::metadata(exe).map_err(|e| e.to_string())?.len();
+        Ok(Sized {
+            name: name.to_string(),
+            bytes,
+            max,
+        })
+    }
+
+    /// The failure of a binary larger than its bound.
+    fn oversized(&self) -> Option<String> {
+        let Sized { name, bytes, max } = self;
+        (bytes > max).then(|| format!("{name}: {bytes} bytes exceeds {max}"))
+    }
+}
+
+/// How many binaries [`largest`] names.
+const LARGEST: usize = 5;
+
+/// The [`LARGEST`] binaries nearest their bounds, nearest first, each
+/// with the room it has left: what a lane prints whether it passes or
+/// not, so a program drifting toward its bound is seen on every lane
+/// before one of them fails (D347).
+fn largest(sizes: &[Sized]) -> String {
+    let mut by_room: Vec<&Sized> = sizes.iter().collect();
+    by_room.sort_by_key(|s| (s.max.saturating_sub(s.bytes), &s.name));
+    let lines = by_room.iter().take(LARGEST).map(|s| {
+        let room = s.max.saturating_sub(s.bytes);
+        format!(
+            "  {}: {} of {} bytes, {room} to spare\n",
+            s.name, s.bytes, s.max
+        )
+    });
+    format!(
+        "native sizes nearest their bounds:\n{}",
+        lines.collect::<String>()
+    )
+}
+
+#[test]
+fn the_largest_binaries_are_named_nearest_their_bound_first() {
+    let sized = |name: &str, bytes, max| Sized {
+        name: name.to_string(),
+        bytes,
+        max,
     };
-    let size = fs::metadata(exe).map_err(|e| e.to_string())?.len();
-    Ok((size > max).then(|| format!("{}: {size} bytes exceeds {max}", exe.display())))
+    let mut sizes = vec![
+        sized("small", 10, 100),
+        sized("tasks", 150, 200),
+        sized("near", 95, 100),
+        sized("over", 101, 100),
+    ];
+    let text = largest(&sizes);
+    let order: Vec<&str> = text
+        .lines()
+        .skip(1)
+        .filter_map(|l| l.trim().split(':').next())
+        .collect();
+    assert_eq!(order, ["over", "near", "tasks", "small"], "{text}");
+    assert!(text.contains("near: 95 of 100 bytes, 5 to spare"), "{text}");
+    assert!(
+        text.contains("over: 101 of 100 bytes, 0 to spare"),
+        "{text}"
+    );
+    assert_eq!(
+        sizes[3].oversized().as_deref(),
+        Some("over: 101 bytes exceeds 100")
+    );
+    assert_eq!(sizes[2].oversized(), None);
+    // No more than `LARGEST` are named.
+    sizes.extend((0..LARGEST as u64).map(|k| sized("more", k, 100)));
+    assert_eq!(largest(&sizes).lines().count(), 1 + LARGEST);
+    assert_eq!(largest(&[]).lines().count(), 1);
 }
 
 /// `pythrust build` links in a private directory beside the executable
@@ -1660,6 +1738,7 @@ fn corpus_matches_native() -> Res<()> {
     let dir = scratch("native")?;
     let mut failures = Vec::new();
     let mut built = Vec::new();
+    let mut sizes = Vec::new();
     for case in load_corpus(&corpus_dir()?)? {
         if case.expect.check_error.is_some() {
             continue;
@@ -1682,7 +1761,9 @@ fn corpus_matches_native() -> Res<()> {
             ));
         }
         if !tsan_requested() {
-            failures.extend(oversized(&exe, uses_tasks(&case)?)?);
+            let size = Sized::of(&exe, &name, uses_tasks(&case)?)?;
+            failures.extend(size.oversized());
+            sizes.push(size);
         }
         let case = match native_golden(case)? {
             Ok(c) => c,
@@ -1712,6 +1793,11 @@ fn corpus_matches_native() -> Res<()> {
         if !built.iter().any(|b| b == name) {
             failures.push(format!("{name}: must build natively"));
         }
+    }
+    // Written past the test harness's capture, which hides a passing
+    // test's prints: every lane's log shows it.
+    if !sizes.is_empty() {
+        let _ = std::io::stderr().write_all(largest(&sizes).as_bytes());
     }
     report(failures);
     dir.pass();
