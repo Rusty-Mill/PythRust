@@ -296,7 +296,11 @@ impl<'a> FnBuilder<'_, 'a> {
     /// ends, unreachable, and the other branches carry on. Stuck there,
     /// the statement may still return another way.
     fn on_branch(&mut self, e: &Expr, branch: bool) -> Result<Option<Operand>> {
-        match self.expr(e) {
+        let lowered = match branch {
+            true => self.testing(|b| b.expr(e)),
+            false => self.expr(e),
+        };
+        match lowered {
             Err(_) if self.diverged && branch => {
                 self.diverged = false;
                 self.terminate(Term::Unreachable);
@@ -309,6 +313,20 @@ impl<'a> FnBuilder<'_, 'a> {
             }
             r => r.map(Some),
         }
+    }
+
+    /// Lowers what runs on one side of a branch inside an expression (a
+    /// conditional's arm, `and`'s or `or`'s right operand, a chained
+    /// comparison's later links) with no name taken as bound for the
+    /// statement's sake (D355): it tests a name's flag as it did before
+    /// statements kept their names bound. An operand free of tests is
+    /// one the backend runs without its branch, and which of them it
+    /// does that for is not that rule's to widen.
+    fn testing<R>(&mut self, lower: impl FnOnce(&mut Self) -> R) -> R {
+        let bound = std::mem::take(&mut self.stmt_bound);
+        let lowered = lower(self);
+        self.stmt_bound = bound;
+        lowered
     }
 
     /// `a < b < c`: each operand evaluated once, stopping at the first
@@ -526,30 +544,25 @@ impl<'a> FnBuilder<'_, 'a> {
             orelse: other,
         });
         let (mut stuck, mut stuck_both, mut diverged) = (None, false, 0);
-        // The arms test a name's flag as they did before the statement
-        // kept its names bound: an arm free of tests is one the backend
-        // runs without its branch, and which conditionals it does that
-        // for is not this rule's to widen.
-        let bound = std::mem::take(&mut self.stmt_bound);
         let mut arms = [(then, body), (other, orelse)].into_iter();
-        let lowered = arms.try_for_each(|(block, e)| {
-            self.switch_to(block);
-            match self.if_branch(e, &mut dest, span) {
-                Err(err) if self.stuck => {
-                    stuck_both = stuck.is_some();
-                    (self.stuck, stuck) = (false, Some(err));
+        self.testing(|b| {
+            arms.try_for_each(|(block, e)| {
+                b.switch_to(block);
+                match b.if_branch(e, &mut dest, span) {
+                    Err(err) if b.stuck => {
+                        stuck_both = stuck.is_some();
+                        (b.stuck, stuck) = (false, Some(err));
+                    }
+                    Err(_) if b.diverged => {
+                        (b.diverged, diverged) = (false, diverged + 1);
+                        b.terminate(Term::Unreachable);
+                    }
+                    r => r?,
                 }
-                Err(_) if self.diverged => {
-                    (self.diverged, diverged) = (false, diverged + 1);
-                    self.terminate(Term::Unreachable);
-                }
-                r => r?,
-            }
-            self.terminate(Term::Goto(end));
-            Ok(())
-        });
-        self.stmt_bound = bound;
-        lowered?;
+                b.terminate(Term::Goto(end));
+                Ok(())
+            })
+        })?;
         if let Some(err) = stuck {
             // The other branch may still complete the statement.
             self.may_return |= !stuck_both && diverged == 0;

@@ -823,10 +823,13 @@ struct FnBuilder<'c, 'a> {
     /// Locals assigned earlier in the current block.
     block_bound: HashSet<LocalId>,
     /// Locals that were bound where the simple statement being lowered
-    /// began. Every block that statement makes is reached only through
-    /// the block it began in, and nothing in it unbinds a name but
-    /// `del`, which takes its name out: so they are bound all through
-    /// it, and in the block it ends in ([`FnBuilder::stmt`]).
+    /// began (D355). Every block that statement makes is reached only
+    /// through the block it began in, and the one place it unbinds a
+    /// name (a handler's, on the way out to an outer handler) is
+    /// followed by no block of its own: so they are bound all through
+    /// it, and in the block it ends in ([`FnBuilder::stmt`]). Operands
+    /// that run on one side of a branch are lowered without it
+    /// (`testing`, in `expr`).
     stmt_bound: HashSet<LocalId>,
     /// The targets of the `for` loops whose bodies are being lowered,
     /// where no statement of the body unbinds one: each is assigned

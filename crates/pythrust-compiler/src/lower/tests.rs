@@ -284,6 +284,18 @@ fn a_name_bound_where_a_statement_begins_is_bound_all_through_it() {
     // A conditional expression's arms test as they did: one read each.
     let arms = "    for u in range(n):\n        a = u % 7\n        b = a if a > 3 else 7 - a\n        print(a + b)\n";
     assert_eq!(unbound_tests(&f(arms)), 2);
+    // So do `and`'s and `or`'s right operand and a chained comparison's
+    // later links, which also run on one side of a branch.
+    for (line, tests) in [
+        ("b = a and a + 1", 1),
+        ("b = a or a + 1", 1),
+        ("b = 0 < u < a", 1),
+    ] {
+        let src = format!(
+            "    for u in range(n):\n        a = u % 7\n        {line}\n        print(a, b)\n"
+        );
+        assert_eq!(unbound_tests(&f(&src)), tests, "{line}");
+    }
     // A compound statement's blocks are not one statement's: the read
     // in the branch is tested.
     let branch =
@@ -293,6 +305,11 @@ fn a_name_bound_where_a_statement_begins_is_bound_all_through_it() {
     // the body: its read is tested, the body's are not.
     let handler = "    try:\n        v = d[n]\n        d[n] = d.get(n, 0) + v\n    except KeyError:\n        print(v)\n";
     assert_eq!(unbound_tests(&f(handler)), 1);
+    // A handler's name, read before and after a call that may raise
+    // out to an outer handler, which unbinds it on that way out only.
+    // It is tested where it is first read, and not after the call.
+    let named = "def g(k: int) -> int:\n    if k > 1:\n        raise ValueError('g')\n    return k\ndef f(d: dict[int, int], n: int) -> None:\n    try:\n        try:\n            print(d[n + 5])\n        except KeyError as e:\n            print(str(e) + str(g(n)) + str(e))\n            print(e)\n    except ValueError:\n        print('outer')\nf({1: 2}, 1)\n";
+    assert_eq!(unbound_tests(named), 1);
 }
 
 #[test]
