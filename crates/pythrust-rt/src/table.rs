@@ -8,7 +8,7 @@
 //! them (inference allows no other), so hashing never meets a float, a
 //! list or a table. Removing an entry (`d.pop`, `del d[k]`, D70) shifts
 //! the later ones down and rebuilds the index. Where the keys are not
-//! ints or bools the index keeps their hashes ([`Index::Hashed`], DNNN).
+//! ints or bools the index keeps their hashes ([`Index::Hashed`], D357).
 
 #![allow(unsafe_code)] // Slots are pointers; the C ABI below.
 
@@ -58,15 +58,20 @@ const NARROW: usize = if cfg!(test) { 512 } else { 1 << 31 };
 
 /// The most slots an index that keeps hashes has while it stays half
 /// free. A larger one fills to three quarters: its eight-byte slots
-/// then take about the memory four-byte ones would, which is new memory
-/// from the system at each growth and most of what building a large
-/// table costs, and a walk passes a slot of another key by its hash
-/// with no key read. A small index is memory already at hand, and
+/// then take between the memory four-byte ones would and twice it, by
+/// how full it is (twice it up to this size, 65,536 bytes more a table
+/// at most). That is new memory from the system at each growth and
+/// most of what building a large table costs, and a walk passes a slot
+/// of another key by its hash with no key read. A native corpus
+/// program crosses the real value (`large_keyed_tables`, D357), since
+/// tests take it small. A small index is memory already at hand, and
 /// there the shorter walks of a half-free one are worth more.
 const ROOMY: usize = if cfg!(test) { 64 } else { 1 << 14 };
 
 // The cast in `Index::set` keeps an entry number only under this.
 const _: () = assert!(NARROW / 2 < u32::MAX as usize);
+// And an index that keeps hashes, three quarters full, under it too.
+const _: () = assert!(NARROW / 4 * 3 < u32::MAX as usize);
 
 impl Default for Index {
     fn default() -> Index {
@@ -445,7 +450,9 @@ fn hash_slots(slots: &[u64]) -> usize {
 }
 
 /// How the keys of a table are hashed and compared, decided once for a
-/// search from the key's type.
+/// search from the key's type. Only [`Keyed::Plain`] has a hash that is
+/// the raw value, and it stays out of [`Index::Hashed`], whose walk is
+/// by half a hash: any kind kept there must mix its hash.
 #[derive(Clone, Copy)]
 enum Keyed {
     /// An int or bool: its own hash, as in CPython ([`Probe`] spreads
