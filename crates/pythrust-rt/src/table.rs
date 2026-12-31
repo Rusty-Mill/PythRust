@@ -16,8 +16,10 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use crate::seq::{self, kind, new_seq, slot, Kind, PtSeq};
 
 /// The open-addressing index of a dict or set: entry numbers by hash,
-/// probed as [`Probe`] walks, at most half full. [`EMPTY`] marks a free
-/// slot. A slot is four bytes while every entry number fits in them
+/// probed as [`Probe`] walks, at most half full. A slot holds its entry
+/// number plus one and a free slot zero, read as [`EMPTY`]: a new index
+/// is zeroed memory as the allocator hands it over, with no pass to
+/// fill it. A slot is four bytes while every entry number fits in them
 /// ([`NARROW`]) and eight past that: the index is the memory a search
 /// touches at random, so its size is most of what a large table costs
 /// to build and to search (D340).
@@ -30,8 +32,8 @@ pub enum Index {
 const EMPTY: usize = usize::MAX;
 
 /// The most slots an index of four-byte slots has. It is at most half
-/// full, so its entry numbers stay under `u32::MAX`, which marks a free
-/// slot there. Tests take it small, to reach the wide form.
+/// full, so its entry numbers stay under `u32::MAX` and each plus one
+/// fits a slot. Tests take it small, to reach the wide form.
 const NARROW: usize = if cfg!(test) { 512 } else { 1 << 31 };
 
 // The cast in `Index::set` keeps an entry number only under this.
@@ -44,12 +46,12 @@ impl Default for Index {
 }
 
 impl Index {
-    /// An index of `slots` free slots.
+    /// An index of `slots` free slots: zeroes.
     fn free(slots: usize) -> Index {
         if slots <= NARROW {
-            return Index::Narrow(vec![u32::MAX; slots]);
+            return Index::Narrow(vec![0; slots]);
         }
-        Index::Wide(vec![EMPTY; slots])
+        Index::Wide(vec![0; slots])
     }
 
     fn len(&self) -> usize {
@@ -62,27 +64,25 @@ impl Index {
     /// The entry number in slot `at`, [`EMPTY`] for a free slot.
     fn entry(&self, at: usize) -> Option<usize> {
         match self {
-            Index::Narrow(slots) => slots.get(at).map(|e| match *e {
-                u32::MAX => EMPTY,
-                e => e as usize,
-            }),
-            Index::Wide(slots) => slots.get(at).copied(),
+            Index::Narrow(slots) => slots.get(at).map(|e| (*e as usize).wrapping_sub(1)),
+            Index::Wide(slots) => slots.get(at).map(|e| e.wrapping_sub(1)),
         }
     }
 
-    /// Puts `entry` in slot `at`. A narrow index holds only entry
-    /// numbers under `u32::MAX` ([`NARROW`]), so the cast keeps it.
+    /// Puts `entry` in slot `at`, as itself plus one. A narrow index
+    /// holds only entry numbers under `u32::MAX` ([`NARROW`]), so the
+    /// cast keeps it and the sum does not wrap.
     fn set(&mut self, at: usize, entry: usize) {
         match self {
             Index::Narrow(slots) => {
                 debug_assert!(entry < u32::MAX as usize);
                 if let Some(slot) = slots.get_mut(at) {
-                    *slot = entry as u32;
+                    *slot = (entry as u32).wrapping_add(1);
                 }
             }
             Index::Wide(slots) => {
                 if let Some(slot) = slots.get_mut(at) {
-                    *slot = entry;
+                    *slot = entry.wrapping_add(1);
                 }
             }
         }
