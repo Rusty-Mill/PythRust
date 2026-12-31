@@ -36,7 +36,7 @@ use pythrust_compiler::{
 use sources::Sources;
 
 const USAGE: &str =
-    "usage: pythrust <check|build> <file> | pythrust run <file> [arg ...] | pythrust lock [--ui] [--check] | pythrust workbench [--design] [file.pyr|file.md]";
+    "usage: pythrust check <file> | pythrust build [--symbols] <file> | pythrust run <file> [arg ...] | pythrust lock [--ui] [--check] | pythrust workbench [--design] [file.pyr|file.md]";
 
 /// The runtime library every native program links against. Found next
 /// to this executable, where `cargo build` puts it, unless overridden.
@@ -85,16 +85,31 @@ const NATIVE_LIBS: &[&str] = &[
 /// info, as Cargo's release profile does (`strip = "debuginfo"`). Without
 /// them a binary carries the standard library's debug info and its unused
 /// code: 5.5 to 6.3 MB instead of 0.44 to 0.52 MB on x86-64 Linux.
-/// Symbols stay for backtraces. On macOS, ld64's `-S` is the analogue of
-/// `--strip-debug`: it leaves out the debug map. MSVC writes debug info
-/// only with `/DEBUG`, so there it only needs unreferenced code dropped
-/// (`/OPT:REF`) and identical code folded (`/OPT:ICF`).
+/// On macOS, ld64's `-S` is the analogue of `--strip-debug`: it leaves
+/// out the debug map. MSVC writes debug info only with `/DEBUG`, so
+/// there it only needs unreferenced code dropped (`/OPT:REF`) and
+/// identical code folded (`/OPT:ICF`).
 #[cfg(target_os = "macos")]
 const LINK_FLAGS: &[&str] = &["-Wl,-dead_strip", "-Wl,-S"];
 #[cfg(all(unix, not(target_os = "macos")))]
-const LINK_FLAGS: &[&str] = &["-Wl,--gc-sections", "-Wl,--strip-debug"];
+const LINK_FLAGS: &[&str] = &["-Wl,--gc-sections"];
 #[cfg(windows)]
 const LINK_FLAGS: &[&str] = &["/NOLOGO", "/SUBSYSTEM:CONSOLE", "/OPT:REF", "/OPT:ICF"];
+
+/// What the linker strips on Linux (D350). The symbol table is about a
+/// third of a binary and nothing a program prints comes from it: an
+/// uncaught error's text is compiled in. It goes by default, as a
+/// Windows binary has none; `build --symbols` keeps it, for the names in
+/// a runtime panic's backtrace and in a debugger's or valgrind's report.
+/// Debug info goes either way. Elsewhere the flag changes nothing:
+/// Windows has no symbols to keep and macOS keeps them (D272).
+fn strip_flags(symbols: bool) -> &'static [&'static str] {
+    match (cfg!(all(unix, not(target_os = "macos"))), symbols) {
+        (false, _) => &[],
+        (true, true) => &["-Wl,--strip-debug"],
+        (true, false) => &["-Wl,--strip-all"],
+    }
+}
 
 /// A subcommand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +143,8 @@ struct Invocation<'a> {
     path: &'a str,
     /// The program's arguments, after the file: `run` only.
     rest: &'a [String],
+    /// `build --symbols`: the executable keeps its symbol table.
+    symbols: bool,
 }
 
 /// A 1-based source position. `col` counts chars, not bytes.
@@ -213,7 +230,7 @@ fn main() -> ExitCode {
     }
     match inv.command {
         Command::Check => ExitCode::SUCCESS,
-        Command::Build => build(&sources, &module, &types, &project),
+        Command::Build => build(&sources, &module, &types, &project, inv.symbols),
         Command::Run
             if !module.stubs.is_empty() && (project.ui.is_none() || !project.crates.is_empty()) =>
         {
@@ -308,6 +325,9 @@ fn lock_args(more: &[String]) -> Result<Request<'_>, String> {
     Ok(Request::Lock { check, ui })
 }
 
+/// `build`'s option that keeps the executable's symbol table.
+const SYMBOLS: &str = "--symbols";
+
 /// Parses `lock [--check]`, `<check|build> <file>` or `run <file> [arg ...]`: the
 /// command, the file, and the program's arguments after it, as `python`
 /// takes them.
@@ -322,9 +342,18 @@ fn parse_args(args: &[String]) -> Result<Request<'_>, String> {
         "build" => Command::Build,
         other => return Err(format!("unknown command `{other}`")),
     };
+    let (symbols, more) = match more {
+        [flag, more @ ..] if command == Command::Build && flag == SYMBOLS => (true, more),
+        _ => (false, more),
+    };
     let [path, rest @ ..] = more else {
         return Err("expected a file".to_string());
     };
+    if path == SYMBOLS {
+        return Err(format!(
+            "`{SYMBOLS}` goes once, after `build` and before its file"
+        ));
+    }
     if path.starts_with("--rust") {
         return Err(
             "`--rust` is gone: name Rust bindings in the `[rust]` table of pythrust.toml"
@@ -338,6 +367,7 @@ fn parse_args(args: &[String]) -> Result<Request<'_>, String> {
         command,
         path: path.as_str(),
         rest,
+        symbols,
     }))
 }
 
@@ -393,8 +423,9 @@ fn build(
     module: &Module,
     types: &Types,
     project: &project::Project,
+    symbols: bool,
 ) -> ExitCode {
-    match native(sources, module, types, project) {
+    match native(sources, module, types, project, symbols) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprint!("{message}");
@@ -421,6 +452,7 @@ fn native(
     module: &Module,
     types: &Types,
     project: &project::Project,
+    symbols: bool,
 ) -> Result<(), String> {
     let out = absolute(&output_path(sources.path())?)?;
     let render = |diag: &Diagnostic| sources.render(diag);
@@ -441,7 +473,7 @@ fn native(
             project.ui.is_some(),
         )?,
     };
-    link(&out, &object, &runtime)
+    link(&out, &object, &runtime, symbols)
 }
 
 /// The bindings `module` calls, with absolute directories.
@@ -489,9 +521,9 @@ fn plain_runtime() -> Result<Runtime, String> {
 /// Links `object` with `runtime` into the executable `out`. Every path
 /// handed to the linker is absolute, so none can read as an option
 /// (`-work/...`) or a response file (`@scope/...`).
-fn link(out: &Path, object: &[u8], runtime: &Runtime) -> Result<(), String> {
+fn link(out: &Path, object: &[u8], runtime: &Runtime, symbols: bool) -> Result<(), String> {
     let dir = private_dir(output_dir(out))?;
-    let linked = link_in(&dir, object, runtime, out);
+    let linked = link_in(&dir, object, runtime, out, symbols);
     let removed = std::fs::remove_dir_all(&dir)
         .map_err(|e| format!("pythrust: cannot remove {}: {e}\n", dir.display()));
     linked.and(removed)
@@ -544,7 +576,13 @@ fn same_file(a: &Path, b: &Path) -> Result<bool, String> {
 
 /// Links inside `dir`, then publishes into `out` on the same filesystem.
 /// A failed link or rename must leave the previous executable untouched.
-fn link_in(dir: &Path, object: &[u8], runtime: &Runtime, out: &Path) -> Result<(), String> {
+fn link_in(
+    dir: &Path,
+    object: &[u8],
+    runtime: &Runtime,
+    out: &Path,
+    symbols: bool,
+) -> Result<(), String> {
     let obj = dir.join(OBJECT);
     std::fs::OpenOptions::new()
         .write(true)
@@ -563,6 +601,7 @@ fn link_in(dir: &Path, object: &[u8], runtime: &Runtime, out: &Path) -> Result<(
         .arg(&runtime.lib)
         .args(&runtime.native)
         .args(LINK_FLAGS)
+        .args(strip_flags(symbols))
         .args(output_args(&staged))
         .output()
         .map_err(|e| format!("pythrust: cannot run {}: {e}\n", linker_name(&linker)))?;
@@ -770,7 +809,59 @@ mod tests {
             command,
             path,
             rest,
+            symbols: false,
         })
+    }
+
+    #[test]
+    fn parse_args_takes_symbols_once_before_builds_file() {
+        let none: &[String] = &[];
+        let kept = Request::Program(Invocation {
+            command: Command::Build,
+            path: "c.pyr",
+            rest: none,
+            symbols: true,
+        });
+        assert_eq!(
+            parse_args(&args(&["build", "--symbols", "c.pyr"])),
+            Ok(kept)
+        );
+        assert_eq!(
+            parse_args(&args(&["build", "--symbols"])),
+            Err("expected a file".to_string())
+        );
+        for bad in [
+            &["build", "--symbols", "--symbols", "c.pyr"][..],
+            &["check", "--symbols", "c.pyr"],
+            &["run", "--symbols", "c.pyr"],
+        ] {
+            assert_eq!(
+                parse_args(&args(bad)),
+                Err("`--symbols` goes once, after `build` and before its file".to_string()),
+                "{bad:?}"
+            );
+        }
+        // After the file it is one file too many, as any word is, and a
+        // program's own argument under `run`.
+        assert!(parse_args(&args(&["build", "c.pyr", "--symbols"])).is_err());
+        let rest = args(&["--symbols"]);
+        assert_eq!(
+            parse_args(&args(&["run", "c.pyr", "--symbols"])),
+            Ok(invocation(Command::Run, "c.pyr", &rest))
+        );
+    }
+
+    #[test]
+    fn only_a_linux_build_strips_its_symbols() {
+        let linux = cfg!(all(unix, not(target_os = "macos")));
+        let (stripped, kept) = (strip_flags(false), strip_flags(true));
+        match linux {
+            true => {
+                assert_eq!(stripped, ["-Wl,--strip-all"]);
+                assert_eq!(kept, ["-Wl,--strip-debug"]);
+            }
+            false => assert!(stripped.is_empty() && kept.is_empty()),
+        }
     }
 
     /// CI checks the compiler on exactly its declared `rust-version`.

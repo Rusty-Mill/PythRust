@@ -8,7 +8,7 @@ Not built: Python imports in native `build` and their manifest and lock (M6e, [d
 
 CI targets x86-64 and AArch64 on Linux and Windows (MSVC); macOS is not a target. See the [roadmap](docs/roadmap.md) for what is left, [native.md](docs/native.md#known-gaps) for backend gaps, and the [canonical list](docs/grammar.md#deviations-from-python) of CPython differences.
 
-`pythrust check file.pyr` checks without executing; `pythrust run file.pyr` interprets; `pythrust build file.pyr` emits a native executable. Ordinary native builds need the runtime archive beside the compiler or at `PYTHRUST_RT`; Rust-binding builds instead compile extracted embedded runtime source ([runtime setup](docs/native.md#runtime-resolution)). Exceptions use per-thread pending state and explicit branches, rather than a second return value.
+`pythrust check file.pyr` checks without executing; `pythrust run file.pyr` interprets; `pythrust build file.pyr` emits a native executable (`build --symbols` keeps its symbol table on Linux). Ordinary native builds need the runtime archive beside the compiler or at `PYTHRUST_RT`; Rust-binding builds instead compile extracted embedded runtime source ([runtime setup](docs/native.md#runtime-resolution)). Exceptions use per-thread pending state and explicit branches, rather than a second return value.
 
 ## Native desktop UI
 
