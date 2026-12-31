@@ -1417,7 +1417,13 @@ pub unsafe extern "C" fn pt_str_part(
     tail_len: usize,
 ) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
-    let (s, sep) = unsafe { (borrow(s).text(), borrow(sep).text()) };
+    let (whole, by) = unsafe { (borrow(s), borrow(sep)) };
+    if right == 0 && whole.is_ascii() && short_needle(by) {
+        if let Some(made) = ascii_part(whole, by.bytes(), piece) {
+            return made;
+        }
+    }
+    let (s, sep) = (whole.text(), by.text());
     let Some(parts) = text::partition(s, sep, right != 0) else {
         // SAFETY: guaranteed by the caller.
         let site = unsafe { crate::os::site(head, head_len, tail, tail_len) };
@@ -1426,6 +1432,24 @@ pub unsafe extern "C" fn pt_str_part(
     };
     let part = parts.get(usize::from(piece)).copied().unwrap_or_default();
     copied_ptr(part)
+}
+
+/// Piece `piece` of ASCII `whole` split at its first `sep`, a short
+/// needle, when the piece is short enough to sit inline; `None` leaves
+/// it to the general reading. Found by bytes and copied as bytes: the
+/// three pieces are asked for one at a time, and each asking otherwise
+/// checks both strings whole and counts the piece's characters. A `sep`
+/// that is found in ASCII text is ASCII, so every piece is.
+fn ascii_part(whole: &PtStr, sep: &[u8], piece: u8) -> Option<*mut PtStr> {
+    let bytes = whole.bytes();
+    let part = match (text::find_from(bytes, sep, 0), piece) {
+        (Some(at), 0) => bytes.get(..at)?,
+        (Some(_), 1) => sep,
+        (Some(at), 2) => bytes.get(at + sep.len()..)?,
+        (None, 0) => bytes,
+        (None | Some(_), _) => &[],
+    };
+    short(part.len(), part.len(), &[part])
 }
 
 /// `s.isalpha()` (`kind` 0) or `s.isdigit()` (`kind` 1): 1 or 0.
@@ -2656,6 +2680,59 @@ mod tests {
                 assert_eq!(pt_str_is(p, 0) != 0, text::is_alpha(text), "alpha {text:?}");
                 assert_eq!(pt_str_is(p, 1) != 0, text::is_digit(text), "digit {text:?}");
                 pt_str_dec(p);
+            }
+        }
+    }
+
+    /// Each piece `partition` gives of ASCII text, split by bytes, is the
+    /// piece the general reading gives: separators found, absent, at
+    /// either end and repeated, texts short and long, pieces too long to
+    /// sit inline, and the texts left to the general reading (D366).
+    #[test]
+    fn ascii_text_is_partitioned_as_the_general_reading_partitions_it() {
+        let long = "k".repeat(30) + "=" + &"v".repeat(40);
+        // Pieces of exactly the longest inline text and one byte more.
+        let edge = "k".repeat(INLINE) + "=" + &"v".repeat(INLINE + 1);
+        let texts = [
+            "",
+            "a",
+            "=",
+            "a=b",
+            "=b",
+            "a=",
+            "a=b=c",
+            "none",
+            "a::b:c",
+            "name=alice",
+            "é=b",
+            "a=é",
+            &long,
+            &edge,
+        ];
+        let null = std::ptr::null();
+        for (text, sep) in texts
+            .iter()
+            .flat_map(|t| ["=", "::", "b=", "é"].map(|by| (*t, by)))
+        {
+            let (whole, by) = (into_ptr(s(text)), into_ptr(s(sep)));
+            for right in [false, true] {
+                let want = text::partition(text, sep, right).unwrap_or_default();
+                for (piece, want) in (0_u8..).zip(want.into_iter().chain([""])) {
+                    // SAFETY: both strings are live; the site is unused.
+                    let got =
+                        unsafe { pt_str_part(whole, by, piece, u8::from(right), null, 0, null, 0) };
+                    // SAFETY: `got` is a new string, released here.
+                    unsafe {
+                        assert_eq!(borrow(got).text(), want, "{text:?} {sep:?} {piece} {right}");
+                        assert_eq!(borrow(got).chars, want.chars().count());
+                        pt_str_dec(got);
+                    }
+                }
+            }
+            // SAFETY: the one reference of each.
+            unsafe {
+                pt_str_dec(whole);
+                pt_str_dec(by);
             }
         }
     }
