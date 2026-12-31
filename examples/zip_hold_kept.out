@@ -1,0 +1,5 @@
+a string long enough to live on the heap 2!8 a string long enough to live on the heap 28
+{'a string long enough to live on the heap 0': 1, 'a string long enough to live on the heap 1': 2, 'a string long enough to live on the heap 2': 3} a string long enough to live on the heap 28
+[(0, ('a string long enough to live on the heap 0', 'a string long enough to live on the heap 0')), (1, ('a string long enough to live on the heap 1', 'a string long enough to live on the heap 1'))] 13
+aaa string long enough to live on the heap 1 01a string long enough to live on the heap 1 01a string long enough to live on the heap 1
+10980000

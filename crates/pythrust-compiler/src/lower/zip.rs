@@ -28,7 +28,8 @@ pub(super) struct Zip {
 /// one steps exactly as often as the loop does.
 enum Source {
     /// A string, list, tuple, view or range, read by index. The count is
-    /// re-read each step but for a range's, fixed when the loop starts.
+    /// re-read each step but for a range's, fixed when the loop starts,
+    /// and a list's the loop holds (D364), which cannot change.
     Seq {
         s: Operand,
         item: Ty,

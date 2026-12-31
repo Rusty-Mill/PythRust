@@ -1,0 +1,109 @@
+# Reviewer's probes for D364: the exits, builtins, temporaries and
+# kept elements of held zip and enumerate loops.
+def long(k: int) -> str:
+    return "a string long enough to live on the heap " + str(k)
+
+
+def fill(n: int) -> list[str]:
+    return [long(k) for k in range(n)]
+
+
+def after(names: list[str], xs: list[int]) -> str:
+    s = "none"
+    for x, s in zip(xs, names):
+        pass
+    while len(names) > 0:
+        names.pop()
+    junk = fill(8)
+    return s + "!" + str(len(junk))
+
+
+def after_enum(names: list[str]) -> str:
+    for k, s in enumerate(names):
+        if k == 2:
+            break
+    names[2] = long(99)
+    names.pop()
+    junk = fill(8)
+    return s + str(len(junk))
+
+
+def kept(names: list[str], xs: list[int]) -> dict[str, int]:
+    d: dict[str, int] = {}
+    for x, s in zip(xs, names):
+        d[s] = x
+    while len(names) > 0:
+        names.pop()
+    junk = fill(8)
+    return d
+
+
+def best(names: list[str], xs: list[int]) -> str:
+    top = ""
+    for x, s in zip(xs, names):
+        if x > 1:
+            top = s
+    names.pop()
+    names.pop()
+    names.pop()
+    junk = fill(8)
+    return top + str(len(junk))
+
+
+def tuples(names: list[str], more: list[str]) -> list[tuple[int, tuple[str, str]]]:
+    out = []
+    for t in enumerate(zip(names, more)):
+        out.append(t)
+    names.pop()
+    more.pop()
+    junk = fill(8)
+    return out
+
+
+def rows(g: list[list[int]], names: list[str]) -> int:
+    row = [0]
+    for s, row in zip(names, g):
+        pass
+    g.pop()
+    g.pop()
+    junk = fill(8)
+    return sum(row) + len(junk)
+
+
+def in_else(names: list[str], xs: list[int]) -> str:
+    out = ""
+    for x, s in zip(xs, names):
+        out += s[0]
+    else:
+        out += s
+    return out
+
+
+def short_first(names: list[str], xs: list[int]) -> str:
+    out = ""
+    for s, x in zip(names, xs):
+        out += s[-1]
+    return out + s
+
+
+def lost(n: int) -> int:
+    total = 0
+    for s, t in zip(fill(n), fill(n + 3)):
+        total += len(s) + len(t)
+    for k, s in enumerate(fill(n)):
+        total += len(s) + k
+        if k == 2:
+            return total
+    return total
+
+
+print(after(fill(3), [1, 2, 3]), after_enum(fill(4)))
+print(kept(fill(3), [1, 2, 3]), best(fill(3), [1, 2, 3]))
+print(tuples(fill(2), fill(3)), rows([[1], [2, 3], [4]], fill(2)))
+print(in_else(fill(3), [1, 2]), short_first(fill(3), [1, 2]), short_first(fill(2), [1, 2, 3]))
+rounds = 0
+total = 0
+while rounds < 20000:
+    total += lost(5)
+    rounds += 1
+print(total)
