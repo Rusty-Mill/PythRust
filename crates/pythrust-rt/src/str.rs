@@ -1417,7 +1417,13 @@ pub unsafe extern "C" fn pt_str_part(
     tail_len: usize,
 ) -> *mut PtStr {
     // SAFETY: guaranteed by the caller.
-    let (s, sep) = unsafe { (borrow(s).text(), borrow(sep).text()) };
+    let (whole, by) = unsafe { (borrow(s), borrow(sep)) };
+    if right == 0 && whole.is_ascii() && short_needle(by) {
+        if let Some(made) = ascii_part(whole, by.bytes(), piece) {
+            return made;
+        }
+    }
+    let (s, sep) = (whole.text(), by.text());
     let Some(parts) = text::partition(s, sep, right != 0) else {
         // SAFETY: guaranteed by the caller.
         let site = unsafe { crate::os::site(head, head_len, tail, tail_len) };
@@ -1426,6 +1432,24 @@ pub unsafe extern "C" fn pt_str_part(
     };
     let part = parts.get(usize::from(piece)).copied().unwrap_or_default();
     copied_ptr(part)
+}
+
+/// Piece `piece` of ASCII `whole` split at its first `sep`, a short
+/// needle, when the piece is short enough to sit inline; `None` leaves
+/// it to the general reading. Found by bytes and copied as bytes: the
+/// three pieces are asked for one at a time, and each asking otherwise
+/// checks both strings whole and counts the piece's characters. A `sep`
+/// that is found in ASCII text is ASCII, so every piece is.
+fn ascii_part(whole: &PtStr, sep: &[u8], piece: u8) -> Option<*mut PtStr> {
+    let bytes = whole.bytes();
+    let part = match (text::find_from(bytes, sep, 0), piece) {
+        (Some(at), 0) => bytes.get(..at)?,
+        (Some(_), 1) => sep,
+        (Some(at), _) => bytes.get(at + sep.len()..)?,
+        (None, 0) => bytes,
+        (None, _) => &[],
+    };
+    short(part.len(), part.len(), &[part])
 }
 
 /// `s.isalpha()` (`kind` 0) or `s.isdigit()` (`kind` 1): 1 or 0.
