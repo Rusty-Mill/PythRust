@@ -1,31 +1,19 @@
 //! The bundled UI calls a statically linked backend. No user-supplied
 //! library can be loaded by the interpreter.
+mod feeds;
+mod mux;
+mod studio;
+
 use super::{raised, rt_err, Exec, Value};
 use crate::{exc::ExcKind, span::Span};
 use pythrust_surface as surface;
-
-#[derive(Copy, Clone, PartialEq, Eq)]
-pub enum Host {
-    Plain,
-    Ui,
-    Workbench,
-}
-
-impl Host {
-    pub(super) fn accepts(self, name: &str) -> bool {
-        (self != Self::Plain && name.starts_with("_pythrust_surface."))
-            || (self == Self::Workbench && name == "_studio.request")
-    }
-}
 
 pub(super) fn call<'m>(name: &str, args: &[Value<'m>], span: Span) -> Exec<'m, Value<'m>> {
     use Value::{Int as I, Str as S};
     let error = |e: std::io::Error| raised(ExcKind::Os, e.to_string(), span);
     match (name, args) {
         ("_studio.request", [S(action), S(value)]) => {
-            return Ok(Value::str(
-                &super::studio::request(action, value).map_err(error)?,
-            ))
+            return Ok(Value::str(&studio::request(action, value).map_err(error)?))
         }
         ("_pythrust_surface.start", [S(title), I(w), I(h)]) => {
             surface::start(title, *w, *h).map_err(error)?

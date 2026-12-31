@@ -1,91 +1,13 @@
-//! A bundled PythRust source module. Read no files and run no Cargo during check.
+//! `pythrust workbench`: the bundled editor and Designer.
+use super::include;
 use crate::modules::{Graph, Local};
 use crate::sources::{lex_at, Sources};
-use pythrust_compiler::ast::Binding;
-use pythrust_compiler::interop::runtime::File;
 use pythrust_compiler::parser;
-
-pub(crate) const SURFACE: &str = "_pythrust_surface";
-
-/// Resolve only an otherwise unbound ui import. Existing local modules,
-/// explicit bindings and Python stubs keep their usual precedence.
-pub(crate) fn include(
-    graph: &mut Graph,
-    import: &pythrust_compiler::ast::Ident,
-    sources: &mut Sources,
-    bindings: &mut Vec<Binding>,
-) -> Result<(), String> {
-    if graph.foreign.iter().any(|i| i.name == SURFACE)
-        || graph
-            .locals
-            .iter()
-            .chain(&graph.python)
-            .any(|l| l.name == SURFACE)
-    {
-        return Err(format!(
-            "pythrust: `{SURFACE}` is private to the bundled ui module\n"
-        ));
-    }
-    let text = include_str!("../../../stdlib/ui.pyr");
-    let base = sources.add_module("<stdlib/ui.pyr>", text, "ui");
-    let tokens = lex_at(text, base).map_err(|d| sources.render(&d))?;
-    // Going in first moves every local module the hoists name along.
-    for hoist in &mut graph.hoists {
-        hoist.0 += 1;
-    }
-    graph.locals.insert(
-        0,
-        Local {
-            name: import.name.clone(),
-            tokens,
-            import: import.clone(),
-        },
-    );
-    let stub = include_str!("../../pythrust-surface/surface.pyr");
-    let base = sources.add("<stdlib/surface.pyr>", stub);
-    let tokens = lex_at(stub, base).map_err(|d| sources.render(&d))?;
-    bindings.push(parser::parse_stub(&tokens, SURFACE).map_err(|d| sources.render(&d))?);
-    Ok(())
-}
-
-/// Use the runtime's content-addressed extraction and locking for the
-/// platform crate too. An override must not supply files in this subtree.
-pub(crate) fn add_surface(files: &mut Vec<File>) -> Result<(), String> {
-    if files.iter().any(|f| {
-        f.path
-            .split('/')
-            .next()
-            .is_some_and(|p| p.eq_ignore_ascii_case("ui-surface"))
-    }) {
-        return Err("pythrust: runtime override contains reserved ui-surface directory\n".into());
-    }
-    for (path, text) in [
-        (
-            "ui-surface/Cargo.toml",
-            include_bytes!("../../pythrust-surface/Cargo.toml").as_slice(),
-        ),
-        (
-            "ui-surface/src/svg.rs",
-            include_bytes!("../../pythrust-surface/src/svg.rs").as_slice(),
-        ),
-        (
-            "ui-surface/src/lib.rs",
-            include_bytes!("../../pythrust-surface/src/lib.rs").as_slice(),
-        ),
-    ] {
-        files.push(File {
-            path: path.to_owned(),
-            text: text.to_vec(),
-        });
-    }
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(())
-}
 
 /// This graph is closed over bundled source. The edited file and its
 /// directory are never considered when loading the workbench's modules.
 pub(crate) fn workbench(args: &[String]) -> Result<std::process::ExitCode, String> {
-    run_workbench(args, include_str!("../../../apps/workbench.pyr"))
+    run_workbench(args, include_str!("../../../../apps/workbench.pyr"))
 }
 
 fn run_workbench(args: &[String], main: &str) -> Result<std::process::ExitCode, String> {
@@ -108,7 +30,7 @@ fn run_workbench(args: &[String], main: &str) -> Result<std::process::ExitCode, 
         name: "ui".into(),
         span: Span { start: 0, end: 0 },
     };
-    let html = include_str!("../../../apps/layout_html.pyr");
+    let html = include_str!("../../../../apps/layout_html.pyr");
     let base = sources.add_module("<layout_html.pyr>", html, "layout_html");
     graph.locals.push(Local {
         name: "layout_html".into(),
@@ -118,7 +40,7 @@ fn run_workbench(args: &[String], main: &str) -> Result<std::process::ExitCode, 
             span: import.span,
         },
     });
-    let designer = include_str!("../../../apps/designer.pyr");
+    let designer = include_str!("../../../../apps/designer.pyr");
     let base = sources.add_module("<designer.pyr>", designer, "designer");
     graph.locals.push(Local {
         name: "designer".into(),
@@ -150,7 +72,7 @@ fn workbench_routes_mouse_and_shift_selection() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("example.pyr");
     std::fs::write(&path, "").unwrap();
-    let (source, _) = include_str!("../../../apps/workbench.pyr")
+    let (source, _) = include_str!("../../../../apps/workbench.pyr")
         .rsplit_once("\nmain()")
         .unwrap();
     let source = source.replace(
@@ -209,7 +131,7 @@ fn workbench_protects_edits_until_explicit_discard() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("example.pyr");
     std::fs::write(&path, "original").unwrap();
-    let (source, _) = include_str!("../../../apps/workbench.pyr")
+    let (source, _) = include_str!("../../../../apps/workbench.pyr")
         .rsplit_once("\nmain()")
         .unwrap();
     let script = format!(
@@ -280,7 +202,7 @@ regression()
 fn workbench_design_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("layout.pyr");
-    let (source, _) = include_str!("../../../apps/workbench.pyr")
+    let (source, _) = include_str!("../../../../apps/workbench.pyr")
         .rsplit_once("\nmain()")
         .unwrap();
     let script = format!(
@@ -439,14 +361,14 @@ fn workbench_reconcile_library() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("reconcile.pyr");
     let library = dir.path().join("linked-cards.pyr");
-    let original = include_str!("../../../examples/native-ui/linked-cards.pyr");
+    let original = include_str!("../../../../examples/native-ui/linked-cards.pyr");
     std::fs::write(&library, original).unwrap();
     std::fs::write(
         &path,
-        include_str!("../../../examples/native-ui/reconcile.pyr"),
+        include_str!("../../../../examples/native-ui/reconcile.pyr"),
     )
     .unwrap();
-    let (source, _) = include_str!("../../../apps/workbench.pyr")
+    let (source, _) = include_str!("../../../../apps/workbench.pyr")
         .rsplit_once("\nmain()")
         .unwrap();
     let script = format!(
@@ -494,9 +416,9 @@ regression()
 fn workbench_vector_crop_survives_history_and_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("field-notes.pyr");
-    let original = include_str!("../../../examples/native-ui/vectors.pyr");
+    let original = include_str!("../../../../examples/native-ui/vectors.pyr");
     std::fs::write(&path, original).unwrap();
-    let (source, _) = include_str!("../../../apps/workbench.pyr")
+    let (source, _) = include_str!("../../../../apps/workbench.pyr")
         .rsplit_once("\nmain()")
         .unwrap();
     let script = format!(
@@ -640,10 +562,10 @@ fn workbench_places_embedded_png_and_restores_without_file() {
     let png = dir.path().join("image.png");
     std::fs::write(
         &png,
-        include_bytes!("../../../examples/native-ui/digest-before.png"),
+        include_bytes!("../../../../examples/native-ui/digest-before.png"),
     )
     .unwrap();
-    let (source, _) = include_str!("../../../apps/workbench.pyr")
+    let (source, _) = include_str!("../../../../apps/workbench.pyr")
         .rsplit_once("\nmain()")
         .unwrap();
     let script = format!(
@@ -721,14 +643,14 @@ fn workbench_library_structure() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("library-tree.pyr");
     let library = dir.path().join("linked-cards.pyr");
-    let original = include_str!("../../../examples/native-ui/linked-cards.pyr");
+    let original = include_str!("../../../../examples/native-ui/linked-cards.pyr");
     std::fs::write(&library, original).unwrap();
     std::fs::write(
         &path,
-        include_str!("../../../examples/native-ui/library-tree.pyr"),
+        include_str!("../../../../examples/native-ui/library-tree.pyr"),
     )
     .unwrap();
-    let (source, _) = include_str!("../../../apps/workbench.pyr")
+    let (source, _) = include_str!("../../../../apps/workbench.pyr")
         .rsplit_once("\nmain()")
         .unwrap();
     let script = format!(
@@ -836,11 +758,11 @@ fn workbench_import_library() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("library.pyr");
     let library = dir.path().join("cards.pyr");
-    let original = include_str!("../../../examples/native-ui/linked-cards.pyr");
+    let original = include_str!("../../../../examples/native-ui/linked-cards.pyr");
     std::fs::write(&library, original).unwrap();
     std::fs::write(
         &path,
-        include_str!("../../../examples/native-ui/library.pyr"),
+        include_str!("../../../../examples/native-ui/library.pyr"),
     )
     .unwrap();
     std::fs::write(
@@ -848,7 +770,7 @@ fn workbench_import_library() {
         "# PythRust Designer 1\nprint(42)",
     )
     .unwrap();
-    let (source, _) = include_str!("../../../apps/workbench.pyr")
+    let (source, _) = include_str!("../../../../apps/workbench.pyr")
         .rsplit_once("\nmain()")
         .unwrap();
     let script = format!(
@@ -921,10 +843,10 @@ fn workbench_sync_structure() {
     let path = dir.path().join("structure.pyr");
     std::fs::write(
         &path,
-        include_str!("../../../examples/native-ui/structure.pyr"),
+        include_str!("../../../../examples/native-ui/structure.pyr"),
     )
     .unwrap();
-    let (source, _) = include_str!("../../../apps/workbench.pyr")
+    let (source, _) = include_str!("../../../../apps/workbench.pyr")
         .rsplit_once("\nmain()")
         .unwrap();
     let script = format!(
@@ -968,10 +890,10 @@ fn workbench_card_variants() {
     let path = dir.path().join("delivery.pyr");
     std::fs::write(
         &path,
-        include_str!("../../../examples/native-ui/delivery.pyr"),
+        include_str!("../../../../examples/native-ui/delivery.pyr"),
     )
     .unwrap();
-    let (source, _) = include_str!("../../../apps/workbench.pyr")
+    let (source, _) = include_str!("../../../../apps/workbench.pyr")
         .rsplit_once("\nmain()")
         .unwrap();
     let script = format!(
@@ -1014,10 +936,10 @@ fn workbench_stack_inspector() {
     let path = dir.path().join("stack.pyr");
     std::fs::write(
         &path,
-        include_str!("../../../examples/native-ui/stacks.pyr"),
+        include_str!("../../../../examples/native-ui/stacks.pyr"),
     )
     .unwrap();
-    let (source, _) = include_str!("../../../apps/workbench.pyr")
+    let (source, _) = include_str!("../../../../apps/workbench.pyr")
         .rsplit_once("\nmain()")
         .unwrap();
     let script = format!(

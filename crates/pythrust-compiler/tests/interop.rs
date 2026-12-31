@@ -1369,6 +1369,7 @@ fn ui_with_a_project_binding_uses_the_mixed_lock() {
     assert_eq!(text(&ran.stdout), "save 3\n");
 }
 
+#[cfg(feature = "ui")]
 #[test]
 fn ui_state_runs_without_a_display_or_cargo() {
     let dir = scratch("ui-state");
@@ -1428,6 +1429,12 @@ fn bundled_ui_examples_and_headless_regressions() {
             .unwrap();
         assert!(out.status.success(), "{file}: {}", text(&out.stderr));
     }
+}
+
+#[cfg(feature = "ui")]
+#[test]
+fn bundled_ui_tests_pass() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let out = pythrust()
         .current_dir(root)
         .args(["run", "apps/ui_test.pyr"])
@@ -1437,6 +1444,7 @@ fn bundled_ui_examples_and_headless_regressions() {
     assert_eq!(text(&out.stdout), "UI tests passed\n");
 }
 
+#[cfg(feature = "ui")]
 #[test]
 fn ui_start_reports_invalid_sizes_as_catchable_errors() {
     let dir = scratch("ui-size");
@@ -1446,4 +1454,26 @@ fn ui_start_reports_invalid_sizes_as_catchable_errors() {
     let out = pythrust().arg("run").arg(main).output().unwrap();
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(text(&out.stdout), "caught\n");
+}
+
+/// A build without the `ui` feature still checks a program that imports
+/// `ui`, and says why it cannot run one or open the workbench.
+#[cfg(not(feature = "ui"))]
+#[test]
+fn without_the_ui_feature_ui_programs_check_but_do_not_run() {
+    let dir = scratch("no-ui");
+    let main = dir.join("main.pyr");
+    fs::write(
+        &main,
+        "import ui\nprint(ui.Button(\"Save\", \"save\").message)\n",
+    )
+    .unwrap();
+    let check = pythrust().arg("check").arg(&main).output().unwrap();
+    assert!(check.status.success(), "{}", text(&check.stderr));
+    let run = pythrust().arg("run").arg(&main).output().unwrap();
+    let workbench = pythrust().arg("workbench").output().unwrap();
+    for out in [run, workbench] {
+        assert!(!out.status.success());
+        assert!(text(&out.stderr).contains("has no native UI"));
+    }
 }

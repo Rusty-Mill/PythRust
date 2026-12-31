@@ -1104,7 +1104,13 @@ fn stubs_in_a_python_package_refuse_what_they_cannot_keep() {
     }
     fs::write(tmp.join("noisy.py"), "print(\"noisy\", flush=True)\n").unwrap();
     fs::write(tmp.join("noisy.pyr"), "temper def g() -> int: ...\n").unwrap();
-    let ordered = "import first\nimport noisy\nimport last\nimport ui\n";
+    // The bundled `ui` module goes in without moving a local one's hoist.
+    let ui = if cfg!(feature = "ui") {
+        "import ui\n"
+    } else {
+        ""
+    };
+    let ordered = &format!("import first\nimport noisy\nimport last\n{ui}");
     let out = pythrust("run", &tmp, "ordered", ordered);
     assert_eq!(text(&out.stdout), "first\nnoisy\nlast\n", "{out:?}");
 
