@@ -2750,9 +2750,7 @@ fn sort_ints(items: &mut [u64], reverse: bool) {
         *v ^= flip;
     }
     let counts = byte_counts(items);
-    // A copy, not zeroes: every pass writes all of it, and zeroed
-    // memory costs more to get than the copy does.
-    let mut spare = items.to_vec();
+    let mut spare = vec![0_u64; items.len()];
     let (mut from, mut to) = (&mut *items, &mut spare[..]);
     let mut moved = false;
     for (byte, count) in counts.iter().enumerate() {
@@ -2803,7 +2801,9 @@ fn sort_by_columns(keys: &[[i64; WHOLE_MAX]], fields: usize, places: &mut [u64],
 /// of `with` along with its key.
 fn sort_pairs(keys: &mut [u64], with: &mut [u64]) {
     let counts = byte_counts(keys);
-    // Copies, as [`sort_ints`] takes its spare.
+    // Copies, not zeroes: every pass writes all of both, and two
+    // zeroed lists cost more to get than the copies do. One, for
+    // [`sort_ints`], does not.
     let (mut spare_keys, mut spare_with) = (keys.to_vec(), with.to_vec());
     let (mut from, mut to) = (
         (&mut *keys, &mut *with),
@@ -2841,16 +2841,33 @@ fn starts(count: &[usize; 256]) -> [usize; 256] {
     next
 }
 
+/// The most differing bytes [`byte_counts`] counts a pass each: past
+/// it one pass over the keys counts all eight, which reads them once.
+const BYTES_APART: u32 = 2;
+
 /// For each byte of `keys` that is not the same in all of them, how
 /// many keys have each value there. A byte they all share orders
 /// nothing and is not counted: of the eight, a list's ints usually
-/// differ in one or two.
+/// differ in one or two, and those are counted alone.
 fn byte_counts(keys: &[u64]) -> [Option<[usize; 256]>; 8] {
     let first = keys.first().copied().unwrap_or(0);
     let differs = keys.iter().fold(0, |all, v| all | (v ^ first));
+    let differing = |byte: usize| byte_of(differs, byte) != 0;
     let mut counts = [None; 8];
+    if (0..8).filter(|byte| differing(*byte)).count() as u32 > BYTES_APART {
+        let mut seen = [[0_usize; 256]; 8];
+        for v in keys {
+            for (byte, seen) in seen.iter_mut().enumerate() {
+                seen[byte_of(*v, byte)] += 1;
+            }
+        }
+        for (byte, count) in counts.iter_mut().enumerate() {
+            *count = differing(byte).then_some(seen[byte]);
+        }
+        return counts;
+    }
     for (byte, count) in counts.iter_mut().enumerate() {
-        if byte_of(differs, byte) == 0 {
+        if !differing(byte) {
             continue;
         }
         let mut seen = [0_usize; 256];
@@ -4701,6 +4718,19 @@ mod tests {
         assert_eq!((at(0, 2), at(0, 3), at(0, 0)), (Some(2), Some(1), Some(0)));
         assert_eq!((at(7, 0), at(7, 0xff)), (Some(2), Some(1)));
         assert!((1..7).all(|byte| counts[byte].is_none()));
+        // Past two differing bytes one pass counts them, to the same end.
+        let wide = [
+            0x0102_0304_0506_0708_u64,
+            0x1112_1314_1516_1718,
+            0x0102_0304_0506_0718,
+        ];
+        let counts = byte_counts(&wide);
+        assert!(counts.iter().all(Option::is_some));
+        for (byte, seen) in counts.iter().enumerate() {
+            let seen = seen.unwrap();
+            assert_eq!(seen.iter().sum::<usize>(), 3, "{byte}");
+            assert_eq!(seen[byte_of(wide[0], byte)], if byte == 0 { 1 } else { 2 });
+        }
     }
 
     #[test]
