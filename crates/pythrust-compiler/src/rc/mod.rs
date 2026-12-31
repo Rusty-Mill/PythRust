@@ -189,6 +189,7 @@ fn takes(value: &Rvalue, p: LocalId) -> bool {
         | Rvalue::Concat(..)
         | Rvalue::Repeat(..)
         | Rvalue::Index(..)
+        | Rvalue::Index2 { .. }
         | Rvalue::Item(..)
         | Rvalue::Len(_)
         | Rvalue::Entry(..)

@@ -9,7 +9,7 @@ use cranelift_frontend::FunctionBuilder;
 use super::{backend, FnGen, Rt};
 use crate::diag::Result;
 use crate::exc::ExcKind;
-use crate::ir::{self, CmpOp, Compound, LocalId, Operand, Ty, TypeId, View};
+use crate::ir::{self, CmpOp, Compound, LocalId, Operand, Rvalue, Ty, TypeId, View};
 use crate::span::Span;
 
 const LIST_INDEX: &str = "list index out of range";
@@ -156,6 +156,36 @@ impl FnGen<'_, '_, '_> {
         let (s, i) = (self.operand(s), self.operand(i));
         let (v, status) = self.with_status(get, &[s, i])?;
         self.raise_on(status, ExcKind::Index, LIST_INDEX, span)?;
+        Ok(self.unslot(v, self.func.locals[dest.0]))
+    }
+
+    /// `list[row][item + plus]` ([`Rvalue::Index2`]) into `dest`, by one
+    /// call. Its status says which of the three steps failed, each
+    /// reported where the step it stands for reported it.
+    pub(super) fn item2(&mut self, read: &Rvalue, dest: LocalId, span: Span) -> Result<Value> {
+        let Rvalue::Index2 {
+            list,
+            row,
+            item,
+            plus,
+            spans: [row_span, sum_span],
+        } = read
+        else {
+            return Err(backend("a two-index read of another form".to_string()));
+        };
+        let plus = self.b.ins().iconst(types::I64, *plus);
+        let args = [
+            self.operand(*list),
+            self.operand(*row),
+            self.operand(*item),
+            plus,
+        ];
+        let (v, status) = self.with_status(Rt::SeqGet2, &args)?;
+        let overflow = self.b.ins().icmp_imm_s(IntCC::Equal, status, 3);
+        self.fail_if(overflow, *sum_span, super::OVERFLOW)?;
+        self.raise_on(status, ExcKind::Index, LIST_INDEX, *row_span)?;
+        let past = self.b.ins().icmp_imm_s(IntCC::Equal, status, 2);
+        self.raise_if(past, ExcKind::Index, LIST_INDEX, span)?;
         Ok(self.unslot(v, self.func.locals[dest.0]))
     }
 

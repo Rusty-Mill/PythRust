@@ -183,6 +183,7 @@ enum Rt {
     SeqLen,
     SeqGet,
     IntListGet,
+    SeqGet2,
     PlainListGet,
     SeqHold,
     SeqReleaseHeld,
@@ -312,7 +313,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 174] = [
+    const ALL: [Rt; 175] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -361,6 +362,7 @@ impl Rt {
         Rt::SeqLen,
         Rt::SeqGet,
         Rt::IntListGet,
+        Rt::SeqGet2,
         Rt::PlainListGet,
         Rt::SeqHold,
         Rt::SeqReleaseHeld,
@@ -539,6 +541,7 @@ impl Rt {
             Rt::SeqLen => "pt_seq_len",
             Rt::SeqGet => "pt_seq_get",
             Rt::IntListGet => "pt_int_list_get",
+            Rt::SeqGet2 => "pt_seq_get2",
             Rt::PlainListGet => "pt_plain_list_get",
             Rt::SeqHold => "pt_seq_hold",
             Rt::SeqReleaseHeld => "pt_seq_release_held",
@@ -709,6 +712,7 @@ impl Rt {
             Rt::FieldSet => (vec![ptr, I64, I64, ptr, ptr], None),
             Rt::FieldPush => (vec![ptr, I64, ptr, ptr], None),
             Rt::SeqLen | Rt::SeqLenHeld => (vec![ptr], Some(I64)),
+            Rt::SeqGet2 => (vec![ptr, I64, I64, I64, ptr], Some(I64)),
             Rt::SeqGetAtHeld | Rt::SeqItemAtHeld => (vec![ptr, I64], Some(I64)),
             Rt::SeqGet | Rt::IntListGet | Rt::PlainListGet | Rt::SeqGetHeld | Rt::SeqItemHeld => {
                 (vec![ptr, I64, ptr], Some(I64))
@@ -1656,6 +1660,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             Rvalue::Python(op, args) => self.python(op, args, dest, span),
             Rvalue::Concat(a, b) => self.rt_on(Rt::StrConcat, &[*a, *b]),
             Rvalue::Repeat(s, n) => self.rt_nonnull(Rt::StrRepeat, &[*s, *n], span, TOO_LARGE),
+            Rvalue::Index2 { .. } => self.item2(value, dest, span),
             Rvalue::Index(d, k) if is_table(self.func.ty(*d)) => self.dict_get(*d, *k, dest),
             Rvalue::Index(s, i) if is_seq(self.func.ty(*s)) => {
                 self.item(Rt::SeqGet, *s, *i, dest, span)
@@ -2233,6 +2238,7 @@ fn raises_inline(value: &Rvalue) -> bool {
     matches!(
         value,
         Rvalue::Index(..)
+            | Rvalue::Index2 { .. }
             | Rvalue::Item(..)
             | Rvalue::Int(IntOp::FloorDiv | IntOp::Mod, ..)
             | Rvalue::Float(
@@ -2596,6 +2602,47 @@ mod tests {
                     .then_some(name)
             })
             .collect()
+    }
+
+    #[test]
+    fn two_indexes_are_read_by_one_call_only_where_the_order_is_kept() {
+        let calls = |element: &str, index: &str, value: &str| {
+            list_calls(&format!(
+                "def g() -> int:\n    return 0\ndef f(xs: list[list[{element}]], i: int, j: int) -> None:\n    print(xs[i][{index}])\nf([[{value}]], 0, 0)\n"
+            ))
+        };
+        // A name, a literal, or a name plus or minus a literal, over
+        // numbers or bools: one call, and no reference to the row.
+        for (element, value) in [("int", "7"), ("float", "1.5"), ("bool", "True")] {
+            for index in ["j", "0", "-1", "j + 1", "j - 2"] {
+                let made = calls(element, index, value);
+                assert!(made.contains(&"pt_seq_get2"), "{element} {index}: {made:?}");
+                assert!(!made.contains(&"pt_seq_get"), "{element} {index}: {made:?}");
+            }
+        }
+        // An index that may run code or fail before the row is read
+        // keeps the two reads, as does a row of anything counted.
+        for (element, index, value) in [
+            ("int", "g()", "7"),
+            ("int", "j * 2", "7"),
+            ("int", "j + i", "7"),
+            ("int", "1 + j", "7"),
+            ("str", "j", "\"a\""),
+            ("list[int]", "j", "[7]"),
+        ] {
+            let made = calls(element, index, value);
+            assert!(
+                !made.contains(&"pt_seq_get2"),
+                "{element} {index}: {made:?}"
+            );
+        }
+        // A loop over the outer list still holds it.
+        let held = list_calls(
+            "def f(xs: list[list[int]], i: int) -> None:\n    for row in xs:\n        print(row[0], xs[i][0])\nf([[7]], 0)\n",
+        );
+        for symbol in ["pt_seq_hold", "pt_seq_get2"] {
+            assert!(held.contains(&symbol), "{held:?}");
+        }
     }
 
     #[test]

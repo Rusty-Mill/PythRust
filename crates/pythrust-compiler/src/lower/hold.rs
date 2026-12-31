@@ -137,6 +137,7 @@ fn runs_unseen(value: &Rvalue) -> bool {
         | Rvalue::Concat(..)
         | Rvalue::Repeat(..)
         | Rvalue::Index(..)
+        | Rvalue::Index2 { .. }
         | Rvalue::Item(..)
         | Rvalue::Len(_)
         | Rvalue::Entry(..)
@@ -258,6 +259,8 @@ fn renamable(inst: &Inst, t: LocalId) -> bool {
         Inst::Assign { dest, value, .. } if *dest != t => match value {
             Rvalue::Len(s) => *s == list,
             Rvalue::Index(s, i) => *s == list && *i != list,
+            // Its indexes are ints: only its list can be the loop's.
+            Rvalue::Index2 { list: s, .. } => *s == list,
             _ => false,
         },
         Inst::Release(l) => *l == t,
@@ -271,7 +274,7 @@ fn rename(inst: &mut Inst, t: LocalId, h: LocalId) {
     let (from, to) = (Operand::Local(t), Operand::Local(h));
     match inst {
         Inst::Assign {
-            value: Rvalue::Len(s) | Rvalue::Index(s, _),
+            value: Rvalue::Len(s) | Rvalue::Index(s, _) | Rvalue::Index2 { list: s, .. },
             ..
         } if *s == from => *s = to,
         Inst::Release(l) if *l == t => *l = h,

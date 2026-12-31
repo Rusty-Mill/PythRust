@@ -1,0 +1,35 @@
+# Reads of a list of lists by two indexes (D345): by names, literals
+# and a name plus or minus a literal, from the end, and out of range at
+# either index, for ints, floats and bools; inside a loop over the
+# outer list; and a ragged list.
+def show(g: list[list[int]], fs: list[list[float]], bs: list[list[bool]]) -> None:
+    i = 1
+    j = 2
+    print(g[i][j], g[0][0], g[-1][-1], g[i][j - 1], g[i][j + 0], g[i - 1][j])
+    print(fs[i][j - 2], fs[0][1], bs[1][0], bs[i][j - 1])
+    t = 0
+    for a in range(len(g)):
+        for b in range(1, len(g[a]) - 1):
+            t += g[a][b - 1] + g[a][b + 1] - g[a][b]
+    print(t)
+    for row in g:
+        t += row[0] + g[i][j] + g[0][j - 1]
+    print(t)
+    for bad in [3, -4]:
+        try:
+            print(g[bad][j])
+        except IndexError as e:
+            print("row", e)
+        try:
+            print(g[i][bad + 1])
+        except IndexError as e:
+            print("item", e)
+    try:
+        print(g[2][j])
+    except IndexError as e:
+        print("ragged", e)
+    try:
+        print(g[7][j + 99])
+    except IndexError as e:
+        print("both", e)
+show([[1, 2, 3], [4, 5, 6], [7]], [[0.5, 1.5, 2.5], [3.5, 4.5, 5.5]], [[True, False], [False, True]])
