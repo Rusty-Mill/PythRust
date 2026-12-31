@@ -50,11 +50,12 @@ pub fn find_from(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
 }
 
 /// [`find_from`] for a longer text, among the starts up to
-/// `last_start`, which leave room for the whole needle. Eight starts
-/// are tested at a time, by the needle's first byte and its last at
-/// once: a common first byte alone (the `t` of `the` in prose) stops
-/// the scan at nearly every word, and few places hold both. Kept out
-/// of line so that the short scan stays small where it is called.
+/// `last_start`, which leave room for the whole needle: the needle's
+/// first byte is looked for eight bytes at a time. Where that byte
+/// keeps turning up without the needle (more than [`MISSES`] times in
+/// one search), the rest is searched by two bytes at once
+/// ([`find_by_pairs`]). Kept out of line so that the short scan stays
+/// small where it is called.
 #[inline(never)]
 fn find_by_words(
     hay: &[u8],
@@ -62,9 +63,37 @@ fn find_by_words(
     from: usize,
     last_start: usize,
 ) -> Option<usize> {
-    let Some((last, middle)) = rest.split_last() else {
-        return byte_from(hay.get(..=last_start)?, first, from);
-    };
+    let starts = hay.get(..=last_start)?;
+    let (mut at, mut misses) = (from, 0);
+    while let Some(hit) = byte_from(starts, first, at) {
+        if hay[hit + 1..=hit + rest.len()] == *rest {
+            return Some(hit);
+        }
+        at = hit + 1;
+        misses += 1;
+        if misses > MISSES && !rest.is_empty() {
+            return find_by_pairs(hay, (first, rest), at, last_start);
+        }
+    }
+    None
+}
+
+/// How often one search may find the needle's first byte without the
+/// needle before it looks for two bytes at once. A text whose first
+/// bytes are mostly the needle's (a word of prose, a separator) never
+/// gets there, and is searched the cheaper way.
+const MISSES: usize = 4;
+
+/// [`find_by_words`] where the needle's first byte is common: eight
+/// starts are tested at a time by that byte and the needle's last at
+/// once, and few places hold both.
+fn find_by_pairs(
+    hay: &[u8],
+    (first, rest): (u8, &[u8]),
+    from: usize,
+    last_start: usize,
+) -> Option<usize> {
+    let (last, middle) = rest.split_last()?;
     // The last byte is `gap` after the first, so a word of last bytes
     // read `gap` on lines up with the word of first bytes.
     let gap = rest.len();
