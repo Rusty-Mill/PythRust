@@ -86,7 +86,8 @@ const MISSES: usize = 4;
 
 /// [`find_by_words`] where the needle's first byte is common: eight
 /// starts are tested at a time by that byte and the needle's last at
-/// once, and few places hold both.
+/// once, and few places hold both. For a needle of two or more bytes:
+/// one byte has no last byte apart from its first, and is not found.
 fn find_by_pairs(
     hay: &[u8],
     (first, rest): (u8, &[u8]),
@@ -809,6 +810,17 @@ mod tests {
                 for from in 0..=hay.len() {
                     let want = plain(hay, needle, from);
                     assert_eq!(find_from(hay, needle, from), want, "{needle:?} from {from}");
+                    // The two-byte scan itself, not only where a search
+                    // hands over to it.
+                    let (Some((first, rest)), Some(last_start)) =
+                        (needle.split_first(), hay.len().checked_sub(needle.len()))
+                    else {
+                        continue;
+                    };
+                    if from <= last_start + 1 {
+                        let got = find_by_pairs(hay, (*first, rest), from, last_start);
+                        assert_eq!(got, want, "pairs: {needle:?} from {from}");
+                    }
                 }
             }
         }
