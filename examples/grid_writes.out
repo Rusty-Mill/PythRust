@@ -8,6 +8,14 @@ item list assignment index out of range
 ragged list assignment index out of range
 both list index out of range
 [[-1, 1, 2], [118, 7, 12], [20, 99]]
+[[2, 4, 2], [10, 5]] [[1.5, 1.625], [6.0]]
+row list index out of range
+item list index out of range
+both list index out of range
+row list index out of range
+item list index out of range
+both list index out of range
+[[2, 4, 2], [10, 5]] [[21, 2], [21, 2]]
 [[3, 4], [3, 4], [1, 1]] [3, 4]
 caught 2 list index out of range
 caught 3 list index out of range
