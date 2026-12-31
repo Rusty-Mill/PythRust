@@ -1198,7 +1198,10 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
         // A clone that does not return its tuple as results takes, after
         // its parameters, where to write it.
         let scalar_out = match scalar_return && !pair::returned_in_results(types, func) {
-            true => params.get(func.params.len()).copied(),
+            true => Some(
+                (params.get(func.params.len()).copied())
+                    .ok_or_else(|| backend(format!("`{}` has nowhere to return", func.name)))?,
+            ),
             false => None,
         };
         let mut pair_locals = plan.calls.clone();

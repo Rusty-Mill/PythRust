@@ -1,5 +1,6 @@
 /* Linker-only #806 probe. Never linked into ordinary production builds.
- * Counts runtime two-int tuple constructions, not allocator invocations:
+ * Counts runtime two-int and three-int (D359) tuple constructions, not
+ * allocator invocations:
  * each boxed tuple owns both a PtSeq allocation and its slot vector.
  * GNU ld --wrap redirects generated calls; no runtime source change.
  */
@@ -31,8 +32,11 @@ void *__wrap_realloc(void *ptr, size_t size) {
 extern void *__real_pt_seq_new(const unsigned char *, size_t, int64_t);
 void *__wrap_pt_seq_new(const unsigned char *desc, size_t len, int64_t cap) {
     void *result = __real_pt_seq_new(desc, len, cap);
-    if (result && len == 4 && desc[0] == 't' && desc[1] == 2 &&
-        desc[2] == 'i' && desc[3] == 'i') {
+    int pair = len == 4 && desc[0] == 't' && desc[1] == 2 &&
+        desc[2] == 'i' && desc[3] == 'i';
+    int triple = len == 5 && desc[0] == 't' && desc[1] == 3 &&
+        desc[2] == 'i' && desc[3] == 'i' && desc[4] == 'i';
+    if (result && (pair || triple)) {
         atomic_fetch_add_explicit(&pairs, 1, memory_order_relaxed);
     }
     return result;

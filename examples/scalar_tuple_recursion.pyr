@@ -1,0 +1,13 @@
+# expect-exit: 1
+# D359: a private call that returns three scalars through its caller's
+# frame keeps the active-call limit.
+def trio(n: int) -> tuple[int, float, bool]:
+    if n == 0:
+        return 0, 0.0, True
+    a, b, c = trio(n - 1)
+    return a + 1, b + 0.5, not c
+a, b, c = trio(900)
+print(a, b, c)
+print("before")
+a, b, c = trio(1001)
+print(a, b, c)

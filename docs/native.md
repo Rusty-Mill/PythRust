@@ -150,6 +150,25 @@ multiple return/exception paths, cleanup and boundary values. Linux's focused
 have no counter. [Measured evidence](benchmarks.md#internal-two-int-returnunpack-806)
 includes both allocation elimination and retained fallbacks.
 
+D359 widens that bound and keeps its proof. The return type may be a tuple of
+two to four fields, each an `int`, a `float` or a `bool`: values that own no
+reference and are one machine value each. The return chain and the caller's
+temporary are held to the rules above, the construction's operand types must be
+the field types, and the caller's temporary must have the callee's return type.
+`tuple[int, int]` is still two `i64` results. Cranelift refuses more results
+than a target returns in registers, so every other eligible tuple leaves through
+memory: the clone takes one more pointer after its parameters and returns
+nothing, each of its returns stores every field at eight bytes a field, and the
+caller passes a slot of its own frame and loads the fields back after the call.
+The slot is read whatever the callee did; when it raised, the pending-exception
+test discards the values as it does a pair's. Strings, optionals, nested tuples,
+tuples of five or more fields and every use but a full unpack stay boxed. Corpus
+`scalar_tuple_returns`, `scalar_tuple_return_fails` and `scalar_tuple_recursion`
+cover mixed kinds, each bool position, boundary ints and floats, returns out of
+a handler, a raise, the literal-divisor clone, a method, recursion and the
+active-call limit; the allocation probe counts no tuple for an unpacked
+three-int call.
+
 #816 adds bounded constant-divisor call-site clones (`codegen/constarg.rs`, D69).
 A direct call that passes an int literal other than 0 and -1 to an `int`
 parameter its callee never redefines and uses as an int `//` or `%` divisor may

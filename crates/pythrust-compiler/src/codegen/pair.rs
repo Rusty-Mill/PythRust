@@ -177,8 +177,12 @@ pub(super) fn plans(program: &Program) -> Vec<Plan> {
                 ..
             } = inst
             {
-                let count = scalars(program, program.funcs[id.0].ret).map_or(0, <[Ty]>::len);
-                if !plans[id.0].returns.is_empty() && unpacked(f, *dest, count) {
+                // The caller's slot is sized by its own local's fields,
+                // so that local must be of the type the clone writes.
+                let ret = program.funcs[id.0].ret;
+                let count = scalars(program, ret).map_or(0, <[Ty]>::len);
+                let same = f.locals[dest.0] == ret;
+                if same && !plans[id.0].returns.is_empty() && unpacked(f, *dest, count) {
                     plans[i].calls.insert(*dest);
                 }
             }
