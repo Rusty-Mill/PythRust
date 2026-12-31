@@ -1,0 +1,73 @@
+# `a, b, c = s.partition(sep)` binds the three pieces without building
+# the tuple (D367); every other use of the call still builds it.
+class Pair:
+    def __init__(self) -> None:
+        self.key = ""
+        self.value = ""
+
+
+def split(line: str) -> str:
+    k, eq, v = line.partition("=")
+    return k + "|" + eq + "|" + v
+
+
+def last(line: str) -> str:
+    head, dot, ext = line.rpartition(".")
+    return head + "|" + dot + "|" + ext
+
+
+def swap(a: str) -> str:
+    # The targets are read by the call and then rebound.
+    a, b, c = a.partition(a[1])
+    b, a, c = (a + b).partition(c[0])
+    return a + "," + b + "," + c
+
+
+def stores(lines: list[str]) -> str:
+    p = Pair()
+    out: list[str] = ["", "", ""]
+    for line in lines:
+        p.key, out[1], p.value = line.partition(": ")
+        out[0] += p.key
+        out[2] += p.value
+    return out[0] + "/" + out[1] + "/" + out[2]
+
+
+def kept(line: str) -> tuple[str, str, str]:
+    t = line.partition("-")
+    a, b, c = t
+    return (c, b, a)
+
+
+def chosen(line: str, right: bool) -> str:
+    a, b, c = line.rpartition("/") if right else line.partition("/")
+    return a + b.upper() + c
+
+
+def empty(line: str, sep: str) -> str:
+    try:
+        a, b, c = line.partition(sep)
+    except ValueError as e:
+        return "error: " + str(e)
+    return a + b + c
+
+
+def long(n: int) -> int:
+    line = "k" * n + "=" + "v" * (n + 1)
+    k, eq, v = line.partition("=")
+    return len(k) * 100 + len(v) + len(eq)
+
+
+print(split("name=alice"), split("none"), split("=x"), split("a=b=c"), split(""))
+print(last("archive.tar.gz"), last("none"), last("é.ü"))
+print(swap("abcabc"), stores(["a: 1", "b: 2", "c"]))
+print(kept("x-y-z"), chosen("a/b/c", True), chosen("a/b/c", False))
+print(empty("abc", "b"), empty("abc", ""))
+print(long(3), long(22), long(23), long(40))
+k, eq, v = "top=level".partition("=")
+print(k, eq, v)
+total = 0
+for i in range(2000):
+    left, mid, right = ("row" + str(i) + ":" + str(i * 7)).partition(":")
+    total += len(left) + int(right) + len(mid)
+print(total)
