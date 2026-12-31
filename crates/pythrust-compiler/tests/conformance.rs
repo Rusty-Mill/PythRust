@@ -1016,7 +1016,7 @@ fn build_native(source: &Path, dir: &Path) -> Res<Option<PathBuf>> {
     let mut build = Command::new(pythrust_bin()?);
     build.arg("build");
     // Memcheck's report names functions by the symbols a build keeps
-    // only when asked (D350).
+    // only when asked (D361).
     if memcheck_requested() {
         build.arg("--symbols");
     }
@@ -1710,7 +1710,7 @@ fn leftover_build_dirs(dir: &Path) -> Res<Vec<String>> {
 }
 
 /// A Linux executable has no symbol table unless `build --symbols` asks
-/// for one (D350), and runs the same either way. A section is named in
+/// for one (D361), and runs the same either way. A section is named in
 /// the file exactly when it is there, so its name is looked for.
 #[cfg(target_os = "linux")]
 #[test]

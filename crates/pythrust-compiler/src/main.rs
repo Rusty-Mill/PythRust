@@ -96,7 +96,7 @@ const LINK_FLAGS: &[&str] = &["-Wl,--gc-sections"];
 #[cfg(windows)]
 const LINK_FLAGS: &[&str] = &["/NOLOGO", "/SUBSYSTEM:CONSOLE", "/OPT:REF", "/OPT:ICF"];
 
-/// What the linker strips on Linux (D350). The symbol table is about a
+/// What the linker strips on Linux (D361). The symbol table is about a
 /// third of a binary and nothing a program prints comes from it: an
 /// uncaught error's text is compiled in. It goes by default, as a
 /// Windows binary has none; `build --symbols` keeps it, for the names in
