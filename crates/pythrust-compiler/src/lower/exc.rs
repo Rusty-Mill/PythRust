@@ -287,6 +287,7 @@ impl FnBuilder<'_, '_> {
         self.emit(Inst::Release(var.local));
         self.always_bound.remove(&var.local);
         self.block_bound.remove(&var.local);
+        self.stmt_bound.remove(&var.local);
         self.mirror_unbind(name);
         Ok(())
     }

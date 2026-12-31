@@ -458,6 +458,14 @@ mod tests {
                 "{1: 2}, 1",
                 1,
             ),
+            // A key assigned in a loop's body is bound all through the
+            // statement, and tested nowhere in it.
+            (
+                "int",
+                "    for n in range(j):\n        m = n % 7\n        d[m] = d.get(m, 0) + 1\n",
+                "{1: 2}, 1",
+                1,
+            ),
             // After an update, and before a plain read.
             (
                 "int",
@@ -498,14 +506,7 @@ mod tests {
                 "    if j > 0:\n        v = 1\n    d[k] = d.get(k, 0) + v\n",
                 "{1: 2}, 1",
             ),
-            // A key assigned in a loop's body, whose flag is tested
-            // again before the store, and a key spelled twice.
-            (
-                "int",
-                "int",
-                "    for n in range(j):\n        m = n % 7\n        d[m] = d.get(m, 0) + 1\n",
-                "{1: 2}, 1",
-            ),
+            // A key spelled twice.
             (
                 "int",
                 "int",

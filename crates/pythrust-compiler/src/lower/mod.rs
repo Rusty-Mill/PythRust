@@ -822,6 +822,12 @@ struct FnBuilder<'c, 'a> {
     always_bound: HashSet<LocalId>,
     /// Locals assigned earlier in the current block.
     block_bound: HashSet<LocalId>,
+    /// Locals that were bound where the simple statement being lowered
+    /// began. Every block that statement makes is reached only through
+    /// the block it began in, and nothing in it unbinds a name but
+    /// `del`, which takes its name out: so they are bound all through
+    /// it, and in the block it ends in ([`FnBuilder::stmt`]).
+    stmt_bound: HashSet<LocalId>,
     /// The targets of the `for` loops whose bodies are being lowered,
     /// where no statement of the body unbinds one: each is assigned
     /// before every pass over its body, so it is bound all through it
@@ -901,6 +907,7 @@ impl<'c, 'a> FnBuilder<'c, 'a> {
             names: HashMap::new(),
             always_bound: HashSet::new(),
             block_bound: HashSet::new(),
+            stmt_bound: HashSet::new(),
             body_bound: Vec::new(),
             defined: None,
             locals: Vec::new(),

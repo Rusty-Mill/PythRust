@@ -526,7 +526,13 @@ impl<'a> FnBuilder<'_, 'a> {
             orelse: other,
         });
         let (mut stuck, mut stuck_both, mut diverged) = (None, false, 0);
-        for (block, e) in [(then, body), (other, orelse)] {
+        // The arms test a name's flag as they did before the statement
+        // kept its names bound: an arm free of tests is one the backend
+        // runs without its branch, and which conditionals it does that
+        // for is not this rule's to widen.
+        let bound = std::mem::take(&mut self.stmt_bound);
+        let mut arms = [(then, body), (other, orelse)].into_iter();
+        let lowered = arms.try_for_each(|(block, e)| {
             self.switch_to(block);
             match self.if_branch(e, &mut dest, span) {
                 Err(err) if self.stuck => {
@@ -540,7 +546,10 @@ impl<'a> FnBuilder<'_, 'a> {
                 r => r?,
             }
             self.terminate(Term::Goto(end));
-        }
+            Ok(())
+        });
+        self.stmt_bound = bound;
+        lowered?;
         if let Some(err) = stuck {
             // The other branch may still complete the statement.
             self.may_return |= !stuck_both && diverged == 0;

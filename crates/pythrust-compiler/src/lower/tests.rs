@@ -258,6 +258,43 @@ fn reads_check_boundness_unless_known() {
     assert_eq!(fails(&lowered("if True:\n    y = 1\nprint(y)\n")), 1);
 }
 
+/// How many reads in `f` in `src` test a name's flag.
+fn unbound_tests(src: &str) -> usize {
+    let p = lowered(src);
+    let unbound = |b: &crate::ir::Block| matches!(&b.term, Term::Fail(d) if d.message.starts_with("UnboundLocalError"));
+    let f = p.funcs.iter().find(|f| f.name == "f").map(|f| &f.blocks);
+    f.into_iter().flatten().filter(|b| unbound(b)).count()
+}
+
+#[test]
+fn a_name_bound_where_a_statement_begins_is_bound_all_through_it() {
+    let f =
+        |body: &str| format!("def f(d: dict[int, int], n: int) -> None:\n{body}f({{1: 2}}, 1)\n");
+    // Assigned in the loop's body, then read on both sides of a `get`,
+    // whose arms are blocks of their own.
+    let count = "    for u in range(n):\n        m = u % 7\n        d[m] = d.get(m, 0) + 1\n";
+    assert_eq!(unbound_tests(&f(count)), 0);
+    // And in the statement after it, which begins where it ended.
+    let after = "    for u in range(n):\n        m = u % 7\n        d[m] = d.get(m, 0) + 1\n        print(m)\n";
+    assert_eq!(unbound_tests(&f(after)), 0);
+    // A name that may be unbound is tested where it is first read, in
+    // whichever block that is, and once.
+    let maybe = "    if n > 0:\n        v = 1\n    d[n] = d.get(n, 0) + v\n    print(v)\n";
+    assert_eq!(unbound_tests(&f(maybe)), 1);
+    // A conditional expression's arms test as they did: one read each.
+    let arms = "    for u in range(n):\n        a = u % 7\n        b = a if a > 3 else 7 - a\n        print(a + b)\n";
+    assert_eq!(unbound_tests(&f(arms)), 2);
+    // A compound statement's blocks are not one statement's: the read
+    // in the branch is tested.
+    let branch =
+        "    for u in range(n):\n        m = u % 7\n        if m in d:\n            print(m)\n";
+    assert_eq!(unbound_tests(&f(branch)), 1);
+    // Nor is a handler, which a failure reaches from the middle of
+    // the body: its read is tested, the body's are not.
+    let handler = "    try:\n        v = d[n]\n        d[n] = d.get(n, 0) + v\n    except KeyError:\n        print(v)\n";
+    assert_eq!(unbound_tests(&f(handler)), 1);
+}
+
 #[test]
 fn bools_meet_numbers_as_ints() {
     let p = lowered("t = True\nprint(t + 1, t == 1, 'a' * t, -t, int(t))\n");

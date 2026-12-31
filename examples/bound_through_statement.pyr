@@ -1,0 +1,54 @@
+# A name bound where a statement begins is bound all through it: reads
+# after a `get`, a conditional expression, a failing index and a
+# comprehension in one statement, with the names assigned in a loop's
+# body; a name that may be unbound still fails where it is first read;
+# and a handler reached from the middle of a body still tests.
+def counts(words: list[str]) -> dict[str, int]:
+    seen: dict[str, int] = {}
+    for raw in words:
+        w = raw.strip()
+        seen[w] = seen.get(w, 0) + 1
+        n = seen[w]
+        seen[w] = (n if n < 3 else 3) + len([c for c in w if c == w[0]]) - 1
+    return seen
+def later(d: dict[int, int], ks: list[int]) -> None:
+    for k in ks:
+        m = k % 3
+        try:
+            d[m] = d[m] + d.get(m + 1, m) + (m if m else 9)
+        except KeyError as e:
+            print("no", e, m)
+        finally:
+            m = m + 1
+        print(m, d)
+def maybe(d: dict[int, int], on: bool) -> None:
+    if on:
+        v = 2
+    try:
+        d[1] = d.get(1, 0) + v
+        print(v, d)
+    except UnboundLocalError:
+        print("unbound amount", d)
+    try:
+        d[2] = (v if on else 0) + d.get(2, 5)
+    except UnboundLocalError:
+        print("never", d)
+    print(d)
+def handled(d: dict[int, int], k: int) -> None:
+    try:
+        v = d[k]
+        d[k] = d.get(k, 0) + v
+        w = d[k + 1]
+        print(v, w)
+    except KeyError as e:
+        try:
+            print("caught", e, v)
+        except UnboundLocalError:
+            print("caught", e, "and v is unbound")
+print(counts([" a", "bb ", "a", " bb", "a ", "a", "ccc"]))
+later({0: 1, 1: 2}, [3, 4, 5, 1])
+maybe({}, True)
+maybe({}, False)
+handled({1: 5, 2: 6}, 1)
+handled({1: 5}, 1)
+handled({1: 5}, 7)
