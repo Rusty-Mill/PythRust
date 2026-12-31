@@ -1,0 +1,13 @@
+# expect-exit: 1
+# deviation: integer overflow is a runtime error, where Python's ints grow.
+# A count through `get` whose default overflows by `-`, inside `try`:
+# the failure is not caught, and the key is not added.
+low = -9223372036854775807
+d = {1: 0}
+d[2] = d.get(2, low) - 1
+print(d)
+try:
+    d[3] = d.get(3, low) - 2
+except Exception as e:
+    print("caught", e)
+print("unreachable")

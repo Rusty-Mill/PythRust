@@ -1,0 +1,11 @@
+# expect-exit: 1
+# deviation: integer overflow is a runtime error, where Python's ints grow.
+# A count through `get` that overflows fails at the sum, and neither
+# adds the key nor stores.
+d = {"a": 9223372036854775806}
+d["a"] = d.get("a", 0) + 1
+d["b"] = d.get("b", 5) + 1
+print(d)
+big = 9223372036854775807
+d["c"] = d.get("c", big) + 1
+print("unreachable")

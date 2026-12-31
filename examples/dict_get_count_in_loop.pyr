@@ -1,0 +1,12 @@
+# expect-exit: 1
+# A count through `get` that adds a key inside a loop over the same
+# dict: the loop reports the change at its next step, never caught.
+def spread(d: dict[int, int]) -> None:
+    for k in d:
+        d[k] = d.get(k, 0) + 1
+    print(d)
+    for k in d:
+        d[k + 10] = d.get(k + 10, 0) + 1
+        print("added", len(d))
+spread({1: 1, 2: 2})
+print("unreachable")

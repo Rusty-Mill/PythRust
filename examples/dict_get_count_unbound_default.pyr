@@ -1,0 +1,13 @@
+# expect-exit: 1
+# A default that may be unbound is read before the search, key there
+# or not.
+def bump(d: dict[int, int], k: int, on: bool) -> None:
+    if on:
+        v = 5
+    d[k] = d.get(k, v) + 1
+    print(d)
+d = {1: 1}
+bump(d, 1, True)
+bump(d, 2, True)
+bump(d, 1, False)
+print("unreachable")
