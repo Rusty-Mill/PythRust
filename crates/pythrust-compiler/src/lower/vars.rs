@@ -74,6 +74,7 @@ impl FnBuilder<'_, '_> {
     fn known_bound(&self, l: LocalId) -> bool {
         self.always_bound.contains(&l)
             || self.block_bound.contains(&l)
+            || self.stmt_bound.contains(&l)
             || self.body_bound.contains(&l)
     }
 

@@ -1,0 +1,14 @@
+# expect-exit: 1
+# A handler is reached from the middle of its body: a name the body
+# had not yet bound is still tested there, and reported.
+def handled(d: dict[int, int], k: int) -> None:
+    try:
+        v = d[k]
+        d[k] = d.get(k, 0) + v
+        print(v, d)
+    except KeyError as e:
+        print("caught", e)
+        print(v)
+handled({1: 5}, 1)
+handled({1: 5}, 7)
+print("unreachable")

@@ -120,6 +120,27 @@ impl FnBuilder<'_, '_> {
     }
 
     fn stmt(&mut self, s: &Stmt) -> Result<()> {
+        let plain = matches!(
+            s.kind,
+            StmtKind::Expr(_)
+                | StmtKind::Assign { .. }
+                | StmtKind::AnnAssign { .. }
+                | StmtKind::AugAssign { .. }
+        );
+        if !plain {
+            return self.stmt_of(s);
+        }
+        // What is bound here stays bound through the blocks this
+        // statement makes (a conditional's arms, a `get`'s, a failing
+        // read's), and in the one it ends in.
+        self.stmt_bound = self.block_bound.clone();
+        let lowered = self.stmt_of(s);
+        let bound = std::mem::take(&mut self.stmt_bound);
+        self.block_bound.extend(bound);
+        lowered
+    }
+
+    fn stmt_of(&mut self, s: &Stmt) -> Result<()> {
         match &s.kind {
             StmtKind::Expr(e) => self.expr(e).map(drop),
             StmtKind::Del { value, index } => self.del_stmt(value, index, s.span),

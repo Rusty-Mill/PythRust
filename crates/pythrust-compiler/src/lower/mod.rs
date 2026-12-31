@@ -822,6 +822,15 @@ struct FnBuilder<'c, 'a> {
     always_bound: HashSet<LocalId>,
     /// Locals assigned earlier in the current block.
     block_bound: HashSet<LocalId>,
+    /// Locals that were bound where the simple statement being lowered
+    /// began (D355). Every block that statement makes is reached only
+    /// through the block it began in, and the one place it unbinds a
+    /// name (a handler's, on the way out to an outer handler) is
+    /// followed by no block of its own: so they are bound all through
+    /// it, and in the block it ends in ([`FnBuilder::stmt`]). Operands
+    /// that run on one side of a branch are lowered without it
+    /// (`testing`, in `expr`).
+    stmt_bound: HashSet<LocalId>,
     /// The targets of the `for` loops whose bodies are being lowered,
     /// where no statement of the body unbinds one: each is assigned
     /// before every pass over its body, so it is bound all through it
@@ -901,6 +910,7 @@ impl<'c, 'a> FnBuilder<'c, 'a> {
             names: HashMap::new(),
             always_bound: HashSet::new(),
             block_bound: HashSet::new(),
+            stmt_bound: HashSet::new(),
             body_bound: Vec::new(),
             defined: None,
             locals: Vec::new(),
