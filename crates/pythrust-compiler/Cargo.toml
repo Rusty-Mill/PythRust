@@ -9,12 +9,26 @@ repository.workspace = true
 # crates and the runtime use the same minimum, `interop::gen::MIN_RUST`.
 rust-version = "1.97"
 
+[features]
+default = ["ui"]
+# Workbench, and `pythrust run` for programs that import `ui`. Without it
+# the compiler links no window, font, clipboard or image library; `check`
+# and `build` still accept `ui` programs (D500).
+ui = [
+    "dep:process-wrap",
+    "dep:pythrust-surface",
+    "dep:serde_json",
+    "dep:tempfile",
+    "dep:time",
+    "dep:windows",
+]
+
 [dependencies]
-serde_json = "1"
-time = { version = "0.3", features = ["formatting"] }
-process-wrap = { version = "10.0.1", default-features = false, features = ["std", "process-group", "job-object", "creation-flags"] }
-tempfile = "3"
-pythrust-surface = { path = "../pythrust-surface" }
+serde_json = { version = "1", optional = true }
+time = { version = "0.3", optional = true, features = ["formatting"] }
+process-wrap = { version = "10.0.1", optional = true, default-features = false, features = ["std", "process-group", "job-object", "creation-flags"] }
+tempfile = { version = "3", optional = true }
+pythrust-surface = { path = "../pythrust-surface", optional = true }
 cranelift-codegen = "0.137"
 cranelift-frontend = "0.137"
 cranelift-module = "0.137"
@@ -24,7 +38,7 @@ target-lexicon = "0.13"
 # Locates MSVC's link.exe and its library paths the way rustc does. From
 # the cc-rs project; no dependencies of its own.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = ["Win32_System_Threading"] }
+windows = { version = "0.62.2", optional = true, features = ["Win32_System_Threading"] }
 find-msvc-tools = "0.1"
 
 [[bin]]

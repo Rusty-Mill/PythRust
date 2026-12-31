@@ -38,6 +38,12 @@ use sources::Sources;
 const USAGE: &str =
     "usage: pythrust check <file> | pythrust build [--symbols] <file> | pythrust run <file> [arg ...] | pythrust lock [--ui] [--check] | pythrust workbench [--design] [file.pyr|file.md]";
 
+/// What `workbench`, and `run` of a program that imports `ui`, say in a
+/// build without the `ui` feature. `check` and `build` need no window here.
+#[cfg(not(feature = "ui"))]
+const NO_UI: &str =
+    "pythrust: this build has no native UI; rebuild pythrust with its default `ui` feature";
+
 /// The runtime library every native program links against. Found next
 /// to this executable, where `cargo build` puts it, unless overridden.
 #[cfg(not(windows))]
@@ -161,6 +167,12 @@ fn main() -> ExitCode {
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
     if args.first().is_some_and(|arg| arg == "workbench") {
+        #[cfg(not(feature = "ui"))]
+        {
+            eprintln!("{NO_UI}");
+            return ExitCode::FAILURE;
+        }
+        #[cfg(feature = "ui")]
         return ui::workbench(&args[1..]).unwrap_or_else(|message| {
             eprintln!("{message}");
             ExitCode::FAILURE
@@ -235,6 +247,11 @@ fn main() -> ExitCode {
             if !module.stubs.is_empty() && (project.ui.is_none() || !project.crates.is_empty()) =>
         {
             eprintln!("pythrust: {}", stdlib::RUST_RUN_GAP);
+            ExitCode::FAILURE
+        }
+        #[cfg(not(feature = "ui"))]
+        Command::Run if project.ui.is_some() => {
+            eprintln!("{NO_UI}");
             ExitCode::FAILURE
         }
         Command::Run => {

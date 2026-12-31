@@ -1326,6 +1326,12 @@ window. Invalid data, empty results and file errors have distinct states.
 
 ## Build and distribution
 
+The native UI is a default Cargo feature of the compiler. To leave out its
+window, font, clipboard and image libraries, build with
+`cargo build --locked -p pythrust-compiler -p pythrust-rt --no-default-features`. That
+compiler still checks and builds programs that import `ui`; it cannot `run`
+them or open Workbench.
+
 * The driver resolves a local module, explicit Rust binding or Python stub
   named ui before it falls back to the bundled source. The platform import
   `_pythrust_surface` is private while using the bundled library.
@@ -1354,7 +1360,7 @@ display. The compiler integrations are in
 `cargo test --locked --test interop ui_`. Use the two programs under
 `examples/native-ui` to test the graphical host.
 
-Run `cargo test --lib interp::studio` and `cargo test --bin pythrust workbench_protects`
+Run `cargo test --lib interp::ui::studio` and `cargo test --bin pythrust workbench_protects`
 for file, cancellation and draft tests. Run
 `cargo test --manifest-path crates/pythrust-surface/Cargo.toml` for input
 and scaling checks. With other Workbench windows closed, run

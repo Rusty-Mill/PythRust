@@ -61,6 +61,14 @@ jobs:
         run: |
           cargo clippy --locked --manifest-path crates/pythrust-surface/Cargo.toml --target-dir target/surface --all-targets -- -D warnings
           cargo test --locked --manifest-path crates/pythrust-surface/Cargo.toml --target-dir target/surface
+      # The `ui` feature is on by default; the compiler must also build and
+      # work without the window, font and image libraries (D500).
+      - name: Compiler without the native UI
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          cargo clippy --locked -p pythrust-compiler --no-default-features --all-targets --target-dir target/no-ui -- -D warnings
+          cargo build --locked -p pythrust-rt --target-dir target/no-ui
+          cargo test --locked -p pythrust-compiler --no-default-features --target-dir target/no-ui --bins --lib --test cli --test interop
       - name: Benchmark harness logic (no performance gate)
         if: runner.os == 'Linux'
         run: |

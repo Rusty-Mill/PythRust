@@ -602,7 +602,7 @@ mod resilience {
         let mut cmd = Command::new(std::env::current_exe().unwrap());
         cmd.args([
             "--exact",
-            "interp::studio::resilience::tree_helper",
+            "interp::ui::studio::resilience::tree_helper",
             "--nocapture",
         ])
         .env("PYTHRUST_TEST_TREE_ROLE", role)

@@ -11,22 +11,23 @@
 use crate::text;
 
 mod builtins;
-mod desktop;
-pub use desktop::Host;
-mod feeds;
 #[path = "../../../pythrust-rt/src/fsum.rs"]
 mod fsum;
+mod host;
+#[cfg(not(feature = "ui"))]
+use host::no_ui as ui;
+pub use host::Host;
 mod methods;
-mod mux;
 mod ops;
 mod python;
 mod release;
 mod rx;
 mod slice;
 mod stdlib;
-mod studio;
 mod table;
 mod tasks;
+#[cfg(feature = "ui")]
+mod ui;
 mod value;
 mod zip;
 
@@ -1047,7 +1048,7 @@ impl<'m> Interp<'m, '_> {
                         .iter()
                         .map(|arg| self.eval(&arg.value))
                         .collect::<Exec<'m, Vec<_>>>()?;
-                    return desktop::call(n, &values, span);
+                    return ui::call(n, &values, span);
                 }
                 if let Some(stub) = self.stubbed.get(n.as_str()).copied() {
                     let site = self.pinned.get(&func.span.start).copied();
