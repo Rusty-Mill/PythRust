@@ -1342,9 +1342,11 @@ fn analysis_never_holds() {
 /// hold, so their runs test the paths they name.
 #[test]
 fn the_hold_fixtures_hold_where_they_say() {
-    let walk = lowered(include_str!("../../../../examples/tasks_unmarked_walk.pyr"));
+    let walk = lowered(include_str!(
+        "../../../../tests/corpus/tasks/tasks_unmarked_walk.pyr"
+    ));
     assert_eq!(holds(&walk, "total").0, 1);
-    let p = lowered(include_str!("../../../../examples/for_hold.pyr"));
+    let p = lowered(include_str!("../../../../tests/corpus/basics/for_hold.pyr"));
     let held = [
         ("total", 1),
         ("pairs", 2),
@@ -1370,7 +1372,7 @@ fn the_hold_fixtures_hold_where_they_say() {
 fn the_held_loop_edge_fixtures_hold_where_they_say() {
     let fixtures = [
         (
-            include_str!("../../../../examples/for_hold_exits.pyr"),
+            include_str!("../../../../tests/corpus/basics/for_hold_exits.pyr"),
             &[
                 ("in_if", 1),
                 ("in_while", 1),
@@ -1385,7 +1387,7 @@ fn the_held_loop_edge_fixtures_hold_where_they_say() {
             ][..],
         ),
         (
-            include_str!("../../../../examples/for_hold_aliases.pyr"),
+            include_str!("../../../../tests/corpus/basics/for_hold_aliases.pyr"),
             &[
                 ("opt_alias", 0),
                 ("tuple_alias", 0),
@@ -1400,7 +1402,7 @@ fn the_held_loop_edge_fixtures_hold_where_they_say() {
             ][..],
         ),
         (
-            include_str!("../../../../examples/for_hold_raise.pyr"),
+            include_str!("../../../../tests/corpus/basics/for_hold_raise.pyr"),
             &[("main", 2)][..],
         ),
     ];

@@ -1,6 +1,7 @@
 //! Differential conformance harness. Thread E.
 //!
-//! Every `examples/<name>.pyr` program has a golden `<name>.out`: the
+//! Every `tests/corpus/<family>/<name>.pyr` program, and each of the few
+//! in `examples/` ([`SHOWN`]), has a golden `<name>.out`: the
 //! stdout it must print. The phase-2 subset is Python-compatible, so CPython
 //! is the oracle: `corpus_matches_cpython` checks each golden against
 //! `python3`, and `corpus_matches_pythrust` checks it against `pythrust run`.
@@ -39,7 +40,7 @@
 //!   infer) with a diagnostic containing `text`; it implies exit 1. Every
 //!   other program must pass `check`. `corpus_checks` asserts both.
 //!
-//! A program of several files is a directory `examples/modules/<name>/`
+//! A program of several files is a directory `tests/corpus/modules/<name>/`
 //! whose main file is `main.pyr` ([`modules`]).
 //!
 //! Environment:
@@ -262,7 +263,41 @@ fn repo_root() -> Res<PathBuf> {
 }
 
 fn corpus_dir() -> Res<PathBuf> {
-    Ok(repo_root()?.join("examples"))
+    Ok(repo_root()?.join("tests/corpus"))
+}
+
+/// The corpus programs kept in `examples/` for people to read; every
+/// other one is in a family of `tests/corpus`.
+const SHOWN: [&str; 5] = ["collatz", "fibonacci", "fizzbuzz", "hello", "primes"];
+
+/// The directories that hold corpus programs: `examples/` and each
+/// family of `tests/corpus`, but not `modules`, whose programs are
+/// directories ([`modules`]), nor `data`, the files programs read.
+fn corpus_dirs() -> Res<Vec<PathBuf>> {
+    let corpus = corpus_dir()?;
+    let entries = fs::read_dir(&corpus).map_err(|e| format!("{}: {e}", corpus.display()))?;
+    let mut dirs: Vec<PathBuf> = entries
+        .map(|e| e.map(|e| e.path()).map_err(|e| e.to_string()))
+        .collect::<Res<_>>()?;
+    dirs.retain(|p| p.is_dir() && !p.ends_with("modules") && !p.ends_with("data"));
+    dirs.push(repo_root()?.join("examples"));
+    Ok(dirs)
+}
+
+/// Every single-file corpus program, sorted by name.
+fn corpus_sources() -> Res<Vec<PathBuf>> {
+    let mut sources = Vec::new();
+    for dir in corpus_dirs()? {
+        sources.extend(list_sources(&dir)?);
+    }
+    sources.sort_by_key(|s| stem(s));
+    Ok(sources)
+}
+
+/// The corpus program `name`, whichever family it is in.
+fn corpus_source(name: &str) -> Res<PathBuf> {
+    let found = corpus_sources()?.into_iter().find(|s| stem(s) == name);
+    found.ok_or_else(|| format!("no corpus program `{name}`"))
 }
 
 fn golden_path(source: &Path) -> PathBuf {
@@ -284,9 +319,10 @@ fn list_sources(dir: &Path) -> Res<Vec<PathBuf>> {
     Ok(sources)
 }
 
-/// All programs in `dir`, each with its golden; a missing golden is an error.
-fn load_corpus(dir: &Path) -> Res<Vec<Case>> {
-    list_sources(dir)?.into_iter().map(load_case).collect()
+/// Every single-file corpus program with its golden; a missing golden is
+/// an error.
+fn load_corpus() -> Res<Vec<Case>> {
+    corpus_sources()?.into_iter().map(load_case).collect()
 }
 
 fn load_expect(source: &Path) -> Res<Expect> {
@@ -1104,16 +1140,13 @@ fn report(failures: Vec<String>) {
 }
 
 /// Blesses every program in `dir`, or checks each against CPython.
-fn cpython_failures(dir: &Path, blessing: bool) -> Res<Vec<String>> {
+fn cpython_failures(sources: Vec<PathBuf>, blessing: bool) -> Res<Vec<String>> {
     let mut failures = Vec::new();
-    if blessing {
-        for source in list_sources(dir)? {
-            failures.extend(bless(&source)?);
-        }
-        return Ok(failures);
-    }
-    for case in load_corpus(dir)? {
-        failures.extend(check_cpython(&case)?);
+    for source in sources {
+        failures.extend(match blessing {
+            true => bless(&source)?,
+            false => check_cpython(&load_case(source)?)?,
+        });
     }
     Ok(failures)
 }
@@ -1141,7 +1174,7 @@ fn check_mismatch(source: &Path, want: Option<&str>, got: Result<(), String>) ->
 #[test]
 fn corpus_checks() -> Res<()> {
     let mut failures = Vec::new();
-    for case in load_corpus(&corpus_dir()?)? {
+    for case in load_corpus()? {
         let got = check_source(&read(&case.source)?);
         let want = case.expect.check_error.as_deref();
         failures.extend(check_mismatch(&case.source, want, got));
@@ -1157,7 +1190,7 @@ fn corpus_checks() -> Res<()> {
 fn tempering_alone_rejects() -> Res<()> {
     let mut failures = Vec::new();
     let mut rejected = 0;
-    for case in load_corpus(&corpus_dir()?)? {
+    for case in load_corpus()? {
         if case.expect.check_error.is_none() {
             continue;
         }
@@ -1184,7 +1217,7 @@ fn tempering_alone_rejects() -> Res<()> {
 #[test]
 fn corpus_ownership_coverage() -> Res<()> {
     let mut failures = Vec::new();
-    for case in load_corpus(&corpus_dir()?)? {
+    for case in load_corpus()? {
         if case.expect.check_error.is_some() {
             continue;
         }
@@ -1217,7 +1250,7 @@ fn corpus_ownership_coverage() -> Res<()> {
 #[test]
 fn corpus_unkept_parameters_are_borrowed() -> Res<()> {
     let mut failures = Vec::new();
-    for case in load_corpus(&corpus_dir()?)? {
+    for case in load_corpus()? {
         let name = stem(&case.source);
         if !NATIVE.contains(&name.as_str()) {
             continue;
@@ -1330,14 +1363,14 @@ fn oracle_must_be_the_corpus_version() {
 fn corpus_matches_cpython() -> Res<()> {
     check_oracle()?;
     let blessing = std::env::var("PYTHRUST_BLESS").is_ok_and(|v| v == "1");
-    report(cpython_failures(&corpus_dir()?, blessing)?);
+    report(cpython_failures(corpus_sources()?, blessing)?);
     Ok(())
 }
 
 #[test]
 fn corpus_matches_pythrust() -> Res<()> {
     let mut failures = Vec::new();
-    for case in load_corpus(&corpus_dir()?)? {
+    for case in load_corpus()? {
         let got = run_pythrust(&case.source)?;
         failures.extend(mismatch(&case, &got));
     }
@@ -1350,7 +1383,7 @@ fn tempered_matches_loose() -> Res<()> {
     let dir = scratch("loose")?;
     let mut failures = Vec::new();
     let mut tempered = 0;
-    for case in load_corpus(&corpus_dir()?)? {
+    for case in load_corpus()? {
         // A program tempering rejects means nothing tempered to compare.
         if case.expect.check_error.is_some() {
             continue;
@@ -1761,7 +1794,7 @@ fn a_linux_build_keeps_its_symbols_only_when_asked() -> Res<()> {
 fn corpus_errors_fail_build() -> Res<()> {
     let dir = scratch("errors")?;
     let mut failures = Vec::new();
-    for case in load_corpus(&corpus_dir()?)? {
+    for case in load_corpus()? {
         let Some(want) = case.expect.check_error.as_deref() else {
             continue;
         };
@@ -1791,7 +1824,7 @@ fn corpus_matches_native() -> Res<()> {
     let mut failures = Vec::new();
     let mut built = Vec::new();
     let mut sizes = Vec::new();
-    for case in load_corpus(&corpus_dir()?)? {
+    for case in load_corpus()? {
         if case.expect.check_error.is_some() {
             continue;
         }
@@ -1983,7 +2016,7 @@ fn a_refused_thread_ends_the_program() -> Res<()> {
 /// limitation, while `run` accepts it (`exception_list_cycle`).
 #[test]
 fn build_refuses_an_exception_that_may_close_a_cycle() -> Res<()> {
-    let source = corpus_dir()?.join("exception_list_cycle.pyr");
+    let source = corpus_source("exception_list_cycle")?;
     let out = Command::new(pythrust_bin()?)
         .arg("build")
         .arg(&source)
@@ -2006,7 +2039,7 @@ fn build_refuses_an_exception_that_may_close_a_cycle() -> Res<()> {
 /// store, since `run` may show the key as `True` there.
 #[test]
 fn build_refuses_a_bool_key_stored_in_generic_code() -> Res<()> {
-    let source = corpus_dir()?.join("dict_bool_key_generic.pyr");
+    let source = corpus_source("dict_bool_key_generic")?;
     let out = Command::new(pythrust_bin()?)
         .arg("build")
         .arg(&source)
@@ -3255,7 +3288,7 @@ fn the_race_detector_reports_injected_races() -> Res<()> {
     let dir = scratch("calibrate")?;
     let mut failures = Vec::new();
     for (name, fault) in INJECTED {
-        let exe = build_with_runtime(&corpus_dir()?.join(format!("{name}.pyr")), &dir, &rt)?;
+        let exe = build_with_runtime(&corpus_source(name)?, &dir, &rt)?;
         for (injected, want) in [(fault, TSAN_EXIT), ("", 0)] {
             let got = run(
                 Command::new("taskset")
@@ -3370,16 +3403,20 @@ fn build_takes_option_like_directories_as_paths() -> Res<()> {
 
 #[test]
 fn corpus_is_complete() -> Res<()> {
-    let dir = corpus_dir()?;
-    let cases = load_corpus(&dir)?;
+    let cases = load_corpus()?;
     assert!(
         cases.len() >= 20,
         "M2 wants 20+ programs, have {}",
         cases.len()
     );
     assert!(cases.iter().any(|c| c.expect.deviation.is_some()));
-    for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
-        let path = entry.map_err(|e| e.to_string())?.path();
+    let mut paths = Vec::new();
+    for dir in corpus_dirs()? {
+        for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
+            paths.push(entry.map_err(|e| e.to_string())?.path());
+        }
+    }
+    for path in paths {
         if path.extension().is_none_or(|x| x != "out") {
             continue;
         }
@@ -3404,6 +3441,29 @@ fn corpus_is_complete() -> Res<()> {
             );
         }
     }
+    Ok(())
+}
+
+/// `NATIVE_GAPS`, scratch copies and `docs/` name a program without its
+/// family, so no two families share one. A program in the corpus root
+/// would never run, and one added to `examples/` belongs in a family.
+#[test]
+fn corpus_programs_have_one_name_and_a_family() -> Res<()> {
+    let names: Vec<String> = corpus_sources()?.iter().map(|s| stem(s)).collect();
+    let twice: Vec<&String> = names
+        .windows(2)
+        .filter(|w| w[0] == w[1])
+        .map(|w| &w[0])
+        .collect();
+    assert!(twice.is_empty(), "programs in two families: {twice:?}");
+    let loose = list_sources(&corpus_dir()?)?;
+    assert!(loose.is_empty(), "move into a family: {loose:?}");
+    let shown = list_sources(&repo_root()?.join("examples"))?;
+    let shown: Vec<String> = shown.iter().map(|s| stem(s)).collect();
+    assert_eq!(
+        shown, SHOWN,
+        "a new program goes in `tests/corpus/<family>/` (its README lists them)"
+    );
     Ok(())
 }
 
@@ -3608,7 +3668,7 @@ fn write(path: &Path, text: &str) -> Res<()> {
 fn missing_golden_fails_check() -> Res<()> {
     let dir = scratch("missing")?;
     write(&dir.join("p.pyr"), "print(1)\n")?;
-    assert!(cpython_failures(&dir, false).is_err());
+    assert!(cpython_failures(list_sources(&dir)?, false).is_err());
     dir.pass();
     Ok(())
 }
@@ -3617,9 +3677,15 @@ fn missing_golden_fails_check() -> Res<()> {
 fn bless_creates_missing_golden() -> Res<()> {
     let dir = scratch("create")?;
     write(&dir.join("p.pyr"), "print(1)\n")?;
-    assert_eq!(cpython_failures(&dir, true)?, Vec::<String>::new());
+    assert_eq!(
+        cpython_failures(list_sources(&dir)?, true)?,
+        Vec::<String>::new()
+    );
     assert_eq!(read(&dir.join("p.out"))?, "1\n");
-    assert_eq!(cpython_failures(&dir, false)?, Vec::<String>::new());
+    assert_eq!(
+        cpython_failures(list_sources(&dir)?, false)?,
+        Vec::<String>::new()
+    );
     dir.pass();
     Ok(())
 }
@@ -3629,7 +3695,7 @@ fn bless_keeps_golden_on_unexpected_exit() -> Res<()> {
     let dir = scratch("keep")?;
     write(&dir.join("p.pyr"), "print(1)\nprint(1 // 0)\n")?;
     write(&dir.join("p.out"), "old\n")?;
-    assert_eq!(cpython_failures(&dir, true)?.len(), 1);
+    assert_eq!(cpython_failures(list_sources(&dir)?, true)?.len(), 1);
     assert_eq!(read(&dir.join("p.out"))?, "old\n");
     dir.pass();
     Ok(())
@@ -3640,7 +3706,10 @@ fn bless_skips_deviations() -> Res<()> {
     let dir = scratch("deviation")?;
     write(&dir.join("p.pyr"), "# deviation: test\nprint(2)\n")?;
     write(&dir.join("p.out"), "hand\n")?;
-    assert_eq!(cpython_failures(&dir, true)?, Vec::<String>::new());
+    assert_eq!(
+        cpython_failures(list_sources(&dir)?, true)?,
+        Vec::<String>::new()
+    );
     assert_eq!(read(&dir.join("p.out"))?, "hand\n");
     dir.pass();
     Ok(())

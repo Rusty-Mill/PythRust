@@ -1,5 +1,5 @@
 //! Programs of several files (step 3, #1220). Each directory
-//! `examples/modules/<name>/` is a program: its main file `main.pyr`,
+//! `tests/corpus/modules/<name>/` is a program: its main file `main.pyr`,
 //! which holds the directives, its golden `main.out`, and the modules
 //! and directories beside them. CPython runs a copy of the tree with
 //! every `.pyr` loosened and renamed `.py`, its root on `sys.path` (D78);

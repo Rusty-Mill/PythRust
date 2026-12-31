@@ -74,7 +74,7 @@ Go down this list only as far as the question needs; most findings are settled b
 code, the docs and a probe.
 
 1. **This repo**: the code, its tests (`own/tests.rs`, `lower/tests.rs`, `infer/tests.rs`,
-   `tests/conformance.rs`, `tests/cli.rs`), the corpus under `examples/` (`.pyr` with
+   `tests/conformance.rs`, `tests/cli.rs`), the corpus under `tests/corpus/` (`.pyr` with
    `.out` goldens, `# deviation:` and `# expect-error:` markers), and the fix commits
    that answered earlier reviews (`git log --grep=review --grep=Dottius --grep="Nano's"
    -- crates docs`). Cite `path:line`.

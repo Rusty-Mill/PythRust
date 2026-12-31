@@ -234,7 +234,9 @@ mod tests {
 
     #[test]
     fn the_corpus_fixture_clones_the_extreme_divisors() {
-        let got = clones(include_str!("../../../../examples/const_divisor.pyr"));
+        let got = clones(include_str!(
+            "../../../../tests/corpus/basics/const_divisor.pyr"
+        ));
         for extreme in [i64::MAX, i64::MIN] {
             for scalar in [false, true] {
                 assert!(

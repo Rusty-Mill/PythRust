@@ -2,7 +2,7 @@
 # block, read-only so every backend can share the one input file.
 import concurrent.futures
 
-PATH = "../../examples/data/with_open.txt"
+PATH = "../../tests/corpus/data/with_open.txt"
 
 
 def state(f):

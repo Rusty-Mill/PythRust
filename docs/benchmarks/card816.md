@@ -95,7 +95,7 @@ control's text is unchanged (320710 both).
 
 ## Parity and checks
 
-- `examples/const_divisor.pyr` (in `NATIVE`, golden from CPython 3.13):
+- `tests/corpus/basics/const_divisor.pyr` (in `NATIVE`, golden from CPython 3.13):
   extreme and signed numerators against literal divisors 10, -10, 3, -7,
   1, 2, `i64::MAX` and `i64::MIN`; the fallbacks -1, 0 and dynamic
   divisors; a redefined parameter; recursion with a literal divisor; a
