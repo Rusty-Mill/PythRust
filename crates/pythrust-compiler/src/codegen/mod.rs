@@ -37,6 +37,7 @@ mod constarg;
 mod dictread;
 mod exc;
 mod fieldkey;
+mod gridwrite;
 mod leaf;
 mod lit;
 mod num;
@@ -184,6 +185,7 @@ enum Rt {
     SeqGet,
     IntListGet,
     SeqGet2,
+    SeqSet2,
     PlainListGet,
     SeqHold,
     SeqReleaseHeld,
@@ -313,7 +315,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 175] = [
+    const ALL: [Rt; 176] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -363,6 +365,7 @@ impl Rt {
         Rt::SeqGet,
         Rt::IntListGet,
         Rt::SeqGet2,
+        Rt::SeqSet2,
         Rt::PlainListGet,
         Rt::SeqHold,
         Rt::SeqReleaseHeld,
@@ -542,6 +545,7 @@ impl Rt {
             Rt::SeqGet => "pt_seq_get",
             Rt::IntListGet => "pt_int_list_get",
             Rt::SeqGet2 => "pt_seq_get2",
+            Rt::SeqSet2 => "pt_seq_set2",
             Rt::PlainListGet => "pt_plain_list_get",
             Rt::SeqHold => "pt_seq_hold",
             Rt::SeqReleaseHeld => "pt_seq_release_held",
@@ -713,6 +717,7 @@ impl Rt {
             Rt::FieldPush => (vec![ptr, I64, ptr, ptr], None),
             Rt::SeqLen | Rt::SeqLenHeld => (vec![ptr], Some(I64)),
             Rt::SeqGet2 => (vec![ptr, I64, I64, I64, ptr], Some(I64)),
+            Rt::SeqSet2 => (vec![ptr, I64, I64, I64], Some(I8)),
             Rt::SeqGetAtHeld | Rt::SeqItemAtHeld => (vec![ptr, I64], Some(I64)),
             Rt::SeqGet | Rt::IntListGet | Rt::PlainListGet | Rt::SeqGetHeld | Rt::SeqItemHeld => {
                 (vec![ptr, I64, ptr], Some(I64))
@@ -1200,8 +1205,17 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
         g.field_keys = fieldkey::plan(func, types, &reads, |b| {
             merged.contains(&b) || diamonds.contains_key(&b)
         });
+        // An item write through a row read only for it is made where
+        // the row's read stood, by one call: the write's own block is
+        // not emitted, nor the release of the row no one took.
+        let writes = gridwrite::writes(func, types, |b| {
+            merged.contains(&b) || diamonds.contains_key(&b)
+        });
+        let written: std::collections::BTreeSet<BlockId> = writes.values().map(|w| w.ok).collect();
+        let undropped: std::collections::BTreeSet<BlockId> =
+            writes.values().filter_map(|w| w.drops).collect();
         for (i, block) in func.blocks.iter().enumerate() {
-            if merged.contains(&BlockId(i)) {
+            if merged.contains(&BlockId(i)) || written.contains(&BlockId(i)) {
                 continue;
             }
             if i > 0 {
@@ -1211,7 +1225,8 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
                 g.inst(&make)?;
             }
             let rest;
-            let block = match read_at.contains(&BlockId(i)) {
+            let headless = read_at.contains(&BlockId(i)) || undropped.contains(&BlockId(i));
+            let block = match headless {
                 true => {
                     rest = ir::Block {
                         insts: block.insts.iter().skip(1).cloned().collect(),
@@ -1221,6 +1236,10 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
                 }
                 false => block,
             };
+            if let Some(write) = writes.get(&BlockId(i)) {
+                g.write_head(block, write)?;
+                continue;
+            }
             match (
                 diamonds.get(&BlockId(i)),
                 &block.term,

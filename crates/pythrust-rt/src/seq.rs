@@ -2344,6 +2344,33 @@ fn item2(rows: &[u64], i: i64, j: i64, plus: i64) -> Result<u64, u8> {
     at.copied().ok_or(2)
 }
 
+/// `g[i][j] = v` on a list `g` of lists of ints, floats or bools, by
+/// one call: the row is found under `g`'s borrow and written in place,
+/// with no reference to it taken. The result is 0 when the element is
+/// stored, 1 when `i` is out of range and 2 when `j` is; a failed
+/// store changes nothing.
+///
+/// # Safety
+///
+/// `g` is a live list whose elements are lists of ints, floats or
+/// bools.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_seq_set2(g: *const PtSeq, i: i64, j: i64, v: u64) -> u8 {
+    // SAFETY: guaranteed by the caller.
+    let g = unsafe { seq(g as u64) };
+    let rows = g.items.borrow();
+    let Some(row) = position(i, rows.len()).and_then(|k| rows.get(k)) else {
+        return 1;
+    };
+    // SAFETY: an element of a live list of lists is a live list, and
+    // stays one while the outer list is borrowed.
+    let row = unsafe { seq(*row) };
+    match row.items.replace(j, v, |_| {}) {
+        Some(_) => 0,
+        None => 2,
+    }
+}
+
 /// Ordinary integer-list store. A failed bounds check changes nothing.
 /// The same `Slot::replace` borrow/synchronization path is retained;
 /// integer slots need no retain, transitive marking or release.
@@ -5095,6 +5122,48 @@ mod tests {
             assert_eq!(seq(list as u64).rc.get(), 1);
             pt_seq_dec(list);
             pt_seq_dec(inner);
+        }
+    }
+
+    #[test]
+    fn two_indexes_write_an_element_and_say_which_step_failed() {
+        let (a, b) = (make(b"li", &[1, 2, 3]), make(b"li", &[7]));
+        let g = make(b"lli", &[a as u64, b as u64]);
+        // SAFETY: `g` and its rows live until their decs below.
+        let write = |i, j, v| unsafe { pt_seq_set2(g, i, j, v) };
+        let row = |s: *mut PtSeq| {
+            // SAFETY: as above.
+            unsafe { seq(s as u64) }.items.borrow().to_vec()
+        };
+        // SAFETY: as above.
+        let rows = unsafe { (seq(a as u64).rc.get(), seq(b as u64).rc.get()) };
+        // An element, from either end of either list.
+        assert_eq!(write(0, 2, 30), 0);
+        assert_eq!(write(-2, -3, 10), 0);
+        assert_eq!(write(-1, 0, 70), 0);
+        assert_eq!((row(a), row(b)), (vec![10, 2, 30], vec![70]));
+        // The outer index out of range, whatever the inner one is.
+        for i in [2, -3, i64::MAX, i64::MIN] {
+            assert_eq!(write(i, 0, 5), 1, "{i}");
+            assert_eq!(write(i, i64::MAX, 5), 1, "{i}");
+        }
+        // The inner index out of range.
+        for j in [3, -4, i64::MAX, i64::MIN] {
+            assert_eq!(write(0, j, 5), 2, "{j}");
+        }
+        assert_eq!(write(1, 1, 5), 2);
+        // A failed store changed nothing; none took a reference to a
+        // row, and none holds a borrow.
+        assert_eq!((row(a), row(b)), (vec![10, 2, 30], vec![70]));
+        // SAFETY: as above.
+        unsafe {
+            assert_eq!((seq(a as u64).rc.get(), seq(b as u64).rc.get()), rows);
+            pt_seq_push(a, 4);
+            assert_eq!(write(0, 3, 40), 0);
+            assert_eq!(row(a), vec![10, 2, 30, 40]);
+            pt_seq_dec(g);
+            pt_seq_dec(a);
+            pt_seq_dec(b);
         }
     }
 

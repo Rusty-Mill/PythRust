@@ -1,0 +1,8 @@
+# expect-exit: 1
+# A write by two indexes whose item is out of range, never caught: the
+# store's error, at the whole target (D349).
+g = [[1, 2], [3]]
+g[0][-2] = 5
+print(g)
+g[1][1] = 6
+print("unreachable")

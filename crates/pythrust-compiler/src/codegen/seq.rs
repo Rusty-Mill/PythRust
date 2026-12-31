@@ -12,8 +12,8 @@ use crate::exc::ExcKind;
 use crate::ir::{self, CmpOp, Compound, LocalId, Operand, Rvalue, Ty, TypeId, View};
 use crate::span::Span;
 
-const LIST_INDEX: &str = "list index out of range";
-const LIST_STORE: &str = "list assignment index out of range";
+pub(super) const LIST_INDEX: &str = "list index out of range";
+pub(super) const LIST_STORE: &str = "list assignment index out of range";
 const RANGE_INDEX: &str = "range object index out of range";
 const STR_INDEX: &str = "string index out of range";
 
