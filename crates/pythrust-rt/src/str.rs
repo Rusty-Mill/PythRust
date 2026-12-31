@@ -1436,7 +1436,18 @@ pub unsafe extern "C" fn pt_str_part(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pt_str_is(s: *const PtStr, kind: u8) -> u8 {
     // SAFETY: guaranteed by the caller.
-    let s = unsafe { borrow(s).text() };
+    let s = unsafe { borrow(s) };
+    if s.is_ascii() {
+        // ASCII text is letters or digits byte by byte, with no `str`
+        // made of it (a short string's is checked whole each time).
+        let bytes = s.bytes();
+        let all = match kind {
+            0 => bytes.iter().all(u8::is_ascii_alphabetic),
+            _ => bytes.iter().all(u8::is_ascii_digit),
+        };
+        return u8::from(!bytes.is_empty() && all);
+    }
+    let s = s.text();
     u8::from(if kind == 0 {
         text::is_alpha(s)
     } else {
@@ -1792,7 +1803,9 @@ pub unsafe extern "C" fn pt_fmt_str(s: *const PtStr, spec: *const PtStr) -> *mut
 pub unsafe extern "C" fn pt_write_str(s: *const PtStr) {
     // SAFETY: guaranteed by the caller.
     let s = unsafe { borrow(s) };
-    crate::write(s.text().as_bytes());
+    // The bytes as they are: asking a short string for its `str`
+    // checks it whole, which printing has no use for.
+    crate::write(s.bytes());
 }
 
 /// Fresh string slice by Unicode code points, without normalization.
