@@ -60,6 +60,7 @@ for Mill Board, the decision inbox, Waiting on you and Portfolio.
 - `examples/`: the conformance corpus, plus `native-ui/` for desktop examples
 - `bench/`: benchmark programs and harnesses
 - `ci/`: scripts CI runs, and manual UI checks in `ci/ui/`
+- `tools/`: a launcher for Workbench with a live terminal
 - `docs/`: design, grammar, roadmap, decisions and research
 
 ## Capabilities

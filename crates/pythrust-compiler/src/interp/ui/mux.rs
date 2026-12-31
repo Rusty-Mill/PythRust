@@ -136,7 +136,7 @@ impl Client {
             .spawn()
             .map_err(|e| {
                 io::Error::other(format!(
-                    "Cannot start {} ({e}). Build tools/mux-bridge.",
+                    "Cannot start {} ({e}). Build rusty_mux_pythrust from rusty_mill.",
                     path.display()
                 ))
             })?;
