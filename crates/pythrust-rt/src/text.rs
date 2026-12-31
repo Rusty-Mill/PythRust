@@ -39,6 +39,12 @@ pub fn find_from(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         return find_by_words(hay, (*first, rest), from, last_start);
     }
     // A few bytes are looked at one by one sooner than words are set up.
+    if rest.is_empty() {
+        // One byte (a separator, a character tested with `in`): nothing
+        // follows it to compare at each place.
+        let found = hay.get(from..)?.iter().position(|b| b == first);
+        return found.map(|at| from + at);
+    }
     let mut at = from;
     while at <= last_start {
         if hay[at] == *first && hay[at + 1..at + needle.len()] == *rest {
