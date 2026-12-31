@@ -74,6 +74,9 @@ def main():
         "fallback": (pair + "total = 0\nfor i in range(100):\n    t = pair(i, 1)\n    total += t[0] + t[1]\nprint(total)\n", 100, 100),
         "mixed": (pair + "total = 0\nfor i in range(100):\n    a, b = pair(i, 1)\n    t = pair(i, 1)\n    total += a + b + t[0] + t[1]\nprint(total)\n", 200, 100),
         "paths": ("def pair(n: int) -> tuple[int, int]:\n    text = str(n)\n    if n == 0:\n        return -9223372036854775808, 9223372036854775807\n    try:\n        return len(text), 10 // (n - 1)\n    except ZeroDivisionError:\n        return 100, 200\nfor i in range(100):\n    a, b = pair(i % 3)\nprint(a, b)\n", 100, 0),
+        # D359: three ints leave the clone through the caller's slot.
+        "triple": ("def tri(a: int) -> tuple[int, int, int]:\n    return a, a + 1, a + 2\ntotal = 0\nfor i in range(100):\n    a, b, c = tri(i)\n    total += a + b + c\nprint(total)\n", 100, 0),
+        "triple_fallback": ("def tri(a: int) -> tuple[int, int, int]:\n    return a, a + 1, a + 2\ntotal = 0\nfor i in range(100):\n    t = tri(i)\n    total += t[0] + t[1] + t[2]\nprint(total)\n", 100, 100),
         "startup": ("pass\n", 0, 0),
     }
     if not args.verify_only:

@@ -1,0 +1,99 @@
+# Functions that return a tuple of two to four ints, floats and bools,
+# unpacked where they are called: three ints, mixed kinds, more than
+# one return, a return on the way out of a handler, a raise instead of
+# a return, a literal divisor, recursion, a method. Then the calls
+# whose tuple is kept whole, and the tuples that are not such a tuple.
+class Box:
+    def __init__(self, n: int) -> None:
+        self.n = n
+    def parts(self, k: int) -> tuple[int, int, bool]:
+        return (self.n // k, self.n % k, self.n % k == 0)
+def tri(a: int) -> tuple[int, int, int]:
+    return (a, a + 1, a + 2)
+def quad(a: int, f: float) -> tuple[int, float, bool, int]:
+    return (a * 2, f * 0.5, a % 3 == 0, a - 1)
+def halves(a: float) -> tuple[float, float]:
+    return (a + 0.25, a * a)
+def flag(a: int) -> tuple[bool, float, float]:
+    if a % 2 == 0:
+        return (True, 1.5, a / 4)
+    return (False, -2.25, a / 8)
+def safe(a: int, b: int) -> tuple[int, int, bool]:
+    try:
+        return (a // b, a % b, True)
+    except ZeroDivisionError:
+        return (0, 0, False)
+def strict(a: int) -> tuple[int, int, int]:
+    if a < 0:
+        raise ValueError("negative")
+    return (a, a * a, a * a * a)
+def split(a: int, d: int) -> tuple[int, int, int]:
+    return (a // d, a % d, a)
+def fib(n: int) -> tuple[int, int, int]:
+    if n == 0:
+        return (0, 1, 0)
+    a, b, depth = fib(n - 1)
+    return (b, a + b, depth + 1)
+def five(a: int) -> tuple[int, int, int, int, int]:
+    return (a, a + 1, a + 2, a + 3, a + 4)
+def named(a: int) -> tuple[int, float, str]:
+    return (a, a * 0.5, "n" + str(a))
+def run(n: int) -> None:
+    total = 0
+    ft = 0.0
+    cnt = 0
+    box = Box(17)
+    for i in range(n):
+        x, y, z = tri(i)
+        q, r, s, t = quad(i, 3.0)
+        u, v = halves(0.5)
+        b, c, d = flag(i)
+        e, f, ok = safe(i, i % 4)
+        g, h, m = split(i, 7)
+        p, o, even = box.parts(i + 1)
+        total += x + y + z + q + t + e + f + g + h + m + p + o
+        ft += r + u + v + c + d
+        if s and b and ok and not even:
+            cnt += 1
+    print(total, ft, cnt)
+run(1000)
+a, b, c = tri(4)
+print(a, b, c, tri(4), quad(3, 1.0), halves(2.0), flag(3))
+whole = tri(7)
+x, y, z = whole
+print(whole, x + y + z, tri(9)[1], [tri(1), tri(2)])
+print(fib(30), five(1), named(3))
+lo, hi, depth = fib(60)
+print(lo, hi, depth)
+v1, v2, v3, v4, v5 = five(10)
+n1, n2, n3 = named(4)
+print(v1 + v5, n1, n2, n3)
+for k in [3, -3]:
+    try:
+        s1, s2, s3 = strict(k)
+        print(s1, s2, s3)
+    except ValueError as err:
+        print("refused", err)
+print(safe(7, 0), safe(7, 2))
+def edge(k: int) -> tuple[int, float, bool, int]:
+    if k == 0:
+        return (-9223372036854775808, -0.0, True, 9223372036854775807)
+    if k == 1:
+        return (9223372036854775807, float("inf"), False, -9223372036854775808)
+    return (0, float("nan"), True, -1)
+def bools(k: int) -> tuple[bool, bool, bool, bool]:
+    return (k % 2 == 1, k // 2 % 2 == 1, k // 4 % 2 == 1, k // 8 % 2 == 1)
+def lead(k: int) -> tuple[bool, int, float]:
+    return (k > 0, k, k * 1.0)
+def last(k: int) -> tuple[float, int, bool]:
+    return (k * 1.0, k, k > 0)
+for k in range(3):
+    e_lo, e_f, e_b, e_hi = edge(k)
+    print(e_lo, e_f, e_b, e_hi, e_f != e_f)
+for k in range(16):
+    b0, b1, b2, b3 = bools(k)
+    print(k, b0, b1, b2, b3)
+for k in [-1, 1]:
+    p0, p1, p2 = lead(k)
+    q0, q1, q2 = last(k)
+    print(p0, p1, p2, q0, q1, q2)

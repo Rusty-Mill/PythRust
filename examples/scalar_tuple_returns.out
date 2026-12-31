@@ -1,0 +1,30 @@
+3818406 95750.0 83
+4 5 6 (4, 5, 6) (6, 0.5, True, 2) (2.25, 4.0) (False, -2.25, 0.375)
+(7, 8, 9) 24 10 [(1, 2, 3), (2, 3, 4)]
+(832040, 1346269, 30) (1, 2, 3, 4, 5) (3, 1.5, 'n3')
+1548008755920 2504730781961 60
+24 4 2.0 n4
+3 9 27
+refused negative
+(0, 0, False) (3, 1, True)
+-9223372036854775808 -0.0 True 9223372036854775807 False
+9223372036854775807 inf False -9223372036854775808 False
+0 nan True -1 True
+0 False False False False
+1 True False False False
+2 False True False False
+3 True True False False
+4 False False True False
+5 True False True False
+6 False True True False
+7 True True True False
+8 False False False True
+9 True False False True
+10 False True False True
+11 True True False True
+12 False False True True
+13 True False True True
+14 False True True True
+15 True True True True
+False -1 -1.0 -1.0 -1 False
+True 1 1.0 1.0 1 True

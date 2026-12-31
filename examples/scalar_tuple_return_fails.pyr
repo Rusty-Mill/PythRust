@@ -1,0 +1,11 @@
+# expect-exit: 1
+# A function that returns a tuple of scalars raises instead: the
+# exception leaves the unpacking call as it leaves any other.
+def strict(a: int) -> tuple[int, int, float]:
+    if a < 0:
+        raise ValueError("negative")
+    return (a, a * a, a / 2)
+x, y, z = strict(2)
+print(x, y, z)
+x, y, z = strict(-2)
+print(x, y, z)

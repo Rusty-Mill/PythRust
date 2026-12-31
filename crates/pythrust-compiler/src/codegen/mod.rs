@@ -1060,7 +1060,7 @@ impl<'r> Codegen<'r> {
     fn define(&mut self, id: ClifFunc, what: Ctx<'_>) -> Result<()> {
         let mut ctx = Context::new();
         ctx.func.signature = if what.scalar_return {
-            self.pair_signature(what.func)
+            self.pair_signature(what.types, what.func)
         } else {
             self.signature(what.func)
         };
@@ -1122,7 +1122,7 @@ struct FnGen<'b, 'c, 'r> {
     types: &'c [Compound],
     vars: Vec<Variable>,
     /// Proven pair temporaries (and, in a clone, its return chain).
-    pair_vars: HashMap<LocalId, [Variable; 2]>,
+    pair_vars: HashMap<LocalId, Vec<Variable>>,
     /// For each loop's hold, the length of its list as the loop took it
     /// under the hold (0 before it has), and a place for a read's item to meet from its two
     /// paths ([`FnGen::held_item`]).
@@ -1130,6 +1130,8 @@ struct FnGen<'b, 'c, 'r> {
     /// The locals that only hold string literals, which are not counted.
     literals: lit::Literals,
     scalar_return: bool,
+    /// In a clone that writes its tuple through a pointer, the pointer.
+    scalar_out: Option<Value>,
     blocks: Vec<cranelift_codegen::ir::Block>,
     /// The running thread's `PtCtx`, the hidden first parameter.
     ctx: Value,
@@ -1193,11 +1195,21 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             };
             b.def_var(*var, v);
         }
+        // A clone that does not return its tuple as results takes, after
+        // its parameters, where to write it.
+        let scalar_out = match scalar_return && !pair::returned_in_results(types, func) {
+            true => Some(
+                (params.get(func.params.len()).copied())
+                    .ok_or_else(|| backend(format!("`{}` has nowhere to return", func.name)))?,
+            ),
+            false => None,
+        };
         let mut pair_locals = plan.calls.clone();
         if scalar_return {
             pair_locals.extend(&plan.returns);
         }
-        let pair_vars = pair::variables(&mut b, pair_locals);
+        let pair_vars =
+            pair::field_variables(&mut b, pair_locals, types, func, |ty| cg.clif_ty(ty));
         let holds = (0..func.locals.len()).filter(|l| matches!(func.locals[*l], Ty::Held(_)));
         let held_vars = pair::variables(&mut b, holds.map(LocalId).collect());
         let mut g = FnGen {
@@ -1211,6 +1223,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             held_vars,
             literals: lit::literals(func),
             scalar_return,
+            scalar_out,
             blocks,
             ctx: ctx_param,
             raise_to: None,
@@ -2029,18 +2042,16 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             let deeper = self.b.ins().iadd_imm_s(depth, 1);
             self.b.ins().store(flags, deeper, addr, CTX_DEPTH);
         }
+        if scalar {
+            self.scalar_call(fref, args, dest)?;
+            if counted {
+                self.b.ins().store(flags, depth, addr, CTX_DEPTH);
+            }
+            return Ok(self.b.ins().iconst(self.cg.ptr, 0));
+        }
         let call = self.b.ins().call(fref, &args);
         if counted {
             self.b.ins().store(flags, depth, addr, CTX_DEPTH);
-        }
-        if scalar {
-            let vals = self.b.inst_results(call);
-            let vals = match vals {
-                [a, b] => [*a, *b],
-                _ => return Err(backend("scalar call without two results".into())),
-            };
-            self.set_pair(dest, vals)?;
-            return Ok(self.b.ins().iconst(self.cg.ptr, 0));
         }
         match self.b.inst_results(call).first() {
             Some(v) => Ok(*v),
@@ -2264,10 +2275,7 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
                 let (t, e) = (self.block(*then), self.block(*orelse));
                 self.b.ins().brif(c, t, &[], e, &[]);
             }
-            Term::Return(Operand::Local(l)) if self.scalar_return => {
-                let vals = self.pair_values(*l)?;
-                self.b.ins().return_(&vals);
-            }
+            Term::Return(Operand::Local(l)) if self.scalar_return => self.scalar_return(*l)?,
             Term::Return(op) => {
                 let vals = match self.func.ret {
                     Ty::None => vec![],
