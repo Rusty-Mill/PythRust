@@ -1,0 +1,7 @@
+# expect-exit: 1
+# The length of a dict's list whose key is missing, never caught: the
+# `KeyError` holds the key.
+d = {1: [0, 0], 2: []}
+print(len(d[1]), len(d[2]))
+print(len(d[3]))
+print("unreachable")

@@ -1,0 +1,10 @@
+# expect-exit: 1
+# An append to a dict's list whose key is missing, inside a function
+# and never caught: the `KeyError` holds the key.
+def add(d: dict[str, list[int]], k: str) -> int:
+    d[k].append(1)
+    return len(d[k])
+d = {"a": [0]}
+print(add(d, "a"), d)
+print(add(d, "b"))
+print("unreachable")
