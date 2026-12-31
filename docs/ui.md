@@ -1329,7 +1329,7 @@ window. Invalid data, empty results and file errors have distinct states.
 
 The native UI is a default Cargo feature of the compiler. To leave out its
 window, font, clipboard and image libraries, build with
-`cargo build --locked -p pythrust-compiler --no-default-features`. That
+`cargo build --locked -p pythrust-compiler -p pythrust-rt --no-default-features`. That
 compiler still checks and builds programs that import `ui`; it cannot `run`
 them or open Workbench.
 
