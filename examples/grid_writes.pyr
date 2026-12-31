@@ -4,7 +4,8 @@
 # share is written once and seen twice; inside a loop over the outer
 # list; a ragged list; and a write whose row and item are both out of
 # range, which is the row's error; and a write that succeeds after one
-# that failed in the same pass, and one under `finally` (D349).
+# that failed in the same pass, and one under `finally` (D349); and
+# the same for a store of the old value changed by arithmetic.
 def fill(g: list[list[int]], fs: list[list[float]], bs: list[list[bool]]) -> None:
     for i in range(len(g)):
         for j in range(len(g[i])):
@@ -54,6 +55,50 @@ def after(g: list[list[int]]) -> None:
         finally:
             g[-1][0] = k + 50
     print(g)
+def bump(g: list[list[int]], fs: list[list[float]]) -> None:
+    for i in range(len(g)):
+        for j in range(len(g[i])):
+            g[i][j] += i - j
+            g[i][j] *= 2
+    g[-1][-1] -= 5
+    g[0][1] += g[0][1]
+    fs[0][0] += 1
+    fs[-1][0] *= 1.5
+    fs[0][1] -= fs[0][0] / 4.0
+    print(g, fs)
+    for bad in [5, -6]:
+        try:
+            g[bad][0] += 1
+        except IndexError as e:
+            print("row", e)
+        try:
+            g[0][bad] += 1
+        except IndexError as e:
+            print("item", e)
+        try:
+            g[bad][bad] -= 1
+        except IndexError as e:
+            print("both", e)
+    row = [1, 2]
+    twice = [row, row]
+    twice[0][0] += 10
+    twice[1][0] += 10
+    print(g, twice)
+def later(g: list[list[int]]) -> None:
+    for k in [3, 0, -5, 1]:
+        try:
+            g[k][0] += 10
+        except IndexError as e:
+            print("row", k, e)
+        try:
+            g[0][k] *= 3
+        except IndexError as e:
+            print("item", k, e)
+        try:
+            g[1][-1] -= 1
+        finally:
+            g[0][0] += 100
+    print(g)
 def shared_row() -> None:
     row = [0, 0]
     g = [row, row, [1, 1]]
@@ -64,6 +109,12 @@ def lost(g: list[list[int]], i: int, j: int) -> int:
     g[i][j] = 1
     return g[i][j]
 fill([[0, 0, 0], [0, 0, 0], [0, 0]], [[0.5, 1.5], [0.25]], [[True, False], [False]])
+bump([[1, 2, 3], [4, 5]], [[0.5, 2.0], [4.0]])
+late = [[1, 2], [3, 4]]
+try:
+    later(late)
+except IndexError as e:
+    print("late", e, late)
 shared_row()
 left = [[0, 0], [0, 0, 0]]
 try:

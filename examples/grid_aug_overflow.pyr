@@ -1,0 +1,10 @@
+# deviation: ints are i64, so a sum past `i64::MAX` is an overflow error; CPython has bigints.
+# expect-exit: 1
+# A store by two indexes of the old value changed, whose sum does not
+# fit: the overflow is the sum's, after both reads and before the store
+# (D350).
+g = [[1, 2], [3]]
+g[1][0] += 4
+print(g)
+g[0][0] += 9223372036854775807
+print("unreachable", g)

@@ -1211,7 +1211,8 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
         let writes = gridwrite::writes(func, types, |b| {
             merged.contains(&b) || diamonds.contains_key(&b)
         });
-        let written: std::collections::BTreeSet<BlockId> = writes.values().map(|w| w.ok).collect();
+        let written: std::collections::BTreeSet<BlockId> =
+            writes.values().flat_map(|w| w.unemitted()).collect();
         let undropped: std::collections::BTreeSet<BlockId> =
             writes.values().filter_map(|w| w.drops).collect();
         for (i, block) in func.blocks.iter().enumerate() {

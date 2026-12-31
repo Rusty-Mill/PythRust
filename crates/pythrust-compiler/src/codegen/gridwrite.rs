@@ -14,13 +14,19 @@
 //! null, as every local starts: the releases of it on the raising paths
 //! release nothing, and the one after the store is left out.
 //!
+//! `g[i][j] += v` (D350) is the row's read, the item's read from that row,
+//! the sum, and the store: four calls. Where only arithmetic stands
+//! between the item's read and the store, it is two: the one read of
+//! both indexes (`pt_seq_get2`, D345) and the one write. Arithmetic
+//! changes no list, so the second call finds the row the first found.
+//!
 //! The IR is unchanged; `check`, `run` and the ownership passes never
 //! see this.
 
 use std::collections::BTreeMap;
 
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::InstBuilder;
+use cranelift_codegen::ir::{types, InstBuilder, Value};
 
 use super::seq::{LIST_INDEX, LIST_STORE};
 use super::{dictread, FnGen, Rt};
@@ -41,12 +47,33 @@ pub(super) struct Write {
     spans: [Span; 2],
     /// Where the row's read and the store go when they raise.
     raised: [BlockId; 2],
+    /// The item's read from the row before the store, if there is one.
+    read: Option<Read>,
     /// The store's block, which is not emitted.
     pub(super) ok: BlockId,
     /// Where the store goes on.
     done: BlockId,
     /// `done`, when it begins with the release of the row: left out.
     pub(super) drops: Option<BlockId>,
+}
+
+/// The read of the item a store then replaces: `g[i][j] += v`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Read {
+    /// The local the item is read into.
+    old: LocalId,
+    /// Where the read reports a failure, and goes when it raises.
+    span: Span,
+    raised: BlockId,
+    /// The read's block, which is not emitted.
+    at: BlockId,
+}
+
+impl Write {
+    /// The blocks made in the row's read's place, and not emitted.
+    pub(super) fn unemitted(&self) -> impl Iterator<Item = BlockId> {
+        self.read.map(|r| r.at).into_iter().chain([self.ok])
+    }
 }
 
 /// The writes of `func` to make with one call, by the block the row's
@@ -61,12 +88,17 @@ pub(super) fn writes(
     heads
         .filter_map(|(at, block)| {
             let (row, write) = write(func, block)?;
-            let blocks = [BlockId(at), write.ok, write.done];
-            let distinct =
-                blocks[0] != blocks[1] && blocks[1] != blocks[2] && blocks[0] != blocks[2];
+            let mut blocks = vec![BlockId(at), write.done];
+            blocks.extend(write.unemitted());
+            let distinct = (1..blocks.len()).all(|k| !blocks[..k].contains(&blocks[k]));
             let own = distinct && !blocks.iter().any(|b| apart(*b));
-            let once = entries[write.ok.0] == 1;
-            let fits = own && once && numbers(func, types, write.list) && only_stored(func, row);
+            let once = write.unemitted().all(|b| entries[b.0] == 1);
+            let uses = 2 + usize::from(write.read.is_some());
+            let fits = own
+                && once
+                && numbers(func, types, write.list)
+                && only_stored(func, row, uses)
+                && write.read.is_none_or(|r| read_once(func, r.old));
             let drops = write.drops.filter(|d| entries[d.0] == 1);
             fits.then_some((BlockId(at), Write { drops, ..write }))
         })
@@ -75,7 +107,7 @@ pub(super) fn writes(
 
 /// The write `block` ends in the row's read of, and the row's local, if
 /// the block that read goes on to is the store into that row and
-/// nothing else.
+/// nothing else, or the read of the item the store then replaces.
 fn write(func: &Func, block: &Block) -> Option<(LocalId, Write)> {
     let [.., Inst::Assign {
         dest: row,
@@ -89,9 +121,11 @@ fn write(func: &Func, block: &Block) -> Option<(LocalId, Write)> {
     else {
         return None;
     };
-    let (no_row, ok) = branch(&block.term, *flag)?;
+    let (no_row, next) = branch(&block.term, *flag)?;
+    let read = item_read(func, *row, next);
+    let ok = read.map_or(next, |(_, _, ok)| ok);
     let stored = func.blocks.get(ok.0)?;
-    let [Inst::SetItem {
+    let [between @ .., Inst::SetItem {
         list: Operand::Local(into),
         index: item,
         value,
@@ -106,7 +140,18 @@ fn write(func: &Func, block: &Block) -> Option<(LocalId, Write)> {
     };
     let (no_item, done) = branch(&stored.term, *stored_flag)?;
     let released = func.blocks.get(done.0)?.insts.first() == Some(&Inst::Release(*row));
-    (into == row).then_some((
+    // With no read of the item, the row's read is the store's own:
+    // nothing may stand between them, since what did would run before
+    // the row's error. After the item's read, arithmetic may, which
+    // changes neither list nor the names the store is made with.
+    let named = [*list, *at, *item];
+    let apart = match read {
+        None => between.is_empty(),
+        Some((_, read_item, _)) => {
+            read_item == *item && between.iter().all(|inst| arithmetic(inst, &named))
+        }
+    };
+    (into == row && apart).then_some((
         *row,
         Write {
             list: *list,
@@ -115,11 +160,64 @@ fn write(func: &Func, block: &Block) -> Option<(LocalId, Write)> {
             value: *value,
             spans: [*row_span, *span],
             raised: [no_row, no_item],
+            read: read.map(|(read, _, _)| read),
             ok,
             done,
             drops: released.then_some(done),
         },
     ))
+}
+
+/// The read of an item of `row` that block `at` is and nothing else,
+/// the index it reads at, and the block it goes on to.
+fn item_read(func: &Func, row: LocalId, at: BlockId) -> Option<(Read, Operand, BlockId)> {
+    let block = func.blocks.get(at.0)?;
+    let [Inst::Assign {
+        dest: old,
+        value: Rvalue::Index(Operand::Local(from), item),
+        span,
+    }, Inst::Assign {
+        dest: flag,
+        value: Rvalue::Raised,
+        ..
+    }] = block.insts.as_slice()
+    else {
+        return None;
+    };
+    let (raised, ok) = branch(&block.term, *flag)?;
+    let read = Read {
+        old: *old,
+        span: *span,
+        raised,
+        at,
+    };
+    (*from == row).then_some((read, *item, ok))
+}
+
+/// Whether `inst` only works a number out of others, into a local that
+/// is none of `named`: it changes no list, runs no code and raises
+/// nothing a handler could catch.
+fn arithmetic(inst: &Inst, named: &[Operand]) -> bool {
+    let Inst::Assign { dest, value, .. } = inst else {
+        return false;
+    };
+    let plain = matches!(
+        value,
+        Rvalue::Use(_)
+            | Rvalue::Int(..)
+            | Rvalue::Neg(_)
+            | Rvalue::Float(..)
+            | Rvalue::ToFloat(_)
+            | Rvalue::BoolToInt(_)
+    );
+    plain && !named.contains(&Operand::Local(*dest))
+}
+
+/// Whether `old`, the item a store replaces, is read into only there.
+fn read_once(func: &Func, old: LocalId) -> bool {
+    let insts = func.blocks.iter().flat_map(|b| &b.insts);
+    let defined = insts.filter(|i| matches!(i, Inst::Assign { dest, .. } if *dest == old));
+    defined.count() == 1 && !func.params.iter().any(|p| p.0 == old.0)
 }
 
 /// Where a test of `flag` that ends a block goes when an exception is
@@ -150,9 +248,10 @@ fn numbers(func: &Func, types: &[Compound], list: Operand) -> bool {
     matches!(plain, Some(Ty::Int | Ty::Float | Ty::Bool))
 }
 
-/// Whether the row `row` is read once, stored into once and otherwise
-/// only released: nothing else then sees that it was never read.
-fn only_stored(func: &Func, row: LocalId) -> bool {
+/// Whether the row `row` is named `uses` times, by its read, the store
+/// and the item's read if there is one, and otherwise only released:
+/// nothing else then sees that it was never read.
+fn only_stored(func: &Func, row: LocalId, uses: usize) -> bool {
     let insts = || func.blocks.iter().flat_map(|b| &b.insts);
     let named = insts().filter(|i| i.mentions(row) && **i != Inst::Release(row));
     let ended = func.blocks.iter().any(|b| match b.term {
@@ -160,17 +259,20 @@ fn only_stored(func: &Func, row: LocalId) -> bool {
         _ => false,
     });
     let given = func.params.iter().any(|p| p.0 == row.0);
-    // The read and the store.
-    named.count() == 2 && !ended && !given
+    named.count() == uses && !ended && !given
 }
 
 impl FnGen<'_, '_, '_> {
     /// `block`, which ends in the read of `write`'s row: the write is
-    /// made in the read's place, and each failure goes where its own
-    /// step's did.
+    /// made in the read's place, after the item's read and the
+    /// arithmetic on it if there are any, and each failure goes where
+    /// its own step's did.
     pub(super) fn write_head(&mut self, block: &Block, write: &Write) -> Result<()> {
         let before = block.insts.len().saturating_sub(2);
         self.concat_insts(&block.insts[..before])?;
+        if let Some(read) = write.read {
+            self.item_read(write, read)?;
+        }
         let args = [
             self.operand(write.list),
             self.operand(write.row),
@@ -178,17 +280,48 @@ impl FnGen<'_, '_, '_> {
             self.slot(write.value),
         ];
         let status = self.call_rt_value(Rt::SeqSet2, &args)?;
-        let steps = [(1, LIST_INDEX), (2, LIST_STORE)];
-        for (step, (code, message)) in steps.into_iter().enumerate() {
-            let failed = self.b.ins().icmp_imm_s(IntCC::Equal, status, code);
-            self.raise_to = Some((write.raised[step], None));
-            let raised = self.raise_if(failed, ExcKind::Index, message, write.spans[step]);
-            self.raise_to = None;
-            raised?;
-        }
+        self.raise_to_at(status, 1, LIST_INDEX, write.spans[0], write.raised[0])?;
+        self.raise_to_at(status, 2, LIST_STORE, write.spans[1], write.raised[1])?;
         let done = self.block(write.done);
         self.b.ins().jump(done, &[]);
         Ok(())
+    }
+
+    /// The item `write` replaces, read by both indexes into `read`'s
+    /// local, and then the arithmetic that stood before the store.
+    fn item_read(&mut self, write: &Write, read: Read) -> Result<()> {
+        let none = self.b.ins().iconst(types::I64, 0);
+        let args = [
+            self.operand(write.list),
+            self.operand(write.row),
+            self.operand(write.item),
+            none,
+        ];
+        let (v, status) = self.with_status(Rt::SeqGet2, &args)?;
+        self.raise_to_at(status, 1, LIST_INDEX, write.spans[0], write.raised[0])?;
+        self.raise_to_at(status, 2, LIST_INDEX, read.span, read.raised)?;
+        let old = self.unslot(v, self.func.locals[read.old.0]);
+        self.b.def_var(self.vars[read.old.0], old);
+        let stored = &self.func.blocks[write.ok.0].insts;
+        let between = stored.len().saturating_sub(2);
+        self.concat_insts(&stored[..between])
+    }
+
+    /// Raises `IndexError` holding `message` at `span` when `status` is
+    /// `code`, and goes to `raised`.
+    fn raise_to_at(
+        &mut self,
+        status: Value,
+        code: i64,
+        message: &str,
+        span: Span,
+        raised: BlockId,
+    ) -> Result<()> {
+        let failed = self.b.ins().icmp_imm_s(IntCC::Equal, status, code);
+        self.raise_to = Some((raised, None));
+        let done = self.raise_if(failed, ExcKind::Index, message, span);
+        self.raise_to = None;
+        done
     }
 }
 
@@ -235,6 +368,17 @@ mod tests {
                 "1",
                 1,
             ),
+            // The old value changed by arithmetic alone: one read by
+            // both indexes, then the one write.
+            ("int", "    g[i][j] += 5\n", "1", 1),
+            ("int", "    g[i][j] -= i * j\n", "1", 1),
+            ("float", "    g[i][j] *= 2.0\n", "1.5", 1),
+            ("float", "    g[i][j] += i\n", "1.5", 1),
+            // A division by a literal that is not zero raises nothing.
+            ("int", "    g[i][j] //= 2\n", "1", 1),
+            ("float", "    g[i][j] /= 2.0\n", "1.5", 1),
+            ("float", "    g[i][j] **= 2.0\n", "1.5", 1),
+            ("int", "    g[i][j] += True\n", "1", 1),
             // Under a loop over the outer list, which the write reads as
             // the row's read did.
             (
@@ -247,6 +391,26 @@ mod tests {
         for (element, lines, value, count) in cases {
             let src = body(element, lines, value);
             assert_eq!(planned(&src), count, "{src}");
+        }
+    }
+
+    #[test]
+    fn a_checked_name_keeps_the_stores_own_calls() {
+        // A module variable read in a function and a variable in a cell
+        // are checked as they are read, after the row's read: as the
+        // value and as the inner index, the four calls stay.
+        let module = |line: &str| {
+            format!("v = 0\ndef f(g: list[list[int]], i: int) -> None:\n    {line}\nf([[1]], 0)\n")
+        };
+        let cell = |line: &str| {
+            format!(
+                "def f(g: list[list[int]], i: int) -> None:\n    v = 0\n    def h() -> int:\n        nonlocal v\n        v += 1\n        return v\n    {line}\n    print(h())\nf([[1]], 0)\n"
+            )
+        };
+        for line in ["g[i][0] += v", "g[i][v] += 1"] {
+            for src in [module(line), cell(line)] {
+                assert_eq!(planned(&src), 0, "{src}");
+            }
         }
     }
 
@@ -265,9 +429,32 @@ mod tests {
             // One index, and a read.
             ("int", "    g[i] = [5]\n", "1"),
             ("int", "    print(g[i][j])\n", "1"),
-            // A store of the old value changed: the row is read from too.
-            ("int", "    g[i][j] += 5\n", "1"),
-            ("float", "    g[i][j] *= 2.0\n", "1.5"),
+            // A store of the old value changed by what may run code or
+            // raise: the row is read before it, and must stay the row.
+            ("int", "    g[i][j] += len(g)\n", "1"),
+            ("int", "    g[i][j] //= j\n", "1"),
+            ("int", "    g[i][j] += g[j][i]\n", "1"),
+            ("int", "    g[i][j] %= j\n", "1"),
+            ("int", "    g[i][j] **= 2\n", "1"),
+            // A value or an inner index whose read is checked: a local
+            // that may be unbound, and a bool made an index.
+            (
+                "int",
+                "    if i > 0:\n        v = 1\n    g[i][j] += v\n",
+                "1",
+            ),
+            (
+                "int",
+                "    if i > 0:\n        k = 0\n    g[i][k] += 1\n",
+                "1",
+            ),
+            ("int", "    g[i][j > 0] += 1\n", "1"),
+            // The row read from again after the store.
+            (
+                "int",
+                "    row = g[i]\n    row[j] += 1\n    print(row[j])\n",
+                "1",
+            ),
             // A store whose index is worked out after the row's read.
             ("int", "    g[i][j + 1] = 5\n", "1"),
         ];

@@ -1,0 +1,8 @@
+# expect-exit: 1
+# A store by two indexes of the old value changed, whose item is out of
+# range, never caught: the item's read's error, at that read.
+g = [[1, 2], [3]]
+g[0][-2] += 5
+print(g)
+g[1][1] += 6
+print("unreachable")
