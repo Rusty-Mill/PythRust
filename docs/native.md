@@ -169,6 +169,12 @@ a handler, a raise, the literal-divisor clone, a method, recursion and the
 active-call limit; the allocation probe counts no tuple for an unpacked
 three-int call.
 
+D367 unbuilds one more tuple, in lowering: a statement that unpacks
+`s.partition(sep)` or `s.rpartition(sep)` at once binds the three piece
+temporaries to its targets and emits no `NewSeq`. The three `PartPiece` calls
+and their raise checks stay, and every other use of the call builds the tuple.
+Corpus `part_unpack`.
+
 #816 adds bounded constant-divisor call-site clones (`codegen/constarg.rs`, D69).
 A direct call that passes an int literal other than 0 and -1 to an `int`
 parameter its callee never redefines and uses as an int `//` or `%` divisor may

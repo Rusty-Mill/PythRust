@@ -895,6 +895,10 @@ struct FnBuilder<'c, 'a> {
     execs: Vec<(String, LocalId)>,
     /// The names this function keeps in cells, with where each came from.
     boxed: HashMap<String, vars::Origin>,
+    /// The tuple the last `partition` call built and the block it was
+    /// built in, for a statement that unpacks it at once
+    /// ([`FnBuilder::take_pieces`]).
+    parted: Option<(LocalId, BlockId)>,
 }
 
 impl<'c, 'a> FnBuilder<'c, 'a> {
@@ -938,6 +942,7 @@ impl<'c, 'a> FnBuilder<'c, 'a> {
             tasks: Vec::new(),
             execs: Vec::new(),
             boxed: HashMap::new(),
+            parted: None,
         };
         b.cur = b.new_block();
         b.exit = b.new_block();
