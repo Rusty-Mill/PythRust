@@ -2451,6 +2451,9 @@ pub unsafe extern "C" fn pt_list_sort_by(s: *const PtSeq, keys: *const PtSeq, re
 /// [`sort_total`] for `places`, which index `keys` of type `desc`: put
 /// in the order of their keys, when that type is totally ordered.
 fn place_total(desc: &'static [u8], keys: &[u64], places: &mut [u64], reverse: bool) -> bool {
+    if keys.len() >= BY_BYTES_MIN && place_by_one(desc, keys, places, reverse) {
+        return true;
+    }
     if let Some(wholes) = whole_keys(desc, keys) {
         let fields = whole_fields(desc).map_or(1, <[u8]>::len);
         match keys.len() >= BY_BYTES_MIN {
@@ -2471,6 +2474,38 @@ fn place_total(desc: &'static [u8], keys: &[u64], places: &mut [u64], reverse: b
             cmp(desc, keys[a as usize], keys[b as usize]).unwrap_or(Ordering::Equal)
         }),
         _ => return false,
+    }
+    true
+}
+
+/// [`place_total`] for keys that are each one int, bool or float, with
+/// no NaN among them: the column [`sort_by_columns`] would copy out of
+/// a table of whole keys is made straight from the keys, a word a key
+/// where the table is [`WHOLE_MAX`] words. `places` come in order, as a
+/// keyed sort's do.
+fn place_by_one(desc: &'static [u8], keys: &[u64], places: &mut [u64], reverse: bool) -> bool {
+    let Some(ty) = desc.first().filter(|ty| matches!(ty, b'i' | b'b' | b'f')) else {
+        return false;
+    };
+    debug_assert!(places.iter().enumerate().all(|(i, p)| *p == i as u64));
+    let flip = match reverse {
+        true => !(1 << 63),
+        false => 1 << 63,
+    };
+    let mut column = Vec::with_capacity(keys.len());
+    let mut rising = true;
+    let mut last = 0;
+    for key in keys {
+        let Some(whole) = whole_slot(*ty, *key) else {
+            return false;
+        };
+        let word = whole as u64 ^ flip;
+        rising &= last <= word;
+        last = word;
+        column.push(word);
+    }
+    if !rising {
+        sort_pairs(&mut column, places);
     }
     true
 }
@@ -2711,21 +2746,20 @@ fn sort_ints(items: &mut [u64], reverse: bool) {
         true => !(1 << 63),
         false => 1 << 63,
     };
-    let mut counts = [[0_usize; 256]; 8];
     for v in items.iter_mut() {
         *v ^= flip;
-        for (byte, count) in counts.iter_mut().enumerate() {
-            count[byte_of(*v, byte)] += 1;
-        }
     }
-    let mut spare = vec![0_u64; items.len()];
+    let counts = byte_counts(items);
+    // A copy, not zeroes: every pass writes all of it, and zeroed
+    // memory costs more to get than the copy does.
+    let mut spare = items.to_vec();
     let (mut from, mut to) = (&mut *items, &mut spare[..]);
     let mut moved = false;
     for (byte, count) in counts.iter().enumerate() {
         // A byte every slot shares orders nothing.
-        if count.contains(&from.len()) {
+        let Some(count) = count else {
             continue;
-        }
+        };
         spread(from, to, byte, count);
         (from, to) = (to, from);
         moved = !moved;
@@ -2768,22 +2802,18 @@ fn sort_by_columns(keys: &[[i64; WHOLE_MAX]], fields: usize, places: &mut [u64],
 /// Sorts `keys` by their bytes as [`sort_ints`] does, moving each slot
 /// of `with` along with its key.
 fn sort_pairs(keys: &mut [u64], with: &mut [u64]) {
-    let mut counts = [[0_usize; 256]; 8];
-    for v in keys.iter() {
-        for (byte, count) in counts.iter_mut().enumerate() {
-            count[byte_of(*v, byte)] += 1;
-        }
-    }
-    let (mut spare_keys, mut spare_with) = (vec![0_u64; keys.len()], vec![0_u64; keys.len()]);
+    let counts = byte_counts(keys);
+    // Copies, as [`sort_ints`] takes its spare.
+    let (mut spare_keys, mut spare_with) = (keys.to_vec(), with.to_vec());
     let (mut from, mut to) = (
         (&mut *keys, &mut *with),
         (&mut spare_keys[..], &mut spare_with[..]),
     );
     let mut moved = false;
     for (byte, count) in counts.iter().enumerate() {
-        if count.contains(&from.0.len()) {
+        let Some(count) = count else {
             continue;
-        }
+        };
         let mut next = starts(count);
         for (key, slot) in from.0.iter().zip(from.1.iter()) {
             let at = &mut next[byte_of(*key, byte)];
@@ -2809,6 +2839,27 @@ fn starts(count: &[usize; 256]) -> [usize; 256] {
         total += n;
     }
     next
+}
+
+/// For each byte of `keys` that is not the same in all of them, how
+/// many keys have each value there. A byte they all share orders
+/// nothing and is not counted: of the eight, a list's ints usually
+/// differ in one or two.
+fn byte_counts(keys: &[u64]) -> [Option<[usize; 256]>; 8] {
+    let first = keys.first().copied().unwrap_or(0);
+    let differs = keys.iter().fold(0, |all, v| all | (v ^ first));
+    let mut counts = [None; 8];
+    for (byte, count) in counts.iter_mut().enumerate() {
+        if byte_of(differs, byte) == 0 {
+            continue;
+        }
+        let mut seen = [0_usize; 256];
+        for v in keys {
+            seen[byte_of(*v, byte)] += 1;
+        }
+        *count = Some(seen);
+    }
+    counts
 }
 
 /// Byte `byte` of `v`, counted from the low end.
@@ -4638,6 +4689,41 @@ mod tests {
             pt_seq_dec(xs);
             pt_seq_dec(ks);
             got
+        }
+    }
+
+    #[test]
+    fn only_the_bytes_that_differ_are_counted() {
+        assert_eq!(byte_counts(&[]), [None; 8]);
+        assert_eq!(byte_counts(&[7, 7, 7]), [None; 8]);
+        let counts = byte_counts(&[0x0102, 0x0103, 0xff00_0000_0000_0102]);
+        let at = |byte: usize, value: usize| counts[byte].map(|seen| seen[value]);
+        assert_eq!((at(0, 2), at(0, 3), at(0, 0)), (Some(2), Some(1), Some(0)));
+        assert_eq!((at(7, 0), at(7, 0xff)), (Some(2), Some(1)));
+        assert!((1..7).all(|byte| counts[byte].is_none()));
+    }
+
+    #[test]
+    fn a_long_list_keyed_by_one_number_sorts_as_by_comparing() {
+        // Past the threshold the keys' column is made straight from
+        // them; a NaN among float keys leaves it to the comparing sort.
+        for n in [BY_BYTES_MIN as u64, 1000] {
+            for reverse in [false, true] {
+                let ints: Vec<u64> = (0..n).map(|i| (i * 7919 % 31).wrapping_sub(15)).collect();
+                let mut want: Vec<u64> = (0..n).collect();
+                want.sort_by_key(|p| ints[*p as usize] as i64);
+                if reverse {
+                    want.sort_by_key(|p| std::cmp::Reverse(ints[*p as usize] as i64));
+                }
+                assert_eq!(sorted_by(b"li", &ints, reverse), want, "{n} {reverse}");
+                let same = vec![5_u64; n as usize];
+                let kept: Vec<u64> = (0..n).collect();
+                assert_eq!(sorted_by(b"li", &same, reverse), kept);
+                let mut places = kept.clone();
+                let nans = vec![f64::NAN.to_bits(); n as usize];
+                assert!(!place_by_one(b"f", &nans, &mut places, reverse));
+                assert_eq!(places, kept);
+            }
         }
     }
 
