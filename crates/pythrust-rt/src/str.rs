@@ -2623,6 +2623,79 @@ mod tests {
         ));
     }
 
+    /// `isalpha` and `isdigit` of ASCII text, read by bytes, agree with
+    /// the general reading, short strings and long, and any other text
+    /// still takes that reading (D365).
+    #[test]
+    fn ascii_letters_and_digits_are_told_as_the_general_reading_tells_them() {
+        let long_digits = "0123456789".repeat(4);
+        let long_letters = "abcXYZ".repeat(6);
+        for text in [
+            "",
+            "7",
+            "42",
+            "4 2",
+            "-42",
+            "abc",
+            "aB",
+            "a1",
+            "a b",
+            "é",
+            "aé",
+            "٣",
+            "1٣",
+            "²",
+            &long_digits,
+            &long_letters,
+            "0123456789012345678901x",
+            "abc\n",
+        ] {
+            let p = into_ptr(s(text));
+            // SAFETY: `p` is live and released below.
+            unsafe {
+                assert_eq!(pt_str_is(p, 0) != 0, text::is_alpha(text), "alpha {text:?}");
+                assert_eq!(pt_str_is(p, 1) != 0, text::is_digit(text), "digit {text:?}");
+                pt_str_dec(p);
+            }
+        }
+    }
+
+    /// `int` of plain digits read from bytes is `int` of the text: the
+    /// short strings that sit inline, a long one, and what is left to
+    /// the full reading or refused.
+    #[test]
+    fn plain_digits_are_read_as_the_full_reading_reads_them() {
+        for text in [
+            "0",
+            "7",
+            "-42",
+            "000123",
+            "999999999999999999",
+            "9223372036854775807",
+            "-9223372036854775808",
+            "9223372036854775808",
+            " 12 ",
+            "+5",
+            "1_000",
+            "",
+            "-",
+            "12a",
+            "٣",
+            "1.5",
+        ] {
+            let p = into_ptr(s(text));
+            let mut status = 9_u8;
+            // SAFETY: `p` is live and released below; `status` is a byte.
+            let got = unsafe { crate::num::pt_int_parse(p, &mut status) };
+            match crate::num::parse_int(text) {
+                Ok(n) => assert_eq!((got, status), (n, 0), "{text:?}"),
+                Err(e) => assert_eq!((got, status), (0, e as u8), "{text:?}"),
+            }
+            // SAFETY: the one reference.
+            unsafe { pt_str_dec(p) };
+        }
+    }
+
     #[test]
     fn replace_and_ascii_slices_match_the_general_paths() {
         let cases: Vec<(&str, &str, &str)> = vec![
