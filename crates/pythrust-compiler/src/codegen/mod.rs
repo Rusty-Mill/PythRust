@@ -193,6 +193,7 @@ enum Rt {
     DictPush,
     DictLenOf,
     DictBump,
+    DictTally,
     PlainListGet,
     SeqHold,
     SeqReleaseHeld,
@@ -322,7 +323,7 @@ enum Rt {
 }
 
 impl Rt {
-    const ALL: [Rt; 181] = [
+    const ALL: [Rt; 182] = [
         Rt::WriteInt,
         Rt::WriteBool,
         Rt::WriteNone,
@@ -378,6 +379,7 @@ impl Rt {
         Rt::DictPush,
         Rt::DictLenOf,
         Rt::DictBump,
+        Rt::DictTally,
         Rt::PlainListGet,
         Rt::SeqHold,
         Rt::SeqReleaseHeld,
@@ -563,6 +565,7 @@ impl Rt {
             Rt::DictPush => "pt_dict_push",
             Rt::DictLenOf => "pt_dict_len_of",
             Rt::DictBump => "pt_dict_bump",
+            Rt::DictTally => "pt_dict_tally",
             Rt::PlainListGet => "pt_plain_list_get",
             Rt::SeqHold => "pt_seq_hold",
             Rt::SeqReleaseHeld => "pt_seq_release_held",
@@ -740,6 +743,7 @@ impl Rt {
             Rt::DictPush => (vec![ptr, I64, I64], Some(I8)),
             Rt::DictLenOf => (vec![ptr, I64], Some(I64)),
             Rt::DictBump => (vec![ptr, I64, I64, I64], Some(I8)),
+            Rt::DictTally => (vec![ptr, I64, I64, I64, I64], Some(I8)),
             Rt::SeqGetAtHeld | Rt::SeqItemAtHeld => (vec![ptr, I64], Some(I64)),
             Rt::SeqGet | Rt::IntListGet | Rt::PlainListGet | Rt::SeqGetHeld | Rt::SeqItemHeld => {
                 (vec![ptr, I64, ptr], Some(I64))
@@ -1264,13 +1268,30 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
                 || g.field_keys.reads.contains_key(&b)
         });
         let bumped = bumps.values().map(|b| (b.ok, dictbump::MADE));
+        // A count kept through `get` is made there too, updated or
+        // added: neither arm is emitted, and the block they meet in
+        // begins after the store.
+        let tallies = dictbump::tallies(func, types, |b| {
+            merged.contains(&b)
+                || diamonds.contains_key(&b)
+                || writes.contains_key(&b)
+                || written.contains(&b)
+                || uses.contains_key(&b)
+                || bumps.contains_key(&b)
+                || g.field_keys.reads.contains_key(&b)
+        });
+        let tallied = tallies.values().map(|t| (t.join, dictbump::TALLIED));
+        let untaken: std::collections::BTreeSet<BlockId> =
+            tallies.values().flat_map(|t| t.unemitted()).collect();
         let used: BTreeMap<BlockId, usize> = uses
             .values()
             .map(|u| (u.ok, u.made))
             .chain(bumped)
+            .chain(tallied)
             .collect();
         for (i, block) in func.blocks.iter().enumerate() {
-            if merged.contains(&BlockId(i)) || written.contains(&BlockId(i)) {
+            let skipped = [&merged, &written, &untaken];
+            if skipped.iter().any(|s| s.contains(&BlockId(i))) {
                 continue;
             }
             if i > 0 {
@@ -1305,6 +1326,10 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
             }
             if let Some(bump) = bumps.get(&BlockId(i)) {
                 g.bump_head(block, bump)?;
+                continue;
+            }
+            if let Some(tally) = tallies.get(&BlockId(i)) {
+                g.tally_head(block, tally)?;
                 continue;
             }
             match (

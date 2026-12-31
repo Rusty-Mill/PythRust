@@ -759,6 +759,32 @@ pub unsafe extern "C" fn pt_dict_get(d: *const PtSeq, k: u64, status: *mut u8) -
     v.unwrap_or(0)
 }
 
+/// `a op b` for the `op` of [`pt_dict_bump`], or nothing when it
+/// overflows.
+fn arith(op: i64, a: i64, b: i64) -> Option<i64> {
+    match op {
+        0 => a.checked_add(b),
+        1 => a.checked_sub(b),
+        _ => a.checked_mul(b),
+    }
+}
+
+/// Entry `entry` of `d`, whose values are ints, becomes its value `op`
+/// `v`: 0 when it was updated, 2 when that overflows and nothing is
+/// stored, 1 when there is no such entry.
+fn bump(d: &PtSeq, entry: usize, op: i64, v: i64) -> u8 {
+    let mut items = d.items.borrow_mut();
+    let Some(slot) = items.get_mut(entry * 2 + 1) else {
+        return 1;
+    };
+    // An int's slot holds its bits.
+    let Some(next) = arith(op, *slot as i64, v) else {
+        return 2;
+    };
+    *slot = next as u64;
+    0
+}
+
 /// `d[k] = d[k] op v` on a dict `d` whose values are ints, by one
 /// search: `op` is 0 for `+`, 1 for `-` and 2 for `*`. The result is 0
 /// when the entry was updated, 1 when `k` is missing and 2 when the
@@ -772,25 +798,40 @@ pub unsafe extern "C" fn pt_dict_get(d: *const PtSeq, k: u64, status: *mut u8) -
 pub unsafe extern "C" fn pt_dict_bump(d: *const PtSeq, k: u64, op: i64, v: i64) -> u8 {
     // SAFETY: guaranteed by the caller.
     let d = unsafe { table(d) };
-    let Some(entry) = lookup(d, k, |_, entry| Some(entry)) else {
-        return 1;
+    match lookup(d, k, |_, entry| Some(entry)) {
+        Some(entry) => bump(d, entry, op, v),
+        None => 1,
+    }
+}
+
+/// `d[k] = d.get(k, default) op v` on a dict `d` whose values are
+/// ints, by one search, with `op` as in [`pt_dict_bump`]. The result is
+/// 0 when `k`'s entry was updated, 1 when `k` was missing and was
+/// added, and 2 when the arithmetic overflows and nothing is stored.
+///
+/// # Safety
+///
+/// `d` is a live dict whose values are ints, and `k` a live value of
+/// its key type.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pt_dict_tally(
+    d: *const PtSeq,
+    k: u64,
+    op: i64,
+    v: i64,
+    default: i64,
+) -> u8 {
+    // SAFETY: guaranteed by the caller.
+    let d = unsafe { table(d) };
+    let free = match find_or_free(d, k) {
+        Ok(entry) => return bump(d, entry, op, v),
+        Err(free) => free,
     };
-    let mut items = d.items.borrow_mut();
-    let Some(slot) = items.get_mut(entry * 2 + 1) else {
-        return 1;
-    };
-    // An int's slot holds its bits.
-    let held = *slot as i64;
-    let next = match op {
-        0 => held.checked_add(v),
-        1 => held.checked_sub(v),
-        _ => held.checked_mul(v),
-    };
-    let Some(next) = next else {
+    let Some(first) = arith(op, default, v) else {
         return 2;
     };
-    *slot = next as u64;
-    0
+    append(d, k, Some(first as u64), free);
+    1
 }
 
 /// `d[k].append(v)` on a dict `d` whose values are lists of ints, floats
@@ -1282,6 +1323,57 @@ mod tests {
         unsafe {
             assert_eq!(pt_dict_bump(none, 1, 0, 1), 1);
             pt_seq_dec(none);
+        }
+    }
+
+    #[test]
+    fn a_dicts_int_is_updated_or_added_by_one_search() {
+        let d = empty(b"dii");
+        let mut status = 0u8;
+        // SAFETY: `d` is live and ours.
+        unsafe {
+            // Added from the default, then updated; enough keys that
+            // the index grows more than once.
+            for k in 0..200_u64 {
+                assert_eq!(pt_dict_tally(d, k, 0, 1, 10), 1);
+                assert_eq!(pt_dict_tally(d, k, 0, 1, 10), 0);
+                assert_eq!(pt_dict_tally(d, k, 2, 3, 0), 0);
+            }
+            assert_eq!(pt_seq_len(d), 200);
+            for k in 0..200_u64 {
+                assert_eq!(pt_dict_get(d, k, &mut status) as i64, 36);
+                assert_eq!(status, 0);
+            }
+            assert_eq!(pt_table_entry(d, 199, 0), 199);
+            // Each operator from the default.
+            assert_eq!(pt_dict_tally(d, 500, 1, 4, 1), 1);
+            assert_eq!(pt_dict_tally(d, 501, 2, 4, -2), 1);
+            assert_eq!(pt_dict_get(d, 500, &mut status) as i64, -3);
+            assert_eq!(pt_dict_get(d, 501, &mut status) as i64, -8);
+            // An overflow adds nothing and changes nothing.
+            assert_eq!(pt_dict_tally(d, 600, 0, 1, i64::MAX), 2);
+            assert_eq!(pt_dict_tally(d, 600, 1, 1, i64::MIN), 2);
+            assert_eq!(pt_seq_len(d), 202);
+            pt_dict_set(d, 7, i64::MAX as u64);
+            assert_eq!(pt_dict_tally(d, 7, 0, 1, 0), 2);
+            assert_eq!(pt_dict_get(d, 7, &mut status) as i64, i64::MAX);
+            assert_eq!(pt_seq_len(d), 202);
+            pt_seq_dec(d);
+        }
+        // A counted key gains the dict's reference when it is added.
+        let by_word = empty(b"dsi");
+        let word = crate::str::into_ptr(crate::str::PtStr::new("word".into()));
+        let count = |s: *mut crate::str::PtStr| unsafe { crate::str::borrow(s) }.rc.get();
+        // SAFETY: `by_word` and `word` are live until their decs.
+        unsafe {
+            assert_eq!(pt_dict_tally(by_word, word as u64, 0, 1, 0), 1);
+            assert_eq!(count(word), 2);
+            assert_eq!(pt_dict_tally(by_word, word as u64, 0, 1, 0), 0);
+            assert_eq!(count(word), 2);
+            assert_eq!(pt_dict_get(by_word, word as u64, &mut status), 2);
+            pt_seq_dec(by_word);
+            assert_eq!(count(word), 1);
+            crate::str::pt_str_dec(word);
         }
     }
 

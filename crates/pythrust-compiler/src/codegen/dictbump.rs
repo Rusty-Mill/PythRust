@@ -10,7 +10,14 @@
 //! the sum's own check did.
 //!
 //! `-=` and `*=` are the same, and so is `d[k] = d[k] + v` spelled
-//! out. The IR is unchanged; `check`, `run` and the ownership passes
+//! out.
+//!
+//! `d[k] = d.get(k, n) + v` lowers to the same test, then the entry's
+//! read where the key is there and `n` where it is not, and the sum
+//! and the store where the two meet: a second search, or a third.
+//! [`FnGen::tally_head`] makes one call in the test's place, which
+//! updates the entry or adds it, and goes straight to what follows the
+//! store. The IR is unchanged; `check`, `run` and the ownership passes
 //! never see this.
 
 use std::collections::BTreeMap;
@@ -133,6 +140,165 @@ fn bump(func: &Func, block: &Block) -> Option<Bump> {
     })
 }
 
+/// A count kept in a dict to make with one call, in place of the test
+/// for its key that ends a block: `d[k] = d.get(k, default) op by`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Tally {
+    dict: Operand,
+    key: Operand,
+    op: IntOp,
+    by: Operand,
+    default: Operand,
+    /// Where the arithmetic reports an overflow.
+    span: Span,
+    /// The test's flag.
+    found: LocalId,
+    /// The blocks that read the entry and that take the default, which
+    /// are not emitted.
+    arms: [BlockId; 2],
+    /// The block both go on to, which begins with the sum and the
+    /// store.
+    pub(super) join: BlockId,
+}
+
+impl Tally {
+    /// The blocks that are not emitted.
+    pub(super) fn unemitted(&self) -> [BlockId; 2] {
+        self.arms
+    }
+}
+
+/// How many instructions of the block the arms meet in are made with
+/// the test: the arithmetic and the store.
+pub(super) const TALLIED: usize = 2;
+
+/// The counts of `func` to make with one call, by the block the test
+/// for the key ends; `apart` says which blocks are not emitted on
+/// their own.
+pub(super) fn tallies(
+    func: &Func,
+    types: &[Compound],
+    apart: impl Fn(BlockId) -> bool,
+) -> BTreeMap<BlockId, Tally> {
+    let entries = dictread::entries(func);
+    let heads = func.blocks.iter().enumerate();
+    heads
+        .filter_map(|(at, block)| {
+            let tally = tally(func, block)?;
+            let blocks = [BlockId(at), tally.arms[0], tally.arms[1], tally.join];
+            let distinct = (0..4).all(|i| (0..i).all(|j| blocks[i] != blocks[j]));
+            let own = distinct && !blocks.iter().any(|b| apart(*b));
+            let once =
+                tally.arms.iter().all(|arm| entries[arm.0] == 1) && entries[tally.join.0] == 2;
+            let fits = own && once && ints(func, types, tally.dict);
+            fits.then_some((BlockId(at), tally))
+        })
+        .collect()
+}
+
+/// The count `block` ends in the test for the key of: one arm reads
+/// the entry into a local, the other gives that local a default, and
+/// the block both go on to begins with arithmetic on it and the
+/// result's store under the same key.
+fn tally(func: &Func, block: &Block) -> Option<Tally> {
+    let Inst::Assign {
+        dest: found,
+        value: Rvalue::Contains { hay, needle },
+        ..
+    } = block.insts.last()?
+    else {
+        return None;
+    };
+    let Term::Branch {
+        cond: Operand::Local(cond),
+        then,
+        orelse,
+    } = block.term
+    else {
+        return None;
+    };
+    let (there, missing) = (func.blocks.get(then.0)?, func.blocks.get(orelse.0)?);
+    let [Inst::Assign {
+        dest: read,
+        value: Rvalue::Index(d, k),
+        ..
+    }, Inst::Assign {
+        dest: held,
+        value: Rvalue::Use(Operand::Local(from)),
+        ..
+    }] = there.insts.as_slice()
+    else {
+        return None;
+    };
+    let [Inst::Assign {
+        dest: other,
+        value: Rvalue::Use(default),
+        ..
+    }] = missing.insts.as_slice()
+    else {
+        return None;
+    };
+    let (Term::Goto(join), Term::Goto(also)) = (&there.term, &missing.term) else {
+        return None;
+    };
+    let [Inst::Assign {
+        dest: sum,
+        value: Rvalue::Int(op, a, b),
+        span,
+    }, Inst::SetItem {
+        list,
+        index,
+        value: Operand::Local(stored),
+        ..
+    }, ..] = func.blocks.get(join.0)?.insts.as_slice()
+    else {
+        return None;
+    };
+    let current = Operand::Local(*held);
+    let by = match (op, *a == current, *b == current) {
+        (IntOp::Add | IntOp::Sub | IntOp::Mul, true, false) => *b,
+        (IntOp::Add | IntOp::Mul, false, true) => *a,
+        _ => return None,
+    };
+    let same = (d, k) == (hay, needle) && (list, index) == (hay, needle);
+    let (join, also) = (*join, *also);
+    let shape = cond == *found && join == also && from == read && other == held && stored == sum;
+    // The locals this makes without defining stand nowhere else: the
+    // value read and the sum in their two places, the local the arms
+    // fill in its three.
+    let temps = [*found, *read, *held, *sum];
+    let named = [*hay, *needle, by, *default];
+    let apart = (0..4).all(|i| (0..i).all(|j| temps[i] != temps[j]))
+        && !named.iter().any(|o| temps.map(Operand::Local).contains(o));
+    let unseen = rowuse::only_used(func, *read)
+        && rowuse::only_used(func, *sum)
+        && named_in(func, *held) == Some((3, 0))
+        && named_in(func, *found) == Some((1, 1));
+    (same && shape && apart && unseen).then_some(Tally {
+        dict: *hay,
+        key: *needle,
+        op: *op,
+        by,
+        default: *default,
+        span: *span,
+        found: *found,
+        arms: [then, orelse],
+        join,
+    })
+}
+
+/// How many instructions name `local`, and how many blocks end on it;
+/// nothing for a parameter, which is named before any of them.
+fn named_in(func: &Func, local: LocalId) -> Option<(usize, usize)> {
+    let insts = func.blocks.iter().flat_map(|b| &b.insts);
+    let ends = func.blocks.iter().filter(|b| match b.term {
+        Term::Return(op) | Term::Branch { cond: op, .. } => op == Operand::Local(local),
+        _ => false,
+    });
+    let given = func.params.iter().any(|p| p.0 == local.0);
+    (!given).then(|| (insts.filter(|i| i.mentions(local)).count(), ends.count()))
+}
+
 /// Whether `dict` is a dict whose values are ints.
 fn ints(func: &Func, types: &[Compound], dict: Operand) -> bool {
     let Ty::Dict(id) = func.ty(dict) else {
@@ -153,7 +319,39 @@ impl FnGen<'_, '_, '_> {
             self.slot(bump.key),
             self.operand(bump.by),
         );
-        let op = match bump.op {
+        let op = self.op_code(bump.op)?;
+        let status = self.call_rt_value(Rt::DictBump, &[d, k, op, by])?;
+        let overflow = self.b.ins().icmp_imm_s(IntCC::Equal, status, 2);
+        self.fail_if(overflow, bump.span, OVERFLOW)?;
+        let found = self.b.ins().icmp_imm_s(IntCC::NotEqual, status, 1);
+        self.b.def_var(self.vars[bump.found.0], found);
+        self.term(&block.term)
+    }
+}
+
+impl FnGen<'_, '_, '_> {
+    /// `block`, which ends in the test for `tally`'s key: the entry is
+    /// updated or added in the test's place, an overflow fails as the
+    /// arithmetic did, and what follows the store comes next.
+    pub(super) fn tally_head(&mut self, block: &Block, tally: &Tally) -> Result<()> {
+        let before = block.insts.len().saturating_sub(1);
+        self.concat_insts(&block.insts[..before])?;
+        let op = self.op_code(tally.op)?;
+        let (d, k) = (self.operand(tally.dict), self.slot(tally.key));
+        let (by, default) = (self.operand(tally.by), self.operand(tally.default));
+        let status = self.call_rt_value(Rt::DictTally, &[d, k, op, by, default])?;
+        let overflow = self.b.ins().icmp_imm_s(IntCC::Equal, status, 2);
+        self.fail_if(overflow, tally.span, OVERFLOW)?;
+        let found = self.b.ins().icmp_imm_s(IntCC::Equal, status, 0);
+        self.b.def_var(self.vars[tally.found.0], found);
+        let join = self.block(tally.join);
+        self.b.ins().jump(join, &[]);
+        Ok(())
+    }
+
+    /// The runtime's number for `op`.
+    fn op_code(&mut self, op: IntOp) -> Result<cranelift_codegen::ir::Value> {
+        let code = match op {
             IntOp::Add => 0,
             IntOp::Sub => 1,
             IntOp::Mul => 2,
@@ -163,13 +361,7 @@ impl FnGen<'_, '_, '_> {
                 ));
             }
         };
-        let op = self.b.ins().iconst(cranelift_codegen::ir::types::I64, op);
-        let status = self.call_rt_value(Rt::DictBump, &[d, k, op, by])?;
-        let overflow = self.b.ins().icmp_imm_s(IntCC::Equal, status, 2);
-        self.fail_if(overflow, bump.span, OVERFLOW)?;
-        let found = self.b.ins().icmp_imm_s(IntCC::NotEqual, status, 1);
-        self.b.def_var(self.vars[bump.found.0], found);
-        self.term(&block.term)
+        Ok(self.b.ins().iconst(cranelift_codegen::ir::types::I64, code))
     }
 }
 
@@ -226,6 +418,80 @@ mod tests {
         for (key, lines, call, count) in cases {
             let src = body(key, "int", lines, call);
             assert_eq!(planned(&src), count, "{src}");
+        }
+    }
+
+    /// How many counts in `f` in `src` are made with one call.
+    fn tallied(src: &str) -> usize {
+        let ast = parser::parse(&lexer::lex(src).expect("lex")).expect("parse");
+        let tys = infer::infer(&ast).expect("infer");
+        let program = rc::elide(lower::lower(&ast, &tys).expect("lower"));
+        let func = program.funcs.iter().find(|f| f.name == "f").expect("f");
+        tallies(func, &program.types, |_| false).len()
+    }
+
+    #[test]
+    fn a_count_through_get_is_one_call() {
+        let cases = [
+            ("int", "    d[k] = d.get(k, 0) + 1\n", "{1: 2}, 1", 1),
+            ("int", "    d[k] = d.get(k, 0) + j\n", "{1: 2}, 1", 1),
+            ("int", "    d[k] = d.get(k, j) - 1\n", "{1: 2}, 1", 1),
+            ("int", "    d[k] = 2 * d.get(k, 1)\n", "{1: 2}, 1", 1),
+            ("str", "    d[k] = d.get(k, 0) + 1\n", "{'a': 2}, 'a'", 1),
+            (
+                "int",
+                "    for n in range(j):\n        d[n] = d.get(n, 0) + 1\n",
+                "{1: 2}, 1",
+                1,
+            ),
+            (
+                "int",
+                "    d[k] = d.get(k, 0) + 1\n    d[j] = d.get(j, 0) + 1\n",
+                "{1: 2}, 1",
+                2,
+            ),
+        ];
+        for (key, lines, call, count) in cases {
+            let src = body(key, "int", lines, call);
+            assert_eq!(tallied(&src), count, "{src}");
+        }
+    }
+
+    #[test]
+    fn any_other_use_of_get_keeps_its_own_calls() {
+        let kept = [
+            // The value read on the right of what does not commute.
+            ("int", "int", "    d[k] = 1 - d.get(k, 0)\n", "{1: 2}, 1"),
+            // Division, and an amount worked out after the read.
+            ("int", "int", "    d[k] = d.get(k, 4) // 2\n", "{1: 2}, 1"),
+            (
+                "int",
+                "int",
+                "    d[k] = d.get(k, 0) + j + 1\n",
+                "{1: 2}, 1",
+            ),
+            // Another key stored under, and another read.
+            ("int", "int", "    d[j] = d.get(k, 0) + 1\n", "{1: 2}, 1"),
+            ("int", "int", "    d[k] = d.get(j, 0) + 1\n", "{1: 2}, 1"),
+            // The value read kept, or only read.
+            (
+                "int",
+                "int",
+                "    n = d.get(k, 0)\n    d[k] = n + 1\n    print(n)\n",
+                "{1: 2}, 1",
+            ),
+            ("int", "int", "    print(d.get(k, 0) + 1)\n", "{1: 2}, 1"),
+            // Values that are not ints.
+            (
+                "int",
+                "float",
+                "    d[k] = d.get(k, 0.0) + 1.5\n",
+                "{1: 2.5}, 1",
+            ),
+        ];
+        for (key, value, lines, call) in kept {
+            let src = body(key, value, lines, call);
+            assert_eq!(tallied(&src), 0, "{src}");
         }
     }
 
