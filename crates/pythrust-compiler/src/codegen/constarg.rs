@@ -151,7 +151,7 @@ impl Codegen<'_> {
         for c in plan {
             let f = &program.funcs[c.callee.0];
             let sig = match c.scalar {
-                true => self.pair_signature(f),
+                true => self.pair_signature(&program.types, f),
                 false => self.signature(f),
             };
             let sign = if c.value < 0 { "m" } else { "" };
