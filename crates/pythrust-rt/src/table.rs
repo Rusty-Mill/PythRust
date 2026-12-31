@@ -761,9 +761,11 @@ fn grow(t: &PtSeq, slots: &mut Index, entries: usize, gone: Option<usize>) {
 /// hashes of their keys, of type `key`.
 fn rehash(t: &PtSeq, key: &'static [u8], slots: &mut Index, from: usize) {
     let items = t.items.borrow();
-    let keys = items.iter().step_by(stride(t.desc)).enumerate();
-    for (entry, k) in keys.skip(from) {
+    let step = stride(t.desc);
+    let mut entry = from;
+    while let Some(k) = items.get(entry * step) {
         place(slots, hash_of(key, *k), entry);
+        entry += 1;
     }
 }
 
