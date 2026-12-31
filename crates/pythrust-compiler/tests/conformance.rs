@@ -1013,8 +1013,14 @@ fn build_native(source: &Path, dir: &Path) -> Res<Option<PathBuf>> {
     let name = source.file_name().ok_or("source has no file name")?;
     let copy = dir.join(name);
     fs::copy(source, &copy).map_err(|e| format!("{}: {e}", source.display()))?;
-    let out = Command::new(pythrust_bin()?)
-        .arg("build")
+    let mut build = Command::new(pythrust_bin()?);
+    build.arg("build");
+    // Memcheck's report names functions by the symbols a build keeps
+    // only when asked (D361).
+    if memcheck_requested() {
+        build.arg("--symbols");
+    }
+    let out = build
         .arg(&copy)
         .output()
         .map_err(|e| format!("cannot run pythrust build: {e}"))?;
@@ -1703,6 +1709,52 @@ fn leftover_build_dirs(dir: &Path) -> Res<Vec<String>> {
     Ok(left)
 }
 
+/// A Linux executable has no symbol table unless `build --symbols` asks
+/// for one (D361), and runs the same either way. A section is named in
+/// the file exactly when it is there, so its name is looked for.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_linux_build_keeps_its_symbols_only_when_asked() -> Res<()> {
+    let dir = scratch("symbols")?;
+    let source = dir.join("fault.pyr");
+    fs::write(&source, "print(\"before\")\nprint([1][5])\n").map_err(|e| e.to_string())?;
+    let exe = source.with_extension("");
+    let mut built = Vec::new();
+    for flag in [None, Some("--symbols")] {
+        let out = Command::new(pythrust_bin()?)
+            .arg("build")
+            .args(flag)
+            .arg(&source)
+            .output()
+            .map_err(|e| format!("cannot run pythrust build: {e}"))?;
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let bytes = fs::read(&exe).map_err(|e| e.to_string())?;
+        let has = |name: &[u8]| bytes.windows(name.len()).any(|w| w == name);
+        let ran = Command::new(&exe).output().map_err(|e| e.to_string())?;
+        built.push((has(b".symtab\0"), has(b".debug_info\0"), bytes.len(), ran));
+    }
+    let [(bare_symbols, bare_debug, bare_len, bare), (symbols, debug, len, kept)] = &built[..]
+    else {
+        return Err("two builds".to_string());
+    };
+    assert!(
+        !bare_symbols && *symbols,
+        "symbol tables: {bare_symbols} {symbols}"
+    );
+    assert!(!bare_debug && !debug, "debug info is stripped either way");
+    assert!(bare_len < len, "{bare_len} {len}");
+    // What a program prints, an uncaught error's report too, is the same.
+    assert_eq!((&bare.stdout, &bare.stderr), (&kept.stdout, &kept.stderr));
+    assert_eq!((bare.status.code(), kept.status.code()), (Some(1), Some(1)));
+    assert!(String::from_utf8_lossy(&bare.stderr).contains("IndexError: list index out of range"));
+    dir.pass();
+    Ok(())
+}
+
 /// `build` rejects what `check` rejects, with the same diagnostic, so
 /// no program a compile-time rule forbids builds natively.
 #[test]
@@ -1760,7 +1812,9 @@ fn corpus_matches_native() -> Res<()> {
                 "{name}: builds now; move it from `NATIVE_GAPS` to `NATIVE`"
             ));
         }
-        if !tsan_requested() {
+        // The bound is on a default build: not one ThreadSanitizer
+        // instruments, nor one that keeps its symbols for memcheck.
+        if !tsan_requested() && !memcheck_requested() {
             let size = Sized::of(&exe, &name, uses_tasks(&case)?)?;
             failures.extend(size.oversized());
             sizes.push(size);
