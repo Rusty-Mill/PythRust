@@ -1132,8 +1132,10 @@ enum Replaced {
     /// changes, as CPython gives it.
     Unchanged,
     Made(PtStr),
-    /// An empty `old`, which [`text::replace`] puts around every code
-    /// point.
+    /// Left to [`text::replace`]: an empty `old`, which goes around
+    /// every code point, an `old` longer than [`text::SHORT_NEEDLE`],
+    /// or a piece cut off a character boundary, which no match of
+    /// whole text in whole text gives.
     Other,
 }
 
@@ -1169,9 +1171,15 @@ fn replaced(s: &PtStr, old: &PtStr, new: &PtStr) -> Replaced {
             _ => inline(bytes, len, found),
         };
     }
+    // The first matches are remembered, so that the text is searched
+    // once where it has no more of them than that.
+    let mut hits = [0; HITS];
     let mut found = 0;
     let mut at = 0;
     while let Some(hit) = text::find_from(hay, needle, at) {
+        if let Some(slot) = hits.get_mut(found) {
+            *slot = hit;
+        }
         found += 1;
         at = hit + needle.len();
     }
@@ -1186,20 +1194,37 @@ fn replaced(s: &PtStr, old: &PtStr, new: &PtStr) -> Replaced {
         splice(hay, needle, to, &mut bytes[..len]);
         return inline(bytes, len, found);
     }
-    let mut out = spare(len).into_bytes();
-    out.resize(len, 0);
-    splice(hay, needle, to, &mut out);
-    // Whole texts joined where whole matches start and end, so UTF-8;
-    // the check costs a pass and keeps this free of trust.
-    let Ok(out) = String::from_utf8(out) else {
+    // Built of whole pieces of the texts, cut where whole matches start
+    // and end: each piece is text, so the result is, with no pass to
+    // check it and no buffer zeroed first.
+    let (whole, with) = (s.text(), new.text());
+    let mut out = spare(len);
+    let mut kept = 0;
+    for k in 0..found {
+        let hit = match hits.get(k) {
+            Some(hit) => Some(*hit),
+            None => text::find_from(hay, needle, kept),
+        };
+        let Some(part) = hit.and_then(|hit| whole.get(kept..hit)) else {
+            return Replaced::Other;
+        };
+        out.push_str(part);
+        out.push_str(with);
+        kept += part.len() + needle.len();
+    }
+    let Some(rest) = whole.get(kept..) else {
         return Replaced::Other;
     };
+    out.push_str(rest);
     Replaced::Made(PtStr {
         rc: crate::sync::Count::new(),
         chars,
         text: Text::owned(out),
     })
 }
+
+/// The matches [`replaced`] remembers from the pass that counts them.
+const HITS: usize = 8;
 
 /// Writes `hay` with every `needle` replaced by `to` into `out`, which
 /// has room for that text: how long it is, and how many were replaced.
@@ -2552,6 +2577,39 @@ mod tests {
         }
     }
 
+    /// A result too long to sit in the string is built here, not left
+    /// to the general path: at, past and far past the matches the
+    /// counting pass remembers (D360).
+    #[test]
+    fn a_long_replaced_text_is_built_in_place() {
+        for (text, old, new) in [
+            ("a,b,c,d,e,f,g,h,i", ",", " and "),
+            ("a,b,c,d,e,f,g,h,i,j", ",", " and "),
+            ("a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t", ",", "; "),
+            (
+                "é,ö,ü,é,ö,ü,é,ö,ü,é,ö,ü",
+                "ö",
+                "long enough to leave the string",
+            ),
+            ("a-b-c-d", "-", " and then "),
+        ] {
+            let Replaced::Made(made) = replaced(&s(text), &s(old), &s(new)) else {
+                panic!("{text:?} was left to the general path");
+            };
+            assert_eq!(made.text(), text.replace(old, new));
+            assert!(made.text().len() > INLINE, "{text:?}");
+        }
+        assert!(matches!(
+            replaced(&s("abc"), &s(""), &s("-")),
+            Replaced::Other
+        ));
+        let long = "x".repeat(text::SHORT_NEEDLE + 1);
+        assert!(matches!(
+            replaced(&s(&long), &s(&long), &s("y")),
+            Replaced::Other
+        ));
+    }
+
     #[test]
     fn replace_and_ascii_slices_match_the_general_paths() {
         let cases: Vec<(&str, &str, &str)> = vec![
@@ -2576,6 +2634,23 @@ mod tests {
             ("a-b-c-d-e-f-g-h-i-j-k", "-", "<>"),
             // Long text that shrinks to a short one.
             ("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxab", "x", ""),
+            // A long result: as many matches as are remembered, one
+            // more, many more, and ones that touch and end the text.
+            ("a,b,c,d,e,f,g,h,i", ",", " and "),
+            ("a,b,c,d,e,f,g,h,i,j", ",", " and "),
+            ("a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t", ",", "; "),
+            (",,,,,,,,,,,,", ",", "<é>"),
+            (
+                "é,ö,ü,é,ö,ü,é,ö,ü,é,ö,ü",
+                "ö",
+                "long enough to leave the string",
+            ),
+            ("the quick brown fox jumps over the lazy dog", "the", "a"),
+            (
+                "ends with a match, ends with a match",
+                "match",
+                "long replacement",
+            ),
         ];
         for (text, old, new) in cases {
             let (from, o, n) = (into_ptr(s(text)), into_ptr(s(old)), into_ptr(s(new)));
