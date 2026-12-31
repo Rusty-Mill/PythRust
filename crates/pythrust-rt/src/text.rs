@@ -297,13 +297,22 @@ fn in_table(table: &[(u32, u32)], c: char) -> bool {
 /// `s.isalpha()`: non-empty, and every code point a letter (categories
 /// Lm, Lt, Lu, Ll, Lo), as CPython's Unicode 15.1.
 pub fn is_alpha(s: &str) -> bool {
-    !s.is_empty() && s.chars().all(|c| in_table(&unicode::ALPHA, c))
+    let letter = |c: char| match c.is_ascii() {
+        // The table's ASCII rows, with no search for them.
+        true => c.is_ascii_alphabetic(),
+        false => in_table(&unicode::ALPHA, c),
+    };
+    !s.is_empty() && s.chars().all(letter)
 }
 
 /// `s.isdigit()`: non-empty, and every code point a decimal digit or
 /// another Numeric_Type Digit (superscripts, circled digits).
 pub fn is_digit(s: &str) -> bool {
-    !s.is_empty() && s.chars().all(|c| in_table(&unicode::DIGIT, c))
+    let digit = |c: char| match c.is_ascii() {
+        true => c.is_ascii_digit(),
+        false => in_table(&unicode::DIGIT, c),
+    };
+    !s.is_empty() && s.chars().all(digit)
 }
 
 /// `re`'s `\d` (D252): one code point of category Nd.
@@ -934,6 +943,18 @@ mod tests {
         assert_eq!(partition("", "x", false), Some(["", "", ""]));
         assert_eq!(partition("abc", "", false), None);
         assert_eq!(partition("abc", "", true), None);
+    }
+
+    #[test]
+    fn ascii_is_answered_as_the_tables_answer_it() {
+        for c in (0..128u8).map(char::from) {
+            let s = c.to_string();
+            assert_eq!(is_alpha(&s), in_table(&unicode::ALPHA, c), "{c:?}");
+            assert_eq!(is_digit(&s), in_table(&unicode::DIGIT, c), "{c:?}");
+        }
+        // Past ASCII the tables still answer, beside ASCII too.
+        assert!(is_alpha("aé\u{aa}z") && !is_alpha("a1") && !is_alpha(""));
+        assert!(is_digit("1\u{b2}9") && !is_digit("1a") && !is_digit(""));
     }
 
     #[test]
