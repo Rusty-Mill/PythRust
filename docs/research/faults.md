@@ -81,5 +81,5 @@ A fault site already has its check and its cold failing branch, so making the fa
 
 ## Method
 
-- Corpus counts: every `examples/*.pyr` that lowers, counted over the unelided IR. A call is tested today when its callee's `infer::Types::raises` set is not empty, as `lower` decides. Any fault: every checked int and float operation, `**`, `Index`, `SetItem`, `Repeat`, `FloatToInt` and `Term::Fail`. Catchable under option 3: int and float `/ // %` (not by a nonzero literal), `Index`, `SetItem`, and the unpacking `Term::Fail`s. "May" is closed over the call graph.
+- Corpus counts: every corpus program (then `examples/*.pyr`, now `tests/corpus/`) that lowers, counted over the unelided IR. A call is tested today when its callee's `infer::Types::raises` set is not empty, as `lower` decides. Any fault: every checked int and float operation, `**`, `Index`, `SetItem`, `Repeat`, `FloatToInt` and `Term::Fail`. Catchable under option 3: int and float `/ // %` (not by a nonzero literal), `Index`, `SetItem`, and the unpacking `Term::Fail`s. "May" is closed over the call graph.
 - Benchmarks: the release `pythrust` and runtime, `fib(32)` and `bench/numeric.pyr`, each built with and without `raises ValueError` on the called function, so the only difference is the `pt_raised` test after each call. Same output; median wall time of 9 runs on the session's Linux x86-64 container.

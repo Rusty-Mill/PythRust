@@ -2,14 +2,14 @@
 # character.
 import csv
 
-f = open("../../examples/data/csv_semi.csv")
+f = open("../../tests/corpus/data/csv_semi.csv")
 for row in csv.reader(f, delimiter=";", quotechar="'"):
     print(row)
 
-f = open("../../examples/data/csv_tab.csv")
+f = open("../../tests/corpus/data/csv_tab.csv")
 for row in csv.reader(f, delimiter="\t"):
     print(row)
 
-f = open("../../examples/data/csv_tab.csv")
+f = open("../../tests/corpus/data/csv_tab.csv")
 for row in csv.reader(f, quotechar="|", delimiter="\t"):
     print(row)

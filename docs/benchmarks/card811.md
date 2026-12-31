@@ -148,7 +148,7 @@ native corpus leak counter. General Unicode constructors still count code points
 - Focused runtime `str::` tests: 11 passed. Every decimal boundary ±1 for 1–19
   digits, both signs, zero, i64 MIN/MAX, exact bytes/capacity, code-point lengths,
   refcount lifetime and mixed Unicode concat/index paths are covered.
-- New `examples/int_format.pyr/.out`: every signed decimal boundary and both
+- New `tests/corpus/numbers/int_format.pyr/.out`: every signed decimal boundary and both
   extrema against CPython 3.13, direct and ordered task rendering with Unicode.
 - `PYTHON=/usr/bin/python3.13 CARGO_TARGET_DIR=target/card811-after cargo test --locked`:
   1,040 passed, zero failed. Five pre-existing ignored manual measurements:

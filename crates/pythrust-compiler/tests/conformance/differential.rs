@@ -5,7 +5,7 @@
 //!
 //! A seed names its program for one version of this generator. A failing
 //! program is kept in the scratch directory; once fixed, it belongs in
-//! `examples/`.
+//! `tests/corpus/`.
 //!
 //! Environment:
 //! - `PYTHRUST_DIFF_SEED` the first seed (default 1).

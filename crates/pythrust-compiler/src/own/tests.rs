@@ -2300,7 +2300,7 @@ fn d4_live_argument_temporary_is_not_a_loop() {
 
 #[test]
 fn d4_optional_sources_do_not_offer_invalid_copies() {
-    let src = include_str!("../../../../examples/aliasing_optional_named.pyr");
+    let src = include_str!("../../../../tests/corpus/aliasing/aliasing_optional_named.pyr");
     let message = alias_err(src).unwrap().0;
     assert!(message.contains("a = list(a)"), "{message}");
     assert!(!message.contains("a = list(b)"), "{message}");
@@ -2346,7 +2346,7 @@ fn d4_loop_context_survives_multiple_and_nested_loops() {
     }
     // A loop elsewhere is not evidence that this call's live argument is
     // a loop reference, even when both are inside another loop's body.
-    let src = include_str!("../../../../examples/aliasing_argument_temporary.pyr");
+    let src = include_str!("../../../../tests/corpus/aliasing/aliasing_argument_temporary.pyr");
     let nested = src.replace(
         "    return h(rows[0], grow(rows))",
         "    for x in [0]:\n        return h(rows[0], grow(rows))\n    return 0",
@@ -2401,7 +2401,7 @@ fn d4_does_not_insert_copies_inside_larger_or_effectful_expressions() {
 /// not evidence that the loop is already running.
 #[test]
 fn d4_pending_iterables_are_not_running_loops() {
-    let base = include_str!("../../../../examples/aliasing_pending_iterable.pyr");
+    let base = include_str!("../../../../tests/corpus/aliasing/aliasing_pending_iterable.pyr");
     let mut failures = Vec::new();
     for (target, iterable) in [
         ("pair, y", "zip(enumerate(xs), grow(xs))"),
@@ -2427,7 +2427,7 @@ fn d4_pending_iterables_are_not_running_loops() {
 
 #[test]
 fn d4_active_outer_loops_survive_pending_or_ordinary_temporaries() {
-    let base = include_str!("../../../../examples/aliasing_pending_iterable.pyr");
+    let base = include_str!("../../../../tests/corpus/aliasing/aliasing_pending_iterable.pyr");
     let original = "    for pair, y in zip(enumerate(xs), grow(xs)):\n        print(pair)";
     for (body, running) in [
         ("    for outer in xs:\n        for pair, y in zip(enumerate(xs), grow(xs)):\n            print(pair)", true),

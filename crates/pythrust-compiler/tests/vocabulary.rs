@@ -113,7 +113,9 @@ fn corpus_diagnostics_speak_python() -> Res<()> {
     }
     let mut failures = Vec::new();
     let mut seen = 0;
-    for source in files(&root()?.join("examples"), "pyr")? {
+    let mut sources = files(&root()?.join("tests/corpus"), "pyr")?;
+    sources.extend(files(&root()?.join("examples"), "pyr")?);
+    for source in sources {
         for message in diagnostics(&read(&source)?) {
             seen += 1;
             let words = banned_in(&message);

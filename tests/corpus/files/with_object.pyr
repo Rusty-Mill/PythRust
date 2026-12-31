@@ -3,7 +3,7 @@
 # true result suppresses it. Non-ASCII text (D47).
 from __future__ import annotations
 
-PATH = "../../examples/data/with_open.txt"
+PATH = "../../tests/corpus/data/with_open.txt"
 
 
 class Res:

@@ -466,7 +466,9 @@ mod tests {
 
     #[test]
     fn effectful_prefix_and_container_alias_keep_the_proven_tail_live() {
-        let p = program(include_str!("../../../../examples/string_chain.pyr"));
+        let p = program(include_str!(
+            "../../../../tests/corpus/strings/string_chain.pyr"
+        ));
         // A prefix that is no variable, then the tail: lowering joins the
         // three in one allocation (D332), after both calls, so the pair
         // of concats this pass fused never reaches it.

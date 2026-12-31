@@ -636,31 +636,31 @@ fn d4_cli_reports_context_and_safe_guidance() {
     for (name, src, expected, looped) in [
         (
             "set",
-            include_str!("../../../examples/aliasing_set_loop.pyr"),
+            include_str!("../../../tests/corpus/aliasing/aliasing_set_loop.pyr"),
             "changes a set",
             true,
         ),
         (
             "dict",
-            include_str!("../../../examples/aliasing_dict_loop.pyr"),
+            include_str!("../../../tests/corpus/aliasing/aliasing_dict_loop.pyr"),
             "changes a dict",
             true,
         ),
         (
             "argument",
-            include_str!("../../../examples/aliasing_argument_temporary.pyr"),
+            include_str!("../../../tests/corpus/aliasing/aliasing_argument_temporary.pyr"),
             "temporary value",
             false,
         ),
         (
             "optional_named",
-            include_str!("../../../examples/aliasing_optional_named.pyr"),
+            include_str!("../../../tests/corpus/aliasing/aliasing_optional_named.pyr"),
             "`a` while `b` may be the same list",
             false,
         ),
         (
             "optional_temporary",
-            include_str!("../../../examples/aliasing_optional_temporary.pyr"),
+            include_str!("../../../tests/corpus/aliasing/aliasing_optional_temporary.pyr"),
             "a list while `a` may be the same list",
             false,
         ),
@@ -731,7 +731,7 @@ fn d4_concrete_fixes_compile_and_preserve_values() {
 #[test]
 fn d4_cli_pending_iterables_are_not_running_loops() {
     let tmp = scratch("d4_pending_iterables");
-    let base = include_str!("../../../examples/aliasing_pending_iterable.pyr");
+    let base = include_str!("../../../tests/corpus/aliasing/aliasing_pending_iterable.pyr");
     let mut failures = Vec::new();
     for (name, target, iterable) in [
         ("enumerate", "pair, y", "zip(enumerate(xs), grow(xs))"),
@@ -778,7 +778,7 @@ fn d4_cli_pending_iterables_are_not_running_loops() {
 #[test]
 fn d4_cli_running_outer_loops_are_not_hidden_by_other_temporaries() {
     let tmp = scratch("d4_active_outer_loop");
-    let base = include_str!("../../../examples/aliasing_pending_iterable.pyr");
+    let base = include_str!("../../../tests/corpus/aliasing/aliasing_pending_iterable.pyr");
     let original = "    for pair, y in zip(enumerate(xs), grow(xs)):\n        print(pair)";
     for (name, body, running) in [
         ("pending_inner", "    for outer in xs:\n        for pair, y in zip(enumerate(xs), grow(xs)):\n            print(pair)", true),

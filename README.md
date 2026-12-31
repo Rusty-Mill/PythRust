@@ -57,7 +57,8 @@ for Mill Board, the decision inbox, Waiting on you and Portfolio.
 - `crates/pythrust-surface`: the window, text and image backend for `import ui`
 - `stdlib/`: bundled `.pyr` modules
 - `apps/`: Workbench, Designer and the driver apps
-- `examples/`: the conformance corpus, plus `native-ui/` for desktop examples
+- `examples/`: a few small programs, plus `native-ui/` for desktop examples
+- `tests/corpus/`: the conformance corpus, one directory per language area
 - `bench/`: benchmark programs and harnesses
 - `ci/`: scripts CI runs, and manual UI checks in `ci/ui/`
 - `docs/`: design, grammar, roadmap, decisions and research

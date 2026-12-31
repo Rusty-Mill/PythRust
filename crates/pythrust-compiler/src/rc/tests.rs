@@ -486,7 +486,9 @@ fn an_element_stored_elsewhere_is_read_without_a_count() {
 /// its native run tests the paths it names.
 #[test]
 fn the_for_items_fixture_reads_without_counts_where_it_says() {
-    let p = elided(include_str!("../../../../examples/for_items.pyr"));
+    let p = elided(include_str!(
+        "../../../../tests/corpus/basics/for_items.pyr"
+    ));
     let want = [
         ("total", (1, 0)),
         ("longest_sorted", (1, 0)),
