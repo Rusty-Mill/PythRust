@@ -17,14 +17,14 @@ and targets were inspected read-only. One isolated checkout and branch
 The already installed official Rust/Cargo 1.99.1 and CPython 3.13.5 were reused.
 No installation, dependency/lockfile, ABI, unsafe, scheduler or ownership change.
 
-[Baseline](card814-baseline.json), [paired pass](card814-pair.json),
-[42-round repeat](card814-repeat.json), [controls](card814-controls.json),
-[identical-path negative control](card814-path-control.json),
-[baseline profiles](card814-profiles-base.json),
-[candidate profiles](card814-profiles-candidate.json),
-[probe/linker provenance](card814-probe-provenance.json),
-[source/build checkpoint](card814-state.json), [code sizes](card814-code.json)
-and [selected generated code](card814-code/) retain evidence and identities.
+[Baseline](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card814-baseline.json), [paired pass](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card814-pair.json),
+[42-round repeat](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card814-repeat.json), [controls](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card814-controls.json),
+[identical-path negative control](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card814-path-control.json),
+[baseline profiles](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card814-profiles-base.json),
+[candidate profiles](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card814-profiles-candidate.json),
+[probe/linker provenance](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card814-probe-provenance.json),
+[source/build checkpoint](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card814-state.json), [code sizes](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card814-code.json)
+and [selected generated code](https://github.com/Rusty-Mill/PythRust/tree/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card814-code) retain evidence and identities.
 The measured candidate is the recorded base plus its exact tracked diff and
 build-input hashes; later verifier/document additions do not alter those compiler
 or runtime bytes. Full staged/unstaged state and new source identities are retained
@@ -239,7 +239,7 @@ complete cross-workload cost ranking.
 
 ## Final candidate three-way rerun
 
-[Fresh candidate raw samples](card814-after.json) use 18 balanced rounds with
+[Fresh candidate raw samples](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card814-after.json) use 18 balanced rounds with
 seed 8141, unchanged algorithms and fresh CPython/Rust references. The candidate
 compiler/runtime identities exactly match the paired experiment.
 
@@ -334,7 +334,7 @@ python3.13 -B bench/verify_division_campaign.py docs/benchmarks/card814-baseline
 Run profiling and timings sequentially; do not compile/run tests alongside timings.
 The final candidate also receives a fresh 18-round three-way pass.
 
-[Validation](card814-validation.json): locked fmt/clippy/full CPython3.13 Cargo
+[Validation](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card814-validation.json): locked fmt/clippy/full CPython3.13 Cargo
 suite (1042 passed, five pre-existing ignored manual probes), locked release
 compiler/runtime, release native corpus, expression-limit/scalar-pair/string-chain/
 signed-half suites, benchmark verifier/corruption tests, CI structure and whitespace.

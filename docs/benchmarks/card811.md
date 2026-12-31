@@ -26,7 +26,7 @@ verifier coverage and continuity only; measured runtime/compiler source is froze
 Both locked release pairs were built in this one isolated checkout, in separate
 `target/card811-before` and `target/card811-after` directories. Inputs are fixed,
 with hashes, actual outputs, source commits/trees, compiler/archive and every
-workload binary digest in the [primary raw record](card811.json). No historical
+workload binary digest in the [primary raw record](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card811.json). No historical
 #808 timing is a baseline for the speedup claimed here.
 
 | SHA-256 | Before | After |
@@ -65,7 +65,7 @@ integral voluntary/involuntary switch counts.
 
 ### Independent order repeat, 41 samples
 
-[Raw repeat](card811-repeat.json), same source and binary identities.
+[Raw repeat](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card811-repeat.json), same source and binary identities.
 
 | Workload / CPUs | Before | After | Time reduction | Faster paired trials |
 |---|---|---|---:|---:|
@@ -100,7 +100,7 @@ architecture or CPython-relative speedup is established.
 Unchanged `bench/numeric.pyr`, seed 2811, two warmups and 41 interleaved trials at
 each affinity; the exact preserved compiler/archive pairs are reused. CPython 3.13
 checks output; interpreter timing is not part of this additional control.
-[Raw control](card811-numeric.json) retains identities and all resource fields.
+[Raw control](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card811-numeric.json) retains identities and all resource fields.
 
 | Workload / CPUs | Before | After | Median change | Faster paired trials |
 |---|---|---|---:|---:|
@@ -116,7 +116,7 @@ in its raw environment record, separate from the main passes.
 
 ## Separate mechanism and failure probes
 
-[Raw counts/faults](card811-counts.json) use GNU linked-edge wrappers with atomic
+[Raw counts/faults](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card811-counts.json) use GNU linked-edge wrappers with atomic
 counters and thread-local conversion scope. They are never linked into timed
 binaries. All conversion workloads retain exactly two successful decimal
 allocations (buffer and object) per conversion, zero decimal reallocations and
@@ -143,7 +143,7 @@ native corpus leak counter. General Unicode constructors still count code points
 
 ## Validation
 
-[Command results, suite summaries and full local log digests](card811-validation.json).
+[Command results, suite summaries and full local log digests](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card811-validation.json).
 
 - Focused runtime `str::` tests: 11 passed. Every decimal boundary ±1 for 1–19
   digits, both signs, zero, i64 MIN/MAX, exact bytes/capacity, code-point lengths,

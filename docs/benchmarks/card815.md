@@ -37,7 +37,7 @@ restored the same executor. No security/permission setting was changed.
 
 Baseline was built and copied before production edits. Candidate was rebuilt
 and separately prepared after correcting a test-only held-read expectation.
-The [preliminary prepared candidate](card815-preliminary-preparation.json) and failed test log remain preserved, with
+The [preliminary prepared candidate](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card815-preliminary-preparation.json) and failed test log remain preserved, with
 no ordinary timing samples taken from it. Final production build-input hashes,
 complete tracked source diffs, compiler/runtime and each binary/source hash,
 exact build/execution commands, tool versions, environment, CPU affinity, cgroup
@@ -130,22 +130,22 @@ diagnostics do not prove a zero code-induced difference. The baseline/candidate
 linked images differ; the same-path comparison is not labelled a self-control.
 
 All 1,320 primary ordinary samples and 80 primary warmups are retained in
-[24-round raw evidence](card815-pair24.json) and [42-round raw evidence](card815-pair42.json).
-The [path/control diagnostic](card815-path-control.json) adds 168 ordinary samples
+[24-round raw evidence](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card815-pair24.json) and [42-round raw evidence](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card815-pair42.json).
+The [path/control diagnostic](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card815-path-control.json) adds 168 ordinary samples
 and eight warmups. All trial order, ranges and child resources remain in JSON.
 No sample or outlier was discarded. Historical absolute timings are not used
 as this experiment's baseline.
 
 ## Mechanism and separate profiling
 
-[Separate probe evidence](card815-probes.json) retains eight linked count/profile
+[Separate probe evidence](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card815-probes.json) retains eight linked count/profile
 cases: baseline/candidate sorting, integer access, float access and inferred float.
 Each count run is outside ordinary timing; seven `-pg -no-pie` link-only PC runs
 per case are separate again. Executables, probe objects, linker wrapper contents,
 commands, tool hashes, all 56 profile execution results, gmon hashes and gprof
 reports are retained. Actual gmon files, complete disassembly and binaries remain
 under `/workspace/card815-revised/probes`; no binary/cache is committed.
-[Selected generated code](card815-code/) and its [command/hash manifest](card815-code.json)
+[Selected generated code](https://github.com/Rusty-Mill/PythRust/tree/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card815-code) and its [command/hash manifest](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card815-code.json)
 are published. The new probe verifier tests malformed counters, substituted build
 or execution commands, changed probe flags/wrappers and missing profile trials.
 
@@ -177,8 +177,8 @@ Host/toolchain differences prevent absolute profile comparisons with #814.
 
 ## Correctness and validation
 
-[Validation manifest](card815-validation.json) links the complete
-[retained logs](card815-logs/), exit statuses and SHA-256 values. Against final
+[Validation manifest](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card815-validation.json) links the complete
+[retained logs](https://github.com/Rusty-Mill/PythRust/tree/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card815-logs), exit statuses and SHA-256 values. Against final
 changed Rust source:
 
 - `cargo fmt --all --check` and `cargo clippy --locked --all-targets -- -D warnings`: passed.
@@ -246,7 +246,7 @@ raw samples/profiles, preliminary diagnostics and original validation records.
 No timing or profiling campaign was restarted, and the existing tables and
 qualified control/shared-host/profile/unsupported-list claims remain unchanged.
 
-The [immutable source export](card815-source-manifest.json) inventories all 126
+The [immutable source export](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card815-source-manifest.json) inventories all 126
 production files for each condition, with SHA-256 and Git blob IDs derived from
 Git objects at admitted baseline `626a3487223bc48569b627541da5920a653508aa` and
 reviewed candidate `83d06f3905e4ce296e924658481d4777ea096aa7`. Its complete-byte
@@ -279,7 +279,7 @@ manifest and must not overwrite these records. Validate the saved bundle with:
 python3.13 bench/int_list_evidence.py
 ```
 
-[Follow-up validation](card815-verifier-followup.json) and its separate logs retain
+[Follow-up validation](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card815-verifier-followup.json) and its separate logs retain
 the red/green outcomes. Formatting, warnings-denied locked Clippy, the full locked
 CPython 3.13 Cargo suite (1043 passed, zero failed, five existing ignored), all 54
 benchmark/verifier tests, 20 CI logic tests and CI structure checks passed again.

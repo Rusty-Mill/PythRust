@@ -21,9 +21,9 @@ byte lengths come from observed non-object allocations, not a layout assumption.
 The probe is deliberately unsuitable for task instrumentation; task controls
 below use ordinary binaries.
 
-[Raw evidence](card817-evidence.json) retains counts, full raw counter text,
+[Raw evidence](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card817-evidence.json) retains counts, full raw counter text,
 return PCs, profile samples, all ordinary samples and resources.
-[Selected disassembly](card817-code/) maps the four concat return PCs in the
+[Selected disassembly](https://github.com/Rusty-Mill/PythRust/tree/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card817-code) maps the four concat return PCs in the
 count binary to generated operations. Full disassembly, objects, link wrappers,
 count/profile/release binaries and all 14 gmon files remain task-local under
 `/workspace/card817`; none is published as a binary or cache.
@@ -145,7 +145,7 @@ dependency, ABI, scheduler, ownership or language change.
 
 ## Evidence integrity and reproduction
 
-[Immutable manifest](card817-manifest.json) binds all 126 tracked production
+[Immutable manifest](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card817-manifest.json) binds all 126 tracked production
 inputs to Git blob IDs, byte counts, SHA-256 and the admitted main/tree, with an
 empty candidate delta. It freezes the workload text/oracles, complete expected
 tool inventory, compiler/runtime/build-log identities, preparation, measured
@@ -204,8 +204,8 @@ D29 C, deferred #563 and residual #816 remain untouched.
 
 ## Validation and remaining gates
 
-[Validation manifest](card817-validation.json) retains actual commands, statuses,
-complete [hashed logs](card817-logs/), all final production-input hashes and final
+[Validation manifest](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card817-validation.json) retains actual commands, statuses,
+complete [hashed logs](https://github.com/Rusty-Mill/PythRust/tree/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card817-logs), all final production-input hashes and final
 release artifact identities. Both final compiler/runtime SHA-256 equal the
 measured preparation; all 126 final production files match the admitted export.
 
