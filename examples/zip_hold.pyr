@@ -1,0 +1,116 @@
+# `zip` and `enumerate` loops in functions: the lists they step are
+# held for the loop where nothing in it can change a list of their
+# type, and read step by step where something can, so a list that grows
+# or shrinks in the loop is still read to its new end.
+def pairs(xs: list[int], ys: list[int]) -> int:
+    total = 0
+    for a, b in zip(xs, ys):
+        total += a * b
+    return total
+
+
+def numbered(names: list[str]) -> str:
+    out = ""
+    for k, name in enumerate(names, 1):
+        out += str(k) + ":" + name + " "
+    return out
+
+
+def nested(xs: list[int], names: list[str]) -> int:
+    total = 0
+    for k, (x, name) in enumerate(zip(xs, names)):
+        total += k * x + len(name)
+    return total
+
+
+def same(xs: list[int]) -> int:
+    total = 0
+    for a, b in zip(xs, xs):
+        total += a - b + 1
+    return total
+
+
+def whole(xs: list[int], ys: list[int]) -> list[tuple[int, int]]:
+    out = []
+    for t in zip(xs, ys):
+        out.append(t)
+    return out
+
+
+def uneven(xs: list[int], names: list[str], word: str) -> int:
+    total = 0
+    for x, name, ch, k in zip(xs, names, word, range(10, 20)):
+        total += x + len(name) + ord(ch) + k
+    return total
+
+
+def grows(xs: list[int], ys: list[int]) -> int:
+    steps = 0
+    for a, b in zip(xs, ys):
+        steps += 1
+        if steps < 4:
+            xs.append(a + b)
+            ys.append(b)
+    return steps
+
+
+def grows_alias(xs: list[int]) -> int:
+    alias = xs
+    steps = 0
+    for k, x in enumerate(xs):
+        steps += 1
+        if k < 3:
+            alias.append(x)
+    return steps
+
+
+def shrinks(xs: list[int], ys: list[int]) -> int:
+    steps = 0
+    for a, b in zip(xs, ys):
+        steps += 1
+        if len(ys) > 2:
+            ys.pop()
+    return steps
+
+
+def other_type(xs: list[int], names: list[str]) -> int:
+    for k, x in enumerate(xs):
+        names.append(str(k + x))
+    return len(names)
+
+
+def leaves(xs: list[int], ys: list[int], stop: int) -> str:
+    for a, b in zip(xs, ys):
+        if a + b == stop:
+            break
+    else:
+        return "ran out"
+    return "stopped at " + str(a)
+
+
+def fails(xs: list[int], ys: list[int]) -> int:
+    total = 0
+    try:
+        for a, b in zip(xs, ys):
+            total += a // b
+    except ZeroDivisionError:
+        total = -total
+    return total + len(xs) + len(ys)
+
+
+def over_table(xs: list[int], d: dict[str, int]) -> int:
+    total = 0
+    for x, key in zip(xs, d):
+        total += x * d[key]
+    return total
+
+
+a = [1, 2, 3, 4]
+b = [10, 20, 30]
+names = ["ann", "bo", "cyd"]
+print(pairs(a, b), pairs([], b), pairs(a, []))
+print(numbered(names), nested(a, names), same(a))
+print(whole(a, b), uneven(a, names, "xy"))
+print(grows([1, 2], [3, 4]), grows_alias([5, 6]), shrinks([1, 2, 3, 4, 5], [1, 2, 3, 4, 5]))
+print(other_type(a, []), leaves(a, b, 22), leaves(a, b, 5), fails(a, [1, 2, 0, 4]))
+print(over_table(a, {"p": 2, "q": 3}), a, b, names)

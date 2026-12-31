@@ -39,6 +39,12 @@ pub fn find_from(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         return find_by_words(hay, (*first, rest), from, last_start);
     }
     // A few bytes are looked at one by one sooner than words are set up.
+    if rest.is_empty() {
+        // One byte (a separator, a character tested with `in`): nothing
+        // follows it to compare at each place.
+        let found = hay.get(from..)?.iter().position(|b| b == first);
+        return found.map(|at| from + at);
+    }
     let mut at = from;
     while at <= last_start {
         if hay[at] == *first && hay[at + 1..at + needle.len()] == *rest {
@@ -49,10 +55,13 @@ pub fn find_from(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     None
 }
 
-/// [`find_from`] for a longer text: the needle's first byte is looked
-/// for eight bytes at a time, among the starts up to `last_start`, which
-/// leave room for the whole needle. Kept out of line so that the short
-/// scan stays small where it is called.
+/// [`find_from`] for a longer text, among the starts up to
+/// `last_start`, which leave room for the whole needle: the needle's
+/// first byte is looked for eight bytes at a time. Where that byte
+/// keeps turning up without the needle (more than [`MISSES`] times in
+/// one search), the rest is searched by two bytes at once
+/// ([`find_by_pairs`]). Kept out of line so that the short scan stays
+/// small where it is called.
 #[inline(never)]
 fn find_by_words(
     hay: &[u8],
@@ -61,14 +70,82 @@ fn find_by_words(
     last_start: usize,
 ) -> Option<usize> {
     let starts = hay.get(..=last_start)?;
-    let mut at = from;
+    let (mut at, mut misses) = (from, 0);
     while let Some(hit) = byte_from(starts, first, at) {
         if hay[hit + 1..=hit + rest.len()] == *rest {
             return Some(hit);
         }
         at = hit + 1;
+        misses += 1;
+        if misses > MISSES && !rest.is_empty() {
+            return find_by_pairs(hay, (first, rest), at, last_start);
+        }
     }
     None
+}
+
+/// How often one search may find the needle's first byte without the
+/// needle before it looks for two bytes at once. A text whose first
+/// bytes are mostly the needle's (a word of prose, a separator) never
+/// gets there, and is searched the cheaper way.
+const MISSES: usize = 4;
+
+/// [`find_by_words`] where the needle's first byte is common: eight
+/// starts are tested at a time by that byte and the needle's last at
+/// once, and few places hold both. For a needle of two or more bytes:
+/// one byte has no last byte apart from its first, and is not found.
+fn find_by_pairs(
+    hay: &[u8],
+    (first, rest): (u8, &[u8]),
+    from: usize,
+    last_start: usize,
+) -> Option<usize> {
+    let (last, middle) = rest.split_last()?;
+    // The last byte is `gap` after the first, so a word of last bytes
+    // read `gap` on lines up with the word of first bytes.
+    let gap = rest.len();
+    let (firsts, lasts) = (LOW * u64::from(first), LOW * u64::from(*last));
+    let mut at = from;
+    // Eight starts from `at` are all starts; the word `gap` on ends
+    // within the text, since the last start's needle does.
+    while at + 8 <= last_start + 1 {
+        let (Some(a), Some(b)) = (word(hay, at), word(hay, at + gap)) else {
+            break;
+        };
+        let mut both = zero_bytes(a ^ firsts) & zero_bytes(b ^ lasts);
+        while both != 0 {
+            let hit = at + (both.trailing_zeros() / 8) as usize;
+            if hay.get(hit + 1..hit + gap) == Some(middle) {
+                return Some(hit);
+            }
+            both &= both - 1;
+        }
+        at += 8;
+    }
+    while at <= last_start {
+        if hay[at] == first && hay[at + 1..=at + gap] == *rest {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// One in the low bit of every byte.
+const LOW: u64 = 0x0101_0101_0101_0101;
+
+/// The eight bytes of `hay` from `at`, the first lowest.
+fn word(hay: &[u8], at: usize) -> Option<u64> {
+    let bytes = hay.get(at..at + 8)?;
+    Some(u64::from_le_bytes(bytes.try_into().ok()?))
+}
+
+/// The high bit of every byte of `x` that is zero, and of no other:
+/// the low seven bits of a byte carry into its high bit when any is
+/// set, and no carry leaves a byte, so each is judged alone.
+fn zero_bytes(x: u64) -> u64 {
+    const LOW7: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    !(((x & LOW7) + LOW7) | x | LOW7)
 }
 
 /// Where byte `b` first is in `hay` at or after `from`. Eight bytes are
@@ -76,7 +153,6 @@ fn find_by_words(
 /// exactly where `hay` holds `b`, and the lowest such byte is found
 /// without looking at each one.
 fn byte_from(hay: &[u8], b: u8, from: usize) -> Option<usize> {
-    const LOW: u64 = 0x0101_0101_0101_0101;
     const HIGH: u64 = 0x8080_8080_8080_8080;
     let (words, tail) = hay.get(from..)?.as_chunks::<8>();
     let every = LOW * u64::from(b);
@@ -704,9 +780,83 @@ mod tests {
                 assert_eq!(byte_from(&hay, b, from), plain, "{b} from {from}");
             }
         }
+        // One byte in a text too short to scan by words: from every
+        // start, at the ends, absent, and past the end.
+        let short = b"a,b,,c,";
+        assert!(short.len() < BY_WORDS);
+        for needle in [b",", b"a", b"c", b"z"] {
+            for from in 0..=short.len() + 1 {
+                let plain = (from..short.len()).find(|at| short[*at] == needle[0]);
+                assert_eq!(find_from(short, needle, from), plain, "{needle:?} {from}");
+            }
+        }
         assert_eq!(find_from(b"abc", b"", 0), None);
         assert_eq!(find_from(b"abcabc", b"bc", 2), Some(4));
         assert_eq!(find_from(b"abc", b"bc", 3), None);
+    }
+
+    /// A long text is searched eight starts at a time by the needle's
+    /// first and last byte: every needle of a text, from every start,
+    /// is found where a plain scan finds it. The texts put the two
+    /// bytes together, apart, one bit off, across words and in the tail.
+    #[test]
+    fn a_long_text_is_searched_as_a_plain_scan_searches_it() {
+        let plain = |hay: &[u8], needle: &[u8], from: usize| {
+            (from..=hay.len().saturating_sub(needle.len()))
+                .find(|at| hay.len() >= needle.len() && hay[*at..*at + needle.len()] == *needle)
+        };
+        let texts: [Vec<u8>; 4] = [
+            (0..75_u8)
+                .map(|i| b"abca`b\xE1c"[usize::from(i) % 8])
+                .collect(),
+            (0..64_u8)
+                .map(|i| if i % 9 == 8 { b'b' } else { b'a' })
+                .collect(),
+            b"the quick brown fox jumps over the lazy dog, then the end".to_vec(),
+            [vec![b'x'; 40], b"needle".to_vec(), vec![b'x'; 3]].concat(),
+        ];
+        for hay in &texts {
+            assert!(hay.len() >= BY_WORDS);
+            let mut needles: Vec<&[u8]> = vec![b"ab", b"ba", b"aab", b"the", b"zz", b"needle"];
+            for len in [2, 3, 5, 9, SHORT_NEEDLE] {
+                needles.extend((0..hay.len() - len).step_by(7).map(|at| &hay[at..at + len]));
+                needles.push(&hay[hay.len() - len..]);
+            }
+            for needle in needles {
+                for from in 0..=hay.len() {
+                    let want = plain(hay, needle, from);
+                    assert_eq!(find_from(hay, needle, from), want, "{needle:?} from {from}");
+                    // The two-byte scan itself, not only where a search
+                    // hands over to it.
+                    let (Some((first, rest)), Some(last_start)) =
+                        (needle.split_first(), hay.len().checked_sub(needle.len()))
+                    else {
+                        continue;
+                    };
+                    if from <= last_start + 1 {
+                        let got = find_by_pairs(hay, (*first, rest), from, last_start);
+                        assert_eq!(got, want, "pairs: {needle:?} from {from}");
+                    }
+                }
+            }
+        }
+        for x in [
+            0,
+            1,
+            0x80,
+            0xFF,
+            0x0100,
+            0x00FF_0000_0000_0000,
+            u64::MAX,
+            0x8000_0000_0000_0001,
+        ] {
+            let want = (0..8).filter(|k| (x >> (8 * k)) & 0xFF == 0);
+            assert_eq!(
+                zero_bytes(x),
+                want.map(|k| 0x80_u64 << (8 * k)).sum::<u64>(),
+                "{x:#x}"
+            );
+        }
     }
 
     #[test]
