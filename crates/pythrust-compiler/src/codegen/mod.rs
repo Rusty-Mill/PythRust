@@ -1088,8 +1088,8 @@ struct FnGen<'b, 'c, 'r> {
     vars: Vec<Variable>,
     /// Proven pair temporaries (and, in a clone, its return chain).
     pair_vars: HashMap<LocalId, [Variable; 2]>,
-    /// For each loop's hold, the length of its list as taken when the
-    /// hold was, and a place for a read's item to meet from its two
+    /// For each loop's hold, the length of its list as the loop took it
+    /// under the hold (0 before it has), and a place for a read's item to meet from its two
     /// paths ([`FnGen::held_item`]).
     held_vars: HashMap<LocalId, [Variable; 2]>,
     /// The locals that only hold string literals, which are not counted.
@@ -1679,15 +1679,26 @@ impl<'b, 'c, 'r> FnGen<'b, 'c, 'r> {
                 self.rt_on(Rt::SeqLen, &[*s])
             }
             Rvalue::Len(s) if matches!(self.func.ty(*s), Ty::Held(_)) => {
-                self.rt_on(Rt::SeqLenHeld, &[*s])
-            }
-            Rvalue::Hold(s) => {
-                let held = self.rt_on(Rt::SeqHold, &[*s])?;
-                if let Some([len, _]) = self.held_vars.get(&dest).copied() {
-                    let n = self.call_rt_value(Rt::SeqLenHeld, &[held])?;
+                let n = self.rt_on(Rt::SeqLenHeld, &[*s])?;
+                // The loop's own length, taken once under its hold
+                // (`len_once`), is what `held_item` tests an index by.
+                let vars = match s {
+                    Operand::Local(l) => self.held_vars.get(l).copied(),
+                    _ => None,
+                };
+                if let Some([len, _]) = vars {
                     self.b.def_var(len, n);
                 }
-                Ok(held)
+                Ok(n)
+            }
+            Rvalue::Hold(s) => {
+                // No length is known for the new hold until the loop
+                // takes it: until then every read reports a status.
+                if let Some([len, _]) = self.held_vars.get(&dest).copied() {
+                    let none = self.b.ins().iconst(types::I64, 0);
+                    self.b.def_var(len, none);
+                }
+                self.rt_on(Rt::SeqHold, &[*s])
             }
             Rvalue::Entry(t, i, part) => self.entry(*t, *i, *part, dest),
             Rvalue::View(d) => self.view(*d, self.func.locals[dest.0]),
@@ -2585,6 +2596,39 @@ mod tests {
                     .then_some(name)
             })
             .collect()
+    }
+
+    #[test]
+    fn a_read_with_no_status_is_made_only_under_a_hold() {
+        // The two reads that report no status take a hold as their
+        // list (D344): only a loop that holds its list calls them.
+        let at = ["pt_seq_get_at_held", "pt_seq_item_at_held"];
+        let calls = |body: &str, element: &str, value: &str| {
+            list_calls(&format!(
+                "def f(xs: list[{element}]) -> None:\n{body}\nf([{value}])\n"
+            ))
+        };
+        for (element, value) in [("int", "7"), ("str", "\"a\""), ("float", "1.5")] {
+            let held = calls("    for v in xs:\n        print(v, xs[0])", element, value);
+            for symbol in ["pt_seq_hold", "pt_seq_len_held"] {
+                assert!(held.contains(&symbol), "{element}: {held:?}");
+            }
+            assert!(at.iter().any(|s| held.contains(s)), "{element}: {held:?}");
+            // The read with a status is still there, for an index that
+            // is negative or past the end.
+            let with_status = ["pt_seq_get_held", "pt_seq_item_held"];
+            assert!(with_status.iter().any(|s| held.contains(s)), "{held:?}");
+            for body in [
+                // No loop.
+                "    print(xs[0], xs[-1])".to_string(),
+                // A loop whose body changes a list of its type: no hold.
+                format!("    for v in xs:\n        xs.append({value})\n        print(v, xs[0])\n        break"),
+            ] {
+                let free = calls(&body, element, value);
+                assert!(!free.contains(&"pt_seq_hold"), "{body}: {free:?}");
+                assert!(!at.iter().any(|s| free.contains(s)), "{body}: {free:?}");
+            }
+        }
     }
 
     #[test]

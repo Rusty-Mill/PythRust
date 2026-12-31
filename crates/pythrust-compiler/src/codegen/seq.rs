@@ -161,8 +161,8 @@ impl FnGen<'_, '_, '_> {
 
     /// `s[i]` under a loop's hold `s`, into `dest`, where `get` reads it
     /// with a status ([`Rt::SeqGetHeld`], counted, or
-    /// [`Rt::SeqItemHeld`], borrowed). The hold's length was taken with
-    /// it and cannot change under it, so an `i` from 0 up to it is in
+    /// [`Rt::SeqItemHeld`], borrowed). The loop takes its hold's length
+    /// once, and it cannot change under the hold, so an `i` from 0 up to it is in
     /// range and is read by the call that reports no status: the loop's
     /// own read at every step. Any other `i`, negative or past the end,
     /// takes `get`, which resolves or raises as it always did. The
