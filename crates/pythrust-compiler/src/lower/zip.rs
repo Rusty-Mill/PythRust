@@ -60,6 +60,23 @@ enum Pending {
     Value(Operand, Option<Part>, Span),
 }
 
+impl Zip {
+    /// The sequences this steps by index, its nested ones' included,
+    /// each with its span: the lists among them are what a loop may
+    /// hold.
+    fn lists(&self) -> Vec<(Operand, Span)> {
+        let mut found = Vec::new();
+        for source in &self.sources {
+            match source {
+                Source::Seq { s, span, .. } => found.push((*s, *span)),
+                Source::Zip(inner) => found.extend(inner.lists()),
+                Source::Table { .. } | Source::Results { .. } => {}
+            }
+        }
+        found
+    }
+}
+
 impl FnBuilder<'_, '_> {
     /// `e` as an `enumerate(...)` or `zip(...)` of the builtin, its
     /// arguments evaluated; `None` for any other expression.
@@ -270,6 +287,7 @@ impl FnBuilder<'_, '_> {
     /// The loop `l` over `z`: each step reads one item of every source,
     /// or leaves for `else` at the first that has none.
     pub(super) fn for_zip(&mut self, l: &Looped, z: &Zip) -> Result<()> {
+        let (setup, first) = (self.cur, self.blocks.len());
         let counter = self.new_local(Ty::Int);
         self.assign(counter, Rvalue::Use(Operand::Int(0)), z.span);
         let cur = Operand::Local(counter);
@@ -297,7 +315,14 @@ impl FnBuilder<'_, '_> {
         let next = Rvalue::Int(IntOp::Add, cur, Operand::Int(1));
         self.assign(counter, next, z.span);
         self.terminate(Term::Goto(enter));
-        self.finish_loop(l, other, end)
+        self.finish_loop(l, other, end)?;
+        // Each list the loop steps is held for the whole of it where no
+        // statement of the loop can change one of its type, as the list
+        // of a plain `for` is (`hold.rs`).
+        for (list, span) in z.lists() {
+            self.hold_if_unchanged(list, setup, counter, first, span);
+        }
+        Ok(())
     }
 
     /// The items of `z` collected into a new list, for a builtin that
