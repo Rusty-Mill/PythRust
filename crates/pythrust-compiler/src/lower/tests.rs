@@ -1245,6 +1245,48 @@ fn changing_a_list_of_another_type_keeps_the_hold() {
     assert_eq!(holds(&lowered(src), "walk"), (1, 2));
 }
 
+/// A `zip` or `enumerate` loop holds every list it steps, a nested
+/// one's included, under the plain loop's rule (D364): not a list of a
+/// type a statement of the loop may change, and nothing but lists.
+#[test]
+fn a_zip_or_enumerate_loop_holds_the_lists_it_steps() {
+    let held = |args: &str, head: &str, body: &str| {
+        let src = format!(
+            "def walk(xs: list[int], ys: list[int], names: list[str]) -> int:\n    n = 0\n    for {head}:\n{body}        n += 1\n    return n\nprint(walk({args}))\n"
+        );
+        holds(&lowered(&src), "walk").0
+    };
+    let args = "[1, 2], [3, 4], ['a', 'b']";
+    for (head, body, want) in [
+        ("a, b in zip(xs, ys)", "        n += a + b\n", 2),
+        ("k, a in enumerate(xs)", "        n += k * a\n", 1),
+        (
+            "k, (a, s) in enumerate(zip(xs, names))",
+            "        n += k + a + len(s)\n",
+            2,
+        ),
+        ("a, b in zip(xs, xs)", "        n += a + b\n", 2),
+        ("t in zip(xs, ys)", "        n += t[0] + t[1]\n", 2),
+        ("a, k in zip(xs, range(5))", "        n += a + k\n", 1),
+        ("a, c in zip(xs, 'ab')", "        n += a + len(c)\n", 1),
+        // A list of the walked type may change: neither int list is held.
+        (
+            "a, b in zip(xs, ys)",
+            "        ys.append(a)\n        if n > 5:\n            break\n",
+            0,
+        ),
+        ("a, s in zip(xs, names)", "        ys.append(a)\n", 1),
+        (
+            "a, s in zip(xs, names)",
+            "        names.append(s)\n        if n > 5:\n            break\n",
+            1,
+        ),
+        ("k, a in enumerate(xs)", "        xs[0] = k\n", 0),
+    ] {
+        assert_eq!(held(args, head, body), want, "{head} / {body}");
+    }
+}
+
 #[test]
 fn analysis_never_holds() {
     let module =

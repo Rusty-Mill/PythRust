@@ -431,7 +431,15 @@ pub unsafe extern "C" fn pt_float_parse(s: *const PtStr, status: *mut u8) -> f64
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pt_int_parse(s: *const PtStr, status: *mut u8) -> i64 {
     // SAFETY: guaranteed by the caller.
-    let (r, code) = match parse_int(unsafe { crate::str::borrow(s) }.text()) {
+    let s = unsafe { crate::str::borrow(s) };
+    // Plain digits are read as bytes: a short string's text is checked
+    // each time it is asked for as a `str`, which costs as much as the
+    // digits take to read.
+    let read = match plain_int(s.bytes()) {
+        Some(n) => Ok(n),
+        None => parse_int(s.text()),
+    };
+    let (r, code) = match read {
         Ok(r) => (r, 0),
         Err(e) => (0, e as u8),
     };
