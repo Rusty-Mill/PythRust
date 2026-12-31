@@ -7,7 +7,7 @@ members = ["crates/pythrust-compiler", "crates/pythrust-rt"]
 version = "0.0.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/baileyrd/PythRust"
+repository = "https://github.com/Rusty-Mill/PythRust"
 
 # The runtime is one unit in a release build (D358): its small helpers,
 # such as the kind of a type, then inline wherever its modules use them,

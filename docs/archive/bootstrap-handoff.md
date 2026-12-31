@@ -1,33 +1,13 @@
-# Pythrust: Claude Code Handoff
+# Pythrust: Claude Code Handoff (archived)
+
+Historical: the bootstrap plan of October 2026, archived 2026-12-31. It is not
+a queue and its rules may be out of date. Current state is in
+[SPEC](../handoff/SPEC.md#state), open work in the [roadmap](../roadmap.md) and
+the engineering rules in `CLAUDE.md`.
 
 You are picking up Pythrust, a new language: Python's surface, Rust's guarantees. Code starts *loose* (inferred, Python-feeling) and is *tempered* (hardened) one function at a time. Goal: a Python programmer reads it on day one and gets real speedups with no new mental model.
 
 Read first, in order: `README.md`, `docs/design.md`, `docs/grammar.md`, `docs/roadmap.md`. The grammar is the spec for phase 2. If code and spec disagree, fix one and say which.
-
-## State
-
-Current as of main `7a9935ca85ea2579c75f6055e47a2a69bb33bf6b` (2026-12-28). The [roadmap](roadmap.md) is the implementation inventory; [grammar.md](grammar.md) owns the language contract and CPython differences.
-
-**Implemented**
-- M0–M5 and M6a–M6d: interpreter and checker, native backend, tempering and ownership, stdlib, Rust bindings, tasks/`pause`, manifest/lockfile and embedded binding-runtime source.
-- Post-M6 steps 1 to 5: string methods and builtins, f-strings, `with open`, `try`/`finally`, comprehensions, multi-file modules, frozen records, user exceptions, mutable and plain classes, the cycle collector and user context managers.
-- Step 6 so far: `key=`, function values, lambdas, nested `def` and closures, `@staticmethod`.
-- The second app, `apps/logsum` (`logsum.pyr`), beside fclone-lite; `csv` and `re`.
-
-**Not built**
-- M6e, the Python bridge: #1290, then #1150. `dyn` (#1288) and Python imports (#1289) are built.
-- Step 6: tracking what a closure captured through a call inside a task (6-3d), `@property` (6-4b), `@functools.cache` (6-4c).
-- Parked: `shared[T]` and channels, and the other items the roadmap lists with their triggers.
-
-**Worth knowing**
-- Both apps are tempered: `logsum.pyr` and `fclone_fast.pyr` (`apps_stay_tempered` holds it). fclone-lite's `.py` programs stay plain Python, as CPython's oracle and the benchmarks' source.
-- Seeded differential testing (`tests/conformance/differential.rs`): generated programs of closures and exception cleanup must agree across CPython, `run` and `build`. `PYTHRUST_DIFF_SEED` and `PYTHRUST_DIFF_CASES` widen the search.
-- Issue #73: the fix for its remaining findings (#812, PR #131) is merged; the issue is still open.
-- Performance experiments, all merged: [#806](benchmarks.md#internal-two-int-returnunpack-806), [#807](benchmarks.md#adjacent-native-string-chains-807), [#808](benchmarks/card808.md) (measurement only), [#809](benchmarks/card809.md), [#811](benchmarks/card811.md), [#814](benchmarks/card814.md), [#815](benchmarks/card815.md), #816 (literal-divisor clones, D69), [#817](benchmarks/card817.md) (profiling only). [#810](benchmarks/card810.md) was rejected for a float-list regression; only its evidence was merged.
-- #396 (PR #119) is merged. macOS was dropped as a CI target on 2026-12-24 (D272).
-- [DECISIONS](handoff/DECISIONS.md), [QA](handoff/QA.md), [SPEC](handoff/SPEC.md) and [open questions](handoff/OPEN_QUESTIONS.md) preserve the rationale and deferrals.
-
-The Step-0 plan, parallel-thread notes, milestone definitions and first actions below are historical bootstrap instructions, not a current queue. Keep them for context; resume from the roadmap and current board state.
 
 ## Engineering rules
 
@@ -35,7 +15,7 @@ The Step-0 plan, parallel-thread notes, milestone definitions and first actions 
 - Explicit over implicit. Types everywhere. Flat control flow: guard clauses, early returns, at most 3 levels of nesting. Short single-purpose functions.
 - `Result` and `?`, never `unwrap()`/`expect()` outside tests. Never swallow errors; propagate with context.
 - Domain logic free of I/O. Immutable data; make illegal states unrepresentable.
-- Zero dependencies unless justified in the PR (the `cranelift-*` crates are accepted). No `unsafe`, except the audited C ABI surface of `pythrust-rt`; see current `CLAUDE.md` and [native.md](native.md).
+- Zero dependencies unless justified in the PR (the `cranelift-*` crates are accepted). No `unsafe`, except the audited C ABI surface of `pythrust-rt`; see current `CLAUDE.md` and [native.md](../native.md).
 - Tests for all non-trivial logic: happy path plus failure and boundary cases.
 - Ask before large or hard-to-reverse changes (public API, dependency bumps, deletions). Keep diffs focused. State the why for non-obvious choices.
 - One branch and one PR per thread. Commit small.
@@ -68,13 +48,13 @@ Each thread owns one module and one test directory. They meet only at the Step 0
 
 Thread notes:
 
-Nano's typing/power decisions are authoritative in [grammar.md, Decided](grammar.md#decided); implementation remains tracked in [roadmap.md](roadmap.md#phase-2-open-implementation-work). This paragraph is a historical snapshot, not a current implementation inventory; see [State](#state). At main `1202fc46e2a14527f1002fd757f4291443fabec3`, the baseline parser and C/D module-level fixed-type/fix-it and integer-power rules have landed. PR #11 adds index/string/list-equality spec and corpus coverage. PR #10 adds Optional module support and the confirmed explicit None-first annotation/fix-it. PR #13 completes Optional and `is` / `is not` parsing. PR #14 completes supported post-return/break/continue narrowing; `raise` remains deferred. PR #16 completes Optional fixtures and in-process lex/parse/infer diagnostic checks. PR #17 completes CLI check/run wiring and validates the current 35-program executable corpus (268 tests, zero ignored); dedicated final-flush/cross-stream ordering and other listed edge-case regressions remain unproven; Nano confirmed #12's tuple compile-time exception, and the grammar/corpus now agree with inference. #15's for-target narrowing correction is included. PR #18 adds a partial native int/bool/None/control-flow subset, not full interpreter parity or M4 completion; evidence is Linux x86-64 only. See [native.md](native.md) for exact coverage and the roadmap for checked versus open work.
+Nano's typing/power decisions are authoritative in [grammar.md, Decided](../grammar.md#decided); implementation remains tracked in [roadmap.md](../roadmap.md#phase-2-open-implementation-work). This paragraph is a historical snapshot, not a current implementation inventory; see [State](../handoff/SPEC.md#state). At main `1202fc46e2a14527f1002fd757f4291443fabec3`, the baseline parser and C/D module-level fixed-type/fix-it and integer-power rules have landed. PR #11 adds index/string/list-equality spec and corpus coverage. PR #10 adds Optional module support and the confirmed explicit None-first annotation/fix-it. PR #13 completes Optional and `is` / `is not` parsing. PR #14 completes supported post-return/break/continue narrowing; `raise` remains deferred. PR #16 completes Optional fixtures and in-process lex/parse/infer diagnostic checks. PR #17 completes CLI check/run wiring and validates the current 35-program executable corpus (268 tests, zero ignored); dedicated final-flush/cross-stream ordering and other listed edge-case regressions remain unproven; Nano confirmed #12's tuple compile-time exception, and the grammar/corpus now agree with inference. #15's for-target narrowing correction is included. PR #18 adds a partial native int/bool/None/control-flow subset, not full interpreter parity or M4 completion; evidence is Linux x86-64 only. See [native.md](../native.md) for exact coverage and the roadmap for checked versus open work.
 
 - **A. Lexer.** Indentation tokens (spaces only; a tab is an error), inconsistent dedent errors, `#` comments, `_` in ints, string escapes, the keyword set and reserved-for-later set from the grammar. Edge cases: blank and comment-only lines, dedent to EOF, line continuation inside brackets.
 - **B. Parser.** PR #13 implements phase-2 `T | None` and `is` / `is not` parsing using the A/C contracts; preserve this syntax and do not silently introduce general unions. Recursive descent with precedence climbing, one function per grammar rule. Tuple versus parenthesized-expression disambiguation. Assignment targets validated after parsing. Errors carry spans and say what was expected.
 - **C. Inference.** Implement fixed-type-per-variable, the int-to-float fix-it (`0.0`), and the literal-negative-exponent check for integer bases only. Preserve legal float-base powers. Optional is a fixed union, not arbitrary rebinding; None-first values require an explicit Optional annotation and a fix-it on error; do not relax loose-mode inference. Follow the ordered parser, post-terminator narrowing and conformance tasks in the roadmap. Hindley-Milner-style local inference over the subset. Annotations are hints. Reports type errors with spans. Produces a typed view the phase-3 backend will consume. Must not block D: the interpreter runs untyped AST.
 - **D. Interpreter.** Enforce a negative integer exponent runtime error saying "use a float base"; keep `int ** int` integer-valued and `2.0 ** -1` legal. Tree-walking. Checked `i64` arithmetic (overflow is a runtime error), true versus floor division, short-circuit `and`/`or` returning operands, chained comparisons evaluating each operand once, tuple unpacking with arity errors. Treat it as the semantic reference, not the fast path.
-- **E. Conformance.** Because the subset is Python-compatible, run every example under CPython and under `pythrust run`, then diff stdout. Divergences listed in the [canonical CPython-deviations list](grammar.md#deviations-from-python) are expected diffs, not bugs; add targeted fixtures for Nano's decisions. Other divergences require investigation. Keep runtime diagnostic text/fix-it assertions in C/D tests because executable differential checks do not compare stderr; PR #16's `corpus_checks` separately asserts compile-error diagnostic substrings via `# expect-error:`. Seed the corpus: fizzbuzz, fibonacci, primes, sorting, string handling, tuple swaps, nested control flow.
+- **E. Conformance.** Because the subset is Python-compatible, run every example under CPython and under `pythrust run`, then diff stdout. Divergences listed in the [canonical CPython-deviations list](../grammar.md#deviations-from-python) are expected diffs, not bugs; add targeted fixtures for Nano's decisions. Other divergences require investigation. Keep runtime diagnostic text/fix-it assertions in C/D tests because executable differential checks do not compare stderr; PR #16's `corpus_checks` separately asserts compile-error diagnostic substrings via `# expect-error:`. Seed the corpus: fizzbuzz, fibonacci, primes, sorting, string handling, tuple swaps, nested control flow.
 - **F. CLI and CI.** `pythrust run file`, `pythrust check file` (parse and infer only). GitHub Actions: `cargo fmt --check`, `clippy -D warnings`, `cargo test`. No other tooling.
 - **G. Research (each produces a short doc, no code):**
   1. LLVM vs Cranelift for phase 3: compile speed, binary size, Rust integration, maintenance burden. Recommend one.
@@ -96,11 +76,11 @@ Each milestone ends in something runnable.
 
 **M3. Syntax closed (phase 1 tail).** Pause marker, shared-lock keyword, and file extension decided and written into the grammar. Exit: no open syntax questions in `docs/grammar.md`.
 
-**M4. Native code (phase 3).** Backend chosen per G.1 and G.4. Compile the subset to a native binary. Exit: benchmark against CPython on 4 programs (a numeric loop, string building, list sorting, and multiple return plus tuple unpacking, which Nano added to measure boxed tuples); report the real speedup honestly, including where it is small. **Done 2026-10-26**; see [roadmap.md](roadmap.md#phase-3-native-status-m4-done) for the evidence and follow-ups.
+**M4. Native code (phase 3).** Backend chosen per G.1 and G.4. Compile the subset to a native binary. Exit: benchmark against CPython on 4 programs (a numeric loop, string building, list sorting, and multiple return plus tuple unpacking, which Nano added to measure boxed tuples); report the real speedup honestly, including where it is small. **Done 2026-10-26**; see [roadmap.md](../roadmap.md#phase-3-native-status-m4-done) for the evidence and follow-ups.
 
-**M5. Tempering and ownership (phase 4).** `temper def` enforced: required annotations, explicit error types, borrow by default with inferred ownership, exception-to-Result lowering. Exit: a tempered function rejects what a loose one accepts, with diagnostics a Python programmer can act on, and no leaked Rust borrow-checker vocabulary. **Done 2026-10-30**; see [roadmap.md](roadmap.md#phase-4-m5-plan) for the evidence and the completed catchable-fault follow-up.
+**M5. Tempering and ownership (phase 4).** `temper def` enforced: required annotations, explicit error types, borrow by default with inferred ownership, exception-to-Result lowering. Exit: a tempered function rejects what a loose one accepts, with diagnostics a Python programmer can act on, and no leaked Rust borrow-checker vocabulary. **Done 2026-10-30**; see [roadmap.md](../roadmap.md#phase-4-m5-plan) for the evidence and the completed catchable-fault follow-up.
 
-**M6. Interop and ecosystem (phase 5).** Python typed bridge (dynamic import, stubs, runtime check at the crossing), Rust binary-level interop, one tool with one manifest and one lockfile for all three dependency kinds, uncolored concurrency with channels and the shared-lock wrapper. Exit: a real script that imports a Python package, calls a Rust crate, and runs tasks concurrently. Driven first by fclone-lite, a duplicate-file finder; order and stdlib direction in [roadmap.md](roadmap.md#phase-5-m6-plan) (Nano, 2026-10-31).
+**M6. Interop and ecosystem (phase 5).** Python typed bridge (dynamic import, stubs, runtime check at the crossing), Rust binary-level interop, one tool with one manifest and one lockfile for all three dependency kinds, uncolored concurrency with channels and the shared-lock wrapper. Exit: a real script that imports a Python package, calls a Rust crate, and runs tasks concurrently. Driven first by fclone-lite, a duplicate-file finder; order and stdlib direction in [roadmap.md](../roadmap.md#phase-5-m6-plan) (Nano, 2026-10-31).
 
 Estimates (gut, not a plan): M0 to M3 a few weeks; M4 about a month; M5 several months; M6 open-ended.
 

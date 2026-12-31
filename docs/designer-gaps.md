@@ -159,7 +159,7 @@ The [local UI API](../stdlib/ui.pyr) provides direct calls. No compatible Design
 
 ## H · Collaboration and operational quality
 
-[Workbench](../apps/workbench.pyr) provides local editing. [UI tests](../apps/ui_test.pyr), [Workbench tests](../crates/pythrust-compiler/src/ui.rs) and the [Windows preview harness](../artifacts/native-ui/verify_preview.ps1) provide regression evidence for individual workflows.
+[Workbench](../apps/workbench.pyr) provides local editing. [UI tests](../apps/ui_test.pyr), [Workbench tests](../crates/pythrust-compiler/src/ui.rs) and the [Windows preview harness](../ci/ui/verify_preview.ps1) provide regression evidence for individual workflows.
 
 | ID | Priority | State | Size | Ref | Remaining behavior and acceptance check |
 |---|---|---|---|---|---|

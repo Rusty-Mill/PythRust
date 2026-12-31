@@ -26,7 +26,7 @@ This is a working inventory. A passing sample covers that workflow only.
 
 Run `apps/ui_test.pyr` through the interpreter and its native build. Run
 Workbench and UI interop tests, check examples, and render affected
-workflows with `artifacts/native-ui/verify_preview.ps1`. Include rejected
+workflows with `ci/ui/verify_preview.ps1`. Include rejected
 edits, undo, save and reopen, and verify that operations affect only the
 intended layers. Compare each remaining workflow against its reference
 before closing it. Keep external services and private user documents out

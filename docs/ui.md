@@ -1125,7 +1125,7 @@ Run and build only trusted projects.
 Opening a local Markdown file replaces Output with a live preview. It supports
 headings through level three, quotes, bullets, rules and fenced code. The
 preview is a subset of Markdown. The compiler host refuses to execute .md
-documents. Try `pythrust workbench artifacts/native-ui/preview-example.md`.
+documents. Try `pythrust workbench ci/ui/preview-example.md`.
 
 | Keys | Action |
 | --- | --- |
@@ -1307,7 +1307,7 @@ gaps include inline images, extended keyboard protocols, IME testing,
 accessible platform controls, GPU blur,
 service writes and DocStore integration.
 
-For an isolated live check, run `python artifacts/native-ui/verify_mux.py
+For an isolated live check, run `python ci/ui/verify_mux.py
 SOCKET CLIENT` against a disposable local test server. CLIENT is the built
 `pythrust-mux` path. This creates shells, verifies both split directions
 and sibling identities, checks stacking and docking from a second client,
@@ -1358,7 +1358,7 @@ Run `cargo test --lib interp::studio` and `cargo test --bin pythrust workbench_p
 for file, cancellation and draft tests. Run
 `cargo test --manifest-path crates/pythrust-surface/Cargo.toml` for input
 and scaling checks. With other Workbench windows closed, run
-`python artifacts/native-ui/verify_close.py target/debug/pythrust`
+`python ci/ui/verify_close.py target/debug/pythrust`
 (append `.exe` on Windows) to send two OS close requests, then save and
 verify a temporary draft. Run `verify_scale.py` in the same folder with
 the same argument to check a real resize at 2×. Linux uses X11 and xdotool.

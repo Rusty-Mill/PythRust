@@ -67,8 +67,7 @@ user first.
 2. `docs/design.md`
 3. `docs/grammar.md` (the spec for phase 2; if code and spec disagree, fix one and say which)
 4. `docs/roadmap.md`
-5. `docs/handoff.md` (parallel threads and milestones)
-6. `docs/handoff/` (SPEC, DECISIONS, QA, OPEN_QUESTIONS: what is already decided and why)
+5. `docs/handoff/` (SPEC with the current state, DECISIONS, QA, OPEN_QUESTIONS: what is already decided and why)
 
 ## Layout
 
