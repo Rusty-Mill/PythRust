@@ -25,7 +25,7 @@ Read status and codegen's `IndexError`/pending handling are unchanged. Evaluatio
 and fault order, aliases, #646/#647 holds/element-count elision, D63 pairs, D64
 strings, #809 SHA and #812 diagnostics are preserved. D29 C stays parked.
 
-[Separate linked access counts](card810-counts.json) are identical before/after:
+[Separate linked access counts](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card810-counts.json) are identical before/after:
 sorting performs 10,852,716 ordinary reads and 2,714,780 writes, with no held
 accesses; each isolated control performs 4,000,000 reads and 4,000,000 writes.
 The matching controls differ only in integer/float type and literals. Their
@@ -38,7 +38,7 @@ nanosecond contribution of each instruction, or prove contention.
 
 ## Measurements
 
-[Primary raw evidence](card810.json): fifteen ordinary release samples per
+[Primary raw evidence](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card810.json): fifteen ordinary release samples per
 baseline/candidate/CPython condition after two warmups; order randomized each
 round with seed 810. No instrumented binary is timed. Each process must exit
 successfully, print its exact oracle output and have empty stderr. All durations
@@ -54,7 +54,7 @@ sorting 0.639356 s, int_access 0.216585 s, float_access 0.212255 s, numeric 8.65
 | strings | 0.224577 (0.004361; 0.220217–0.279826) | 0.226171 (0.005002; 0.218083–0.266740) | +0.71% |
 | tuples | 0.048954 (0.002203; 0.045804–0.056457) | 0.049648 (0.003521; 0.045433–0.057028) | +1.42% |
 
-[Additional raw trials](card810-repeat.json): thirty-one randomized native-only
+[Additional raw trials](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card810-repeat.json): thirty-one randomized native-only
 samples after two warmups per condition, seed 1810, with the same preserved
 binaries, input/output and affinity. These resolve the initially near-noise
 controls and repeat the candidate's float fallback regression. Child CPU times
@@ -78,7 +78,7 @@ are descriptive, not confidence intervals.
 
 ## Identities, environment and reproduction
 
-[Source identities](card810-identities.json): fresh main baseline
+[Source identities](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card810-identities.json): fresh main baseline
 `4da6b73d115d4182582731287f6d9da7737573a7`, tree
 `0e0fed75b64672cbb20599f661fecc8674eccbf6`; measured production-code snapshot
 `49e603cd8b4c6fd5567aed55a02fcfa276e3b2d1`, tree

@@ -72,6 +72,7 @@ jobs:
       - name: Benchmark harness logic (no performance gate)
         if: runner.os == 'Linux'
         run: |
+          python ci/fetch_evidence.py
           python -m unittest discover -s bench -p test_profile_workloads.py -v
           python -m unittest discover -s bench -p test_sha256_pilot.py -v
           python -m unittest discover -s bench -p test_int_list_access.py -v

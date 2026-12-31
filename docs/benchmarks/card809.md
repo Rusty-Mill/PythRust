@@ -46,7 +46,7 @@ This pilot adds no dependency, OpenSSL route, SIMD or alternate hash.
   `c4fb3da215bcae0c0152295f3c8a04c893975cb6`). This preserves a remotely
   reproducible measured source despite changed commit metadata. The draft PR
   records the final tested/published tree.
-- [Primary raw evidence](card809.json) records source/compiler/runtime/binary,
+- [Primary raw evidence](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card809.json) records source/compiler/runtime/binary,
   Cargo.lock and fixture-manifest SHA-256 identities, exact generated sources,
   commands, all samples, medians/MAD/ranges and runtime order. Both baseline and
   candidate were built fresh in isolated checkouts, with matching adjacent
@@ -136,7 +136,7 @@ implementations, and OpenSSL's selected instruction path was not measured.
 
 The initial four-CPU small-unique task difference was +0.10 ms (1.6%), smaller
 than candidate MAD 0.88 ms; the corresponding duplicate case was also near noise.
-A [separate longer repeat](card809-controls.json) uses 51 samples, a new order seed
+A [separate longer repeat](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card809-controls.json) uses 51 samples, a new order seed
 8091 and regenerated fixtures, with no code/build change or prior-sample deletion.
 It supports no meaningful regression; millisecond percentages remain fragile.
 Its discovery/read controls use the small-duplicate tree (unlike the primary

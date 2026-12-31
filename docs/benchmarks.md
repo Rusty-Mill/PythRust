@@ -7,6 +7,14 @@ cargo build --release && cargo build --release -p pythrust-rt
 python3 bench/run.py --runs 7
 ```
 
+The raw evidence behind the reports in `docs/benchmarks/` (timings,
+disassembly and logs) is the asset of the
+[benchmark-evidence-v1](https://github.com/Rusty-Mill/PythRust/releases/tag/benchmark-evidence-v1)
+release (D501). The tests in `bench/` re-verify it: run
+`python ci/fetch_evidence.py` first, which checks its pinned SHA-256. The
+reports link each file at the last commit that tracked it. Commit new
+reports, but publish new evidence as another release and update the pin.
+
 `run.py` fails if a native program's output differs from CPython's, and reports the median wall time, including process start.
 
 
@@ -174,7 +182,7 @@ AMD EPYC 9V74, Rust 1.99.1/LLVM 23.1.1, GCC 14.2, CPython 3.13.5.
 Pinned to CPU 0, nine process samples per version after a warm-up, warm files;
 the shared host still varies. Sources and call shapes are identical between
 versions. CPython output is checked for every case. Raw samples, source hashes,
-binary hashes and environment: [card806.json](benchmarks/card806.json).
+binary hashes and environment: [card806.json](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card806.json).
 
 | Workload | Before median seconds (min–max) | Scalar clone median seconds (min–max) | Pair tuples before → after | Heap allocation calls before → after |
 | --- | --- | --- | --- | --- |
@@ -235,7 +243,7 @@ executable; identical source and call shape before/after. These are process wall
 times including startup, excluding compilation and instrumentation. Shared-host
 noise remains. All stdout matches CPython. Raw sources, checksums, binary and
 runtime hashes, every sample, compile/link times, bounded regressions and
-injected allocation-failure results: [card807.json](benchmarks/card807.json).
+injected allocation-failure results: [card807.json](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card807.json).
 
 | Workload | Before median s (min–max) | After median s (min–max) | Concat result objects before → after | Concat buffer allocations before → after | Text bytes copied before → after |
 | --- | --- | --- | --- | --- | --- |
@@ -311,8 +319,8 @@ A bounded safe scalar 16-word circular schedule with expanded rounds improves
 fresh same-host loaded-SHA medians by 25–28% and full large duplicate/unique
 fclone serial/task medians by 20–30%, with exact interpreter/native/CPython
 output parity. See [method, spread, identities and controls](benchmarks/card809.md),
-[15-sample raw evidence](benchmarks/card809.json) and
-[51-sample short-control repeats](benchmarks/card809-controls.json). These are
+[15-sample raw evidence](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card809.json) and
+[51-sample short-control repeats](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card809-controls.json). These are
 warm synthetic tmpfs workloads; CPython/OpenSSL still leads and no cold-disk,
 general I/O or cross-architecture speedup is claimed. The prototype awaits
 independent review and required CI. D22, dependencies, ABIs and whole-file reads

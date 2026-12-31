@@ -6,3 +6,6 @@
 .pythrust/
 __pycache__/
 /.enjoy-logs/
+# Evidence is a release asset: ci/fetch_evidence.py puts it here (D501).
+/docs/benchmarks/*
+!/docs/benchmarks/*.md

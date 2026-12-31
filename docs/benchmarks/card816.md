@@ -28,9 +28,9 @@ CPU 0, with nothing else built or run during timings. The harness now
 takes the candidate's declared build-input delta (`--delta`, default
 #814's) and checks it exactly: no deleted inputs, only declared added
 ones, and every declared input changed. Raw samples, host records and
-identities are in [24 rounds](card816-pair24.json),
-[42 rounds](card816-pair42.json) and the
-[no-D63 attribution pass](card816-nopair24.json).
+identities are in [24 rounds](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card816-pair24.json),
+[42 rounds](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card816-pair42.json) and the
+[no-D63 attribution pass](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card816-nopair24.json).
 
 Host: Linux x86-64 container, Intel Xeon @ 2.10 GHz, 4 CPUs, shared and
 uncontrolled (frequency, tenants). This is a different host from #814's,
@@ -75,7 +75,7 @@ with D63, where the helper's division was the remaining cost.
 
 ## Generated code and size
 
-[Selected disassembly](card816-code/) of the tuple program's generated
+[Selected disassembly](https://github.com/Rusty-Mill/PythRust/tree/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card816-code) of the tuple program's generated
 functions for all four builds. The candidate's
 `pt_const_2_1_10_pair` has no `idiv`: a multiply-high by the magic
 constant, shifts, and `imul $0xa` for the remainder, plus the existing

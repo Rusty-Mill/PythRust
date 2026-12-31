@@ -11,7 +11,7 @@ No compiler/runtime optimization or dependency change is part of this report.
 
 Seconds, whole-process median ± MAD (MAD is descriptive, not a confidence interval).
 All 18 samples per primary condition, min/max, per-child resources, balanced
-orders, stdout bytes, sources, commands and artifact hashes: [raw evidence](card813.json).
+orders, stdout bytes, sources, commands and artifact hashes: [raw evidence](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card813.json).
 
 | Workload | PythRust | CPython 3.13.5 | Handwritten Rust | CPython / PythRust | PythRust / Rust |
 |---|---:|---:|---:|---:|---:|
@@ -51,7 +51,7 @@ Reduced sources additionally match the PythRust interpreter. Four optimized
 Rust test binaries each pass their boundary test; sort includes empty, singleton,
 equal, reverse, negative and full deterministic vectors. Collatz/digit/string
 boundaries include zero where meaningful, and signed decimal extrema. An
-[independent untimed oracle](card813-domain.json), reproducible with
+[independent untimed oracle](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card813-domain.json), reproducible with
 `python3.13 -B bench/check_three_way_domain.py`, verifies Collatz peak
 56,991,483,520 and LCG maximum multiplication 2,369,763,582,350,864,175 fit i64;
 it records canonical input/sorted vector SHA-256. Memoization and reference
@@ -77,7 +77,7 @@ proof that enabling checks improves performance. Controls are independent passes
 so use the paired ordinary row in that pass, not a historical or primary median.
 Overflow panic/error policies and native bounds/runtime checks are not identical.
 
-[Optimized assembly](card813-assembly/) retains numeric and digit-scan loops.
+[Optimized assembly](https://github.com/Rusty-Mill/PythRust/tree/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card813-assembly) retains numeric and digit-scan loops.
 LLVM inlines tuple calls and uses reciprocal multiplication for constant division;
 these are valid compiler effects. Ordinary string assembly retains both decimal
 conversions, allocations and copies/growth in the million-iteration loop. No
@@ -93,7 +93,7 @@ Assembly observation supports retained work, not exact instruction/copy parity.
 Linux 6.18.57 x86-64, Debian 13.6, AMD EPYC 9V74, glibc 2.41;
 CPython 3.13.5 at /usr/bin/python3.13, GIL enabled; Rust/Cargo 1.99.1,
 LLVM 23.1.1, GCC 14.2 and GNU ld 2.44. Full observed details and official
-installation/bootstrap identities: [host record](card813-host.json) and raw JSON.
+installation/bootstrap identities: [host record](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card813-host.json) and raw JSON.
 The user-approved official rustup installer used --no-modify-path; no dependency,
 security, spending or host setting change was made. Cargo fetched the existing
 locked graph, not new dependency versions.
@@ -154,7 +154,7 @@ python3.13 -B bench/check_three_way_domain.py
 
 Select a permitted CPU; preparation fails if pinning fails. No installed package
 beyond the approved Rust toolchain/components and existing Python is needed.
-[Validation commands, summaries and full local-log hashes](card813-validation.json):
+[Validation commands, summaries and full local-log hashes](https://github.com/Rusty-Mill/PythRust/blob/52df9e33c0853da067230d310520271362dbac72/docs/benchmarks/card813-validation.json):
 fmt, locked clippy and full Cargo tests passed (1,040 passed, zero failed, five
 pre-existing ignored manual timing probes); release native corpus and release
 expression-limit/scalar-pair/string-chain tests passed; all 34 benchmark harness
