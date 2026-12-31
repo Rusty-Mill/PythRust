@@ -1,0 +1,187 @@
+# Reviewer's probes for D364: the exits, builtins, temporaries and
+# kept elements of held zip and enumerate loops.
+class Box:
+    def __init__(self, items: list[int]) -> None:
+        self.items = items
+
+
+def make(n: int) -> list[int]:
+    return [k * 2 for k in range(n)]
+
+
+def early(xs: list[int], ys: list[int]) -> int:
+    for a, b in zip(xs, ys):
+        if a + b > 10:
+            return a * b
+    return -1
+
+
+def caught(xs: list[int], ys: list[int]) -> int:
+    total = 0
+    for a, b in zip(xs, ys):
+        try:
+            total += a // b
+        except ZeroDivisionError:
+            total += 100
+            continue
+        total += 1
+    return total
+
+
+def out_of_range(xs: list[int], ys: list[int]) -> int:
+    total = 0
+    try:
+        for k, (a, b) in enumerate(zip(xs, ys)):
+            total += xs[k + 3] + a + b
+    except IndexError:
+        total = -total - 1
+    return total
+
+
+def twice(xs: list[int]) -> int:
+    total = 0
+    for a, b in zip(xs, xs):
+        for c, d in zip(xs, xs):
+            if c > a:
+                break
+            total += a + b + c + d
+    return total
+
+
+def temps(n: int) -> int:
+    total = 0
+    for a, b in zip(make(n), make(n + 2)):
+        total += a * b
+    return total
+
+
+def outer(xs: list[int], ys: list[int]) -> int:
+    total = 0
+    rounds = 0
+    while rounds < 3:
+        for k, a in enumerate(xs):
+            total += k * a
+        for a, b in zip(xs, ys):
+            total += a - b
+        xs.append(rounds)
+        ys.insert(0, rounds)
+        rounds += 1
+    return total
+
+
+def builtins(xs: list[int], ys: list[int], names: list[str]) -> int:
+    pairs = list(zip(xs, ys))
+    lo = min(zip(xs, names))
+    hi = max(enumerate(names))
+    seen = set(zip(xs, xs))
+    comp = [a + b for a, b in zip(xs, ys) if a != 2]
+    d = {k: s for k, s in enumerate(names)}
+    return len(pairs) + lo[0] + hi[0] + len(seen) + sum(comp) + len(d) + int(any(zip(xs, ys))) + int(all(zip(xs, names)))
+
+
+def fields(b: Box, c: Box) -> int:
+    total = 0
+    for x, y in zip(b.items, c.items):
+        total += x * y
+    for x, y in zip(b.items, c.items):
+        if x == 1:
+            b.items = [7, 7, 7, 7, 7]
+        total += x + y
+    return total + len(b.items)
+
+
+def rebinds(xs: list[int], ys: list[int]) -> int:
+    total = 0
+    for a, b in zip(xs, ys):
+        xs = [9, 9, 9, 9, 9, 9]
+        total += a + b
+    return total + len(xs)
+
+
+def rows(xss: list[list[int]], ys: list[int]) -> int:
+    steps = 0
+    for row, y in zip(xss, ys):
+        steps += 1
+        if steps < 5:
+            row.append(y)
+    return steps
+
+
+def changes(ys: list[int], how: int) -> int:
+    steps = 0
+    xs = [1, 2, 3, 4, 5, 6, 7, 8]
+    for a, b in zip(xs, ys):
+        steps += 1
+        if steps > 6:
+            break
+        if how == 0 and steps == 1:
+            del ys[0]
+        elif how == 1 and steps == 1:
+            ys.pop()
+        elif how == 2 and steps < 3:
+            ys += [1]
+        elif how == 3 and steps == 1:
+            ys.sort()
+        elif how == 4 and steps == 1:
+            ys.insert(0, 7)
+        elif how == 5 and steps == 1:
+            ys.remove(b)
+        elif how == 6 and steps < 3:
+            ys.extend([5, 6])
+        elif how == 7 and steps == 1:
+            ys[0] = 99
+        elif how == 8 and steps == 1:
+            ys.insert(1, 4)
+        elif how == 9 and steps == 1:
+            ys.pop(0)
+        elif how == 10 and steps == 1:
+            ys *= 2
+    return steps * 1000 + sum(ys)
+
+
+def helper(ys: list[int]) -> None:
+    ys.append(1)
+
+
+def calls(xs: list[int], ys: list[int]) -> int:
+    steps = 0
+    for a, b in zip(xs, ys):
+        steps += 1
+        if steps < 6:
+            helper(xs)
+            helper(ys)
+    return steps
+
+
+def strs(names: list[str], more: list[str]) -> str:
+    out = ""
+    for k, (s, t) in enumerate(zip(names, more), 5):
+        out += str(k) + s + t
+        if k == 6:
+            more = names
+    else:
+        out += "!"
+    return out
+
+
+gx = [1, 2, 3, 4]
+gy = [5, 6, 7]
+gt = 0
+for p, q in zip(gx, gy):
+    gt += p * q
+for k, p in enumerate(gx):
+    if k < 2:
+        gx.append(p)
+    gt += p
+for p, q in zip(gx, gy):
+    gy = [0]
+    gt += q
+print(gt, gx, gy)
+print(early([1, 2, 9], [1, 2, 3]), early([1], [1]), caught([4, 5, 6], [2, 0, 3]), out_of_range([1, 2, 3, 4, 5], [1, 2, 3, 4, 5]))
+print(twice([1, 2, 3]), temps(4), outer([1, 2], [3, 4]), builtins([1, 2, 3], [4, 5, 6], ["a", "b", "c"]))
+print(fields(Box([1, 2, 3]), Box([4, 5, 6])), rebinds([1, 2, 3], [4, 5, 6]))
+both = [1, 2]
+print(rows([both, both, [3]], both), both)
+for how in range(11):
+    print(how, changes([3, 1, 2, 5, 4], how))
+print(calls([1, 2], [3, 4]), strs(["a", "b", "c"], ["x", "y", "z"]))

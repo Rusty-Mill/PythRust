@@ -1132,8 +1132,10 @@ enum Replaced {
     /// changes, as CPython gives it.
     Unchanged,
     Made(PtStr),
-    /// An empty `old`, which [`text::replace`] puts around every code
-    /// point.
+    /// Left to [`text::replace`]: an empty `old`, which goes around
+    /// every code point, an `old` longer than [`text::SHORT_NEEDLE`],
+    /// or a piece cut off a character boundary, which no match of
+    /// whole text in whole text gives.
     Other,
 }
 
@@ -1169,9 +1171,15 @@ fn replaced(s: &PtStr, old: &PtStr, new: &PtStr) -> Replaced {
             _ => inline(bytes, len, found),
         };
     }
+    // The first matches are remembered, so that the text is searched
+    // once where it has no more of them than that.
+    let mut hits = [0; HITS];
     let mut found = 0;
     let mut at = 0;
     while let Some(hit) = text::find_from(hay, needle, at) {
+        if let Some(slot) = hits.get_mut(found) {
+            *slot = hit;
+        }
         found += 1;
         at = hit + needle.len();
     }
@@ -1186,20 +1194,37 @@ fn replaced(s: &PtStr, old: &PtStr, new: &PtStr) -> Replaced {
         splice(hay, needle, to, &mut bytes[..len]);
         return inline(bytes, len, found);
     }
-    let mut out = spare(len).into_bytes();
-    out.resize(len, 0);
-    splice(hay, needle, to, &mut out);
-    // Whole texts joined where whole matches start and end, so UTF-8;
-    // the check costs a pass and keeps this free of trust.
-    let Ok(out) = String::from_utf8(out) else {
+    // Built of whole pieces of the texts, cut where whole matches start
+    // and end: each piece is text, so the result is, with no pass to
+    // check it and no buffer zeroed first.
+    let (whole, with) = (s.text(), new.text());
+    let mut out = spare(len);
+    let mut kept = 0;
+    for k in 0..found {
+        let hit = match hits.get(k) {
+            Some(hit) => Some(*hit),
+            None => text::find_from(hay, needle, kept),
+        };
+        let Some(part) = hit.and_then(|hit| whole.get(kept..hit)) else {
+            return Replaced::Other;
+        };
+        out.push_str(part);
+        out.push_str(with);
+        kept += part.len() + needle.len();
+    }
+    let Some(rest) = whole.get(kept..) else {
         return Replaced::Other;
     };
+    out.push_str(rest);
     Replaced::Made(PtStr {
         rc: crate::sync::Count::new(),
         chars,
         text: Text::owned(out),
     })
 }
+
+/// The matches [`replaced`] remembers from the pass that counts them.
+const HITS: usize = 8;
 
 /// Writes `hay` with every `needle` replaced by `to` into `out`, which
 /// has room for that text: how long it is, and how many were replaced.
@@ -1411,7 +1436,18 @@ pub unsafe extern "C" fn pt_str_part(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pt_str_is(s: *const PtStr, kind: u8) -> u8 {
     // SAFETY: guaranteed by the caller.
-    let s = unsafe { borrow(s).text() };
+    let s = unsafe { borrow(s) };
+    if s.is_ascii() {
+        // ASCII text is letters or digits byte by byte, with no `str`
+        // made of it (a short string's is checked whole each time).
+        let bytes = s.bytes();
+        let all = match kind {
+            0 => bytes.iter().all(u8::is_ascii_alphabetic),
+            _ => bytes.iter().all(u8::is_ascii_digit),
+        };
+        return u8::from(!bytes.is_empty() && all);
+    }
+    let s = s.text();
     u8::from(if kind == 0 {
         text::is_alpha(s)
     } else {
@@ -1767,7 +1803,9 @@ pub unsafe extern "C" fn pt_fmt_str(s: *const PtStr, spec: *const PtStr) -> *mut
 pub unsafe extern "C" fn pt_write_str(s: *const PtStr) {
     // SAFETY: guaranteed by the caller.
     let s = unsafe { borrow(s) };
-    crate::write(s.text().as_bytes());
+    // The bytes as they are: asking a short string for its `str`
+    // checks it whole, which printing has no use for.
+    crate::write(s.bytes());
 }
 
 /// Fresh string slice by Unicode code points, without normalization.
@@ -2552,6 +2590,112 @@ mod tests {
         }
     }
 
+    /// A result too long to sit in the string is built here, not left
+    /// to the general path: at, past and far past the matches the
+    /// counting pass remembers (D360).
+    #[test]
+    fn a_long_replaced_text_is_built_in_place() {
+        for (text, old, new) in [
+            ("a,b,c,d,e,f,g,h,i", ",", " and "),
+            ("a,b,c,d,e,f,g,h,i,j", ",", " and "),
+            ("a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t", ",", "; "),
+            (
+                "é,ö,ü,é,ö,ü,é,ö,ü,é,ö,ü",
+                "ö",
+                "long enough to leave the string",
+            ),
+            ("a-b-c-d", "-", " and then "),
+        ] {
+            let Replaced::Made(made) = replaced(&s(text), &s(old), &s(new)) else {
+                panic!("{text:?} was left to the general path");
+            };
+            assert_eq!(made.text(), text.replace(old, new));
+            assert!(made.text().len() > INLINE, "{text:?}");
+        }
+        assert!(matches!(
+            replaced(&s("abc"), &s(""), &s("-")),
+            Replaced::Other
+        ));
+        let long = "x".repeat(text::SHORT_NEEDLE + 1);
+        assert!(matches!(
+            replaced(&s(&long), &s(&long), &s("y")),
+            Replaced::Other
+        ));
+    }
+
+    /// `isalpha` and `isdigit` of ASCII text, read by bytes, agree with
+    /// the general reading, short strings and long, and any other text
+    /// still takes that reading (D365).
+    #[test]
+    fn ascii_letters_and_digits_are_told_as_the_general_reading_tells_them() {
+        let long_digits = "0123456789".repeat(4);
+        let long_letters = "abcXYZ".repeat(6);
+        for text in [
+            "",
+            "7",
+            "42",
+            "4 2",
+            "-42",
+            "abc",
+            "aB",
+            "a1",
+            "a b",
+            "é",
+            "aé",
+            "٣",
+            "1٣",
+            "²",
+            &long_digits,
+            &long_letters,
+            "0123456789012345678901x",
+            "abc\n",
+        ] {
+            let p = into_ptr(s(text));
+            // SAFETY: `p` is live and released below.
+            unsafe {
+                assert_eq!(pt_str_is(p, 0) != 0, text::is_alpha(text), "alpha {text:?}");
+                assert_eq!(pt_str_is(p, 1) != 0, text::is_digit(text), "digit {text:?}");
+                pt_str_dec(p);
+            }
+        }
+    }
+
+    /// `int` of plain digits read from bytes is `int` of the text: the
+    /// short strings that sit inline, a long one, and what is left to
+    /// the full reading or refused.
+    #[test]
+    fn plain_digits_are_read_as_the_full_reading_reads_them() {
+        for text in [
+            "0",
+            "7",
+            "-42",
+            "000123",
+            "999999999999999999",
+            "9223372036854775807",
+            "-9223372036854775808",
+            "9223372036854775808",
+            " 12 ",
+            "+5",
+            "1_000",
+            "",
+            "-",
+            "12a",
+            "٣",
+            "1.5",
+        ] {
+            let p = into_ptr(s(text));
+            let mut status = 9_u8;
+            // SAFETY: `p` is live and released below; `status` is a byte.
+            let got = unsafe { crate::num::pt_int_parse(p, &mut status) };
+            match crate::num::parse_int(text) {
+                Ok(n) => assert_eq!((got, status), (n, 0), "{text:?}"),
+                Err(e) => assert_eq!((got, status), (0, e as u8), "{text:?}"),
+            }
+            // SAFETY: the one reference.
+            unsafe { pt_str_dec(p) };
+        }
+    }
+
     #[test]
     fn replace_and_ascii_slices_match_the_general_paths() {
         let cases: Vec<(&str, &str, &str)> = vec![
@@ -2576,6 +2720,23 @@ mod tests {
             ("a-b-c-d-e-f-g-h-i-j-k", "-", "<>"),
             // Long text that shrinks to a short one.
             ("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxab", "x", ""),
+            // A long result: as many matches as are remembered, one
+            // more, many more, and ones that touch and end the text.
+            ("a,b,c,d,e,f,g,h,i", ",", " and "),
+            ("a,b,c,d,e,f,g,h,i,j", ",", " and "),
+            ("a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t", ",", "; "),
+            (",,,,,,,,,,,,", ",", "<é>"),
+            (
+                "é,ö,ü,é,ö,ü,é,ö,ü,é,ö,ü",
+                "ö",
+                "long enough to leave the string",
+            ),
+            ("the quick brown fox jumps over the lazy dog", "the", "a"),
+            (
+                "ends with a match, ends with a match",
+                "match",
+                "long replacement",
+            ),
         ];
         for (text, old, new) in cases {
             let (from, o, n) = (into_ptr(s(text)), into_ptr(s(old)), into_ptr(s(new)));
