@@ -39,6 +39,12 @@ pub fn find_from(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         return find_by_words(hay, (*first, rest), from, last_start);
     }
     // A few bytes are looked at one by one sooner than words are set up.
+    if rest.is_empty() {
+        // One byte (a separator, a character tested with `in`): nothing
+        // follows it to compare at each place.
+        let found = hay.get(from..)?.iter().position(|b| b == first);
+        return found.map(|at| from + at);
+    }
     let mut at = from;
     while at <= last_start {
         if hay[at] == *first && hay[at + 1..at + needle.len()] == *rest {
@@ -772,6 +778,16 @@ mod tests {
                     .find(|(_, c)| **c == b)
                     .map(|(k, _)| k);
                 assert_eq!(byte_from(&hay, b, from), plain, "{b} from {from}");
+            }
+        }
+        // One byte in a text too short to scan by words: from every
+        // start, at the ends, absent, and past the end.
+        let short = b"a,b,,c,";
+        assert!(short.len() < BY_WORDS);
+        for needle in [b",", b"a", b"c", b"z"] {
+            for from in 0..=short.len() + 1 {
+                let plain = (from..short.len()).find(|at| short[*at] == needle[0]);
+                assert_eq!(find_from(short, needle, from), plain, "{needle:?} {from}");
             }
         }
         assert_eq!(find_from(b"abc", b"", 0), None);
