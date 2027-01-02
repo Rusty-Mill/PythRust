@@ -947,7 +947,40 @@ const NATIVE: &[&str] = &[
 /// The corpus programs `run` accepts that `build` refuses, each a named
 /// backend gap, with why. `corpus_matches_native` fails when one builds,
 /// so a closed gap moves to `NATIVE`.
+/// Why every generator program is a named gap until step 7-3 (D300): `build`
+/// refuses `yield` and `Iterator[T]`.
+const GENERATOR_GAP: &str = "generators: `build` refuses `yield` and `Iterator[T]` until 7-3";
+
 const NATIVE_GAPS: &[(&str, &str)] = &[
+    ("gen_infinite_break", GENERATOR_GAP),
+    ("gen_interleave", GENERATOR_GAP),
+    ("gen_chain", GENERATOR_GAP),
+    ("gen_yield_from", GENERATOR_GAP),
+    ("gen_half_used", GENERATOR_GAP),
+    ("gen_raises_mid", GENERATOR_GAP),
+    ("gen_call_args", GENERATOR_GAP),
+    ("gen_reducers", GENERATOR_GAP),
+    ("gen_try_inside", GENERATOR_GAP),
+    ("gen_list_change", GENERATOR_GAP),
+    ("gen_return_end", GENERATOR_GAP),
+    ("gen_stored", GENERATOR_GAP),
+    ("gen_task_inside", GENERATOR_GAP),
+    ("gen_own_ok", GENERATOR_GAP),
+    ("gen_truth_lazy", GENERATOR_GAP),
+    ("gen_truth_optional_ok", GENERATOR_GAP),
+    ("gen_min_between_resumes", GENERATOR_GAP),
+    ("gen_extend_keeps_items", GENERATOR_GAP),
+    ("gen_stored_in_list", GENERATOR_GAP),
+    ("gen_task_record_ok", GENERATOR_GAP),
+    ("gen_executor_map_list", GENERATOR_GAP),
+    ("gen_extend_raises_ok", GENERATOR_GAP),
+    ("gen_consumer_first", GENERATOR_GAP),
+    ("gen_task_closure_ok", GENERATOR_GAP),
+    ("gen_task_callable_ok", GENERATOR_GAP),
+    ("gen_return_in_handler", GENERATOR_GAP),
+    ("gen_sum_float_stream", GENERATOR_GAP),
+    ("gen_task_generic_closure_ok", GENERATOR_GAP),
+    ("gen_task_indirect_ok", GENERATOR_GAP),
     ("fstring_repr_record", "`!r` of this type in an f-string"),
     (
         "exception_list_cycle",

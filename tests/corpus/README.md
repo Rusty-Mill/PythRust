@@ -42,6 +42,7 @@ A program's name is unique across families, since tests and docs refer to it by 
 | `exceptions/` | `try`, `raise`, `raises`, user exception classes, caught faults |
 | `files/` | `open`, `with`, user context managers |
 | `fstrings/` | f-strings |
+| `generators/` | `yield`, `Iterator[T]`, generator defs in `run` (`build` refuses them until step 7-3) |
 | `generics/` | functions generic in their arguments |
 | `lists/` | lists, rows and lists of lists |
 | `numbers/` | `int`, `float`, `bool`, overflow |

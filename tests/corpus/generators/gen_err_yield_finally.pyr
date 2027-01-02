@@ -1,0 +1,15 @@
+# deviation: a yield under try/finally is refused (D298); CPython runs the finally on close
+# expect-exit: 1
+# expect-error: `yield` inside `try` with `finally` is not supported yet
+
+from collections.abc import Iterator
+
+
+def g() -> Iterator[int]:
+    try:
+        yield 1
+    finally:
+        print("cleanup")
+
+
+print(list(g()))

@@ -10,7 +10,7 @@ use crate::diag::Result;
 use crate::span::Span;
 
 use super::scope;
-use super::solve::{Access, Binary, Need};
+use super::solve::{Access, Binary, Need, NO_TRUTH};
 use super::ty::{FuncType, Type};
 use super::{builtins, error, Checker, Func, TruthUse};
 
@@ -93,7 +93,8 @@ impl Checker {
             ExprKind::Logical { op, left, right } => self.logical(*op, left, right),
             ExprKind::Compare { left, rest } => self.compare(left, rest),
             ExprKind::IfExp { test, body, orelse } => {
-                self.expr(test)?;
+                let t = self.expr(test)?;
+                self.no_truth_of_iterator(&t, test.span)?;
                 let b = self.narrowed(&scope::not_none(test, true), &[], |c| c.expr(body))?;
                 let o = self.narrowed(&scope::not_none(test, false), &[], |c| c.expr(orelse))?;
                 let what = "both branches of a conditional must share one type";
@@ -216,7 +217,8 @@ impl Checker {
         let Some((test, more)) = ifs.split_first() else {
             return self.comp_clauses(g, rest);
         };
-        self.expr(test)?;
+        let t = self.expr(test)?;
+        self.no_truth_of_iterator(&t, test.span)?;
         let saved = (self.frame.truthy.clone(), self.frame.truth_uses.len());
         self.frame.truthy.extend(scope::truth_tested(test));
         let inside = scope::not_none(test, true);
@@ -413,6 +415,7 @@ impl Checker {
     fn unary(&mut self, op: UnaryOp, operand: &Expr, span: Span) -> Result<Type> {
         let t = self.expr(operand)?;
         if op == UnaryOp::Not {
+            self.no_truth_of_iterator(&t, operand.span)?;
             return Ok(Type::Bool);
         }
         let out = self.subst.fresh();
@@ -447,11 +450,27 @@ impl Checker {
         });
     }
 
+    /// A truth test of a generator's `Iterator` is refused (D297).
+    /// A type still open is checked when it settles ([`Need::NoTruth`]),
+    /// so a generic pass-through cannot hide it.
+    pub(super) fn no_truth_of_iterator(&mut self, t: &Type, span: Span) -> Result<()> {
+        match self.subst.resolve(t) {
+            Type::Iterator(_) => Err(error(span, NO_TRUTH.to_string())),
+            Type::Optional(present) => self.no_truth_of_iterator(&present, span),
+            Type::Var(_) => {
+                self.need(Need::NoTruth(t.clone()), span);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// `and`/`or` return an operand, so both sides share one type. The
     /// right side runs only when the left holds (`and`) or fails (`or`),
     /// so it sees what that proves (`x is None or k > x`).
     fn logical(&mut self, op: LogicalOp, left: &Expr, right: &Expr) -> Result<Type> {
         let l = self.expr(left)?;
+        self.no_truth_of_iterator(&l, left.span)?;
         let (word, holds) = match op {
             LogicalOp::And => ("and", true),
             LogicalOp::Or => ("or", false),
@@ -817,6 +836,7 @@ impl Checker {
                 Type::Dyn
             }
             "list" => return self.list_annotation(args, t.span),
+            crate::ast::ITERATOR => return iterator_annotation(args, t.span),
             "dict" | "set" => return self.container_annotation(name, args, t.span),
             "tuple" if args.is_empty() => {
                 let msg = "`tuple` needs its element types, as in `tuple[int, str]`";
@@ -958,4 +978,15 @@ fn display(name: &str) -> String {
         return "a lambda".to_string();
     }
     format!("`{}`", source_name(name))
+}
+
+/// `Iterator[T]` (D297): a generator def's result, with its one element type.
+fn iterator_annotation(mut args: Vec<Type>, span: Span) -> Result<Type> {
+    match (args.pop(), args.is_empty()) {
+        (Some(elem), true) => Ok(Type::Iterator(Box::new(elem))),
+        _ => {
+            let msg = "`Iterator` takes one type argument, as in `Iterator[int]`";
+            Err(error(span, msg.to_string()))
+        }
+    }
 }

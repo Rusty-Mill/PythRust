@@ -61,7 +61,7 @@ pub(super) fn params(
 
 /// Whether a value of type `ty` is, or holds outside any list, a heap
 /// value that cannot change in place: a `str` or an exception.
-fn holds_str(ty: &Type) -> bool {
+pub(super) fn holds_str(ty: &Type) -> bool {
     match ty {
         Type::Tuple(fields) => fields.iter().any(holds_str),
         Type::Optional(present) => holds_str(present),

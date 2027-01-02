@@ -1,0 +1,32 @@
+# deviation: a function value that may carry a generator is no task argument or result (D299, Q54)
+# expect-exit: 1
+# expect-error: a function value here may carry one
+
+import concurrent.futures
+from collections.abc import Callable, Iterator
+
+
+def nums() -> Iterator[int]:
+    yield 1
+
+
+def build() -> Callable[[], int]:
+    g = nums()
+
+    def total() -> int:
+        return sum(g)
+
+    return total
+
+
+def make() -> Callable[[], int]:
+    return build()
+
+
+def main() -> int:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        f = ex.submit(make)
+        return f.result()()
+
+
+print(main())

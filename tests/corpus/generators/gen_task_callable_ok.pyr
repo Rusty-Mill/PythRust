@@ -1,0 +1,38 @@
+import concurrent.futures
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+
+
+def nums() -> Iterator[int]:
+    yield 1
+    yield 2
+
+
+@dataclass(frozen=True)
+class Box:
+    run: Callable[[], int]
+
+
+def build(base: int) -> Callable[[], int]:
+    def total() -> int:
+        return base + sum(nums())
+
+    return total
+
+
+def make() -> Callable[[], int]:
+    return build(10)
+
+
+def boxed() -> Box:
+    return Box(build(20))
+
+
+def main() -> int:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        f = ex.submit(make)
+        h = ex.submit(boxed)
+        return f.result()() + h.result().run()
+
+
+print(main())

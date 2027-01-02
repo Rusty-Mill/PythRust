@@ -1,0 +1,10 @@
+# deviation: a generator yields one type (D3)
+# expect-exit: 1
+# expect-error: yielded value does not match the generator: expected int, found str
+
+def g():
+    yield 1
+    yield "a"
+
+
+print(list(g()))

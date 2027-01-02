@@ -48,6 +48,7 @@ impl Subst {
             Type::Future(r) => Type::Future(Box::new(self.zonk(&r))),
             Type::File(w, d) => Type::File(w, Box::new(self.zonk(&d))),
             Type::Results(r) => Type::Results(Box::new(self.zonk(&r))),
+            Type::Iterator(r) => Type::Iterator(Box::new(self.zonk(&r))),
             Type::Tuple(elems) => Type::Tuple(elems.iter().map(|t| self.zonk(t)).collect()),
             Type::Func(ps, r) => Type::Func(
                 ps.iter().map(|t| self.zonk(t)).collect(),
@@ -70,6 +71,7 @@ impl Subst {
             | (Type::Set(x), Type::Set(y))
             | (Type::Optional(x), Type::Optional(y))
             | (Type::Future(x), Type::Future(y))
+            | (Type::Iterator(x), Type::Iterator(y))
             | (Type::Results(x), Type::Results(y)) => self.unify(x, y),
             (Type::View(v, x), Type::View(w, y)) if v == w => self.unify(x, y),
             (Type::File(v, x), Type::File(w, y)) if v == w => self.unify(x, y),
@@ -133,6 +135,7 @@ impl Subst {
             | Type::View(_, elem)
             | Type::File(_, elem)
             | Type::Future(elem)
+            | Type::Iterator(elem)
             | Type::Results(elem) => self.free_vars(&elem, out),
             Type::Dict(k, v) => {
                 self.free_vars(&k, out);
@@ -162,6 +165,7 @@ impl Subst {
             Type::Future(r) => Type::Future(Box::new(self.rename(&r, map))),
             Type::File(w, d) => Type::File(w, Box::new(self.rename(&d, map))),
             Type::Results(r) => Type::Results(Box::new(self.rename(&r, map))),
+            Type::Iterator(r) => Type::Iterator(Box::new(self.rename(&r, map))),
             Type::Tuple(elems) => Type::Tuple(elems.iter().map(|t| self.rename(t, map)).collect()),
             Type::Func(ps, r) => Type::Func(
                 ps.iter().map(|t| self.rename(t, map)).collect(),

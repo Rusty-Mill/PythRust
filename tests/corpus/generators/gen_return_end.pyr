@@ -1,0 +1,22 @@
+from collections.abc import Iterator
+
+
+def until(xs: list[int], stop: int) -> Iterator[int]:
+    for x in xs:
+        if x == stop:
+            return
+        yield x
+    yield -1
+
+
+print(list(until([1, 2, 3], 3)))
+print(list(until([1, 2, 3], 9)))
+print(list(until([], 1)))
+
+
+def nothing() -> Iterator[int]:
+    return
+    yield 1
+
+
+print(list(nothing()))

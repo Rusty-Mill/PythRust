@@ -3025,3 +3025,231 @@ fn raises_sets_hold_user_classes_and_their_bases_admit_them() {
     });
     assert_eq!(escapes, Ok(Some(vec!["AppError".to_string()])));
 }
+
+// ---- generators (step 7-2, D297) ------------------------------------------
+
+mod generators {
+    use super::{Type, Types};
+
+    fn checked(src: &str) -> Result<Types, String> {
+        let tokens = crate::lexer::lex(src).map_err(|d| d.message)?;
+        let module = crate::parser::parse(&tokens).map_err(|d| d.message)?;
+        crate::infer::infer(&module).map_err(|d| d.message)
+    }
+
+    const IMPORT: &str = "from collections.abc import Iterator\n";
+
+    #[test]
+    fn a_generator_def_returns_an_iterator_of_what_it_yields() {
+        let src = format!("{IMPORT}def g(n: int):\n    for i in range(n):\n        yield str(i)\n");
+        let types = checked(&src).expect("checks");
+        let ret = &types.func("g").expect("signature").ret;
+        assert_eq!(ret, &Type::Iterator(Box::new(Type::Str)));
+    }
+
+    #[test]
+    fn yields_share_one_type_and_the_annotation_must_be_an_iterator() {
+        let two = format!("{IMPORT}def g():\n    yield 1\n    yield 2.5\n");
+        assert!(checked(&two)
+            .unwrap_err()
+            .contains("yielded value does not match"));
+        let wrong = format!("{IMPORT}def g() -> list[int]:\n    yield 1\n");
+        assert!(checked(&wrong)
+            .unwrap_err()
+            .contains("returns `Iterator[T]`"));
+        let fine = format!("{IMPORT}def g() -> Iterator[float]:\n    yield 1.5\n    yield 2.5\n");
+        assert!(checked(&fine).is_ok());
+    }
+
+    #[test]
+    fn the_call_raises_nothing_and_the_consumer_raises_the_body() {
+        let src = format!(
+            "{IMPORT}def g(n: int) -> Iterator[int]:\n    yield int('3')\n\
+             def make() -> Iterator[int]:\n    return g(1)\n\
+             def eat() -> int:\n    t = 0\n    for x in g(2):\n        t += x\n    return t\n\
+             def call_only() -> int:\n    it = g(3)\n    return 0\n"
+        );
+        let types = checked(&src).expect("checks");
+        let raises = |name: &str| types.raises(name).map(|r| r.escapes().count());
+        assert_eq!(raises("g"), Some(1));
+        assert_eq!(raises("make"), Some(0));
+        assert_eq!(raises("call_only"), Some(0));
+        assert_eq!(raises("eat"), Some(1));
+    }
+
+    #[test]
+    fn every_truth_use_of_an_iterator_is_refused_even_when_deferred() {
+        let base = format!("{IMPORT}def g() -> Iterator[int]:\n    yield 1\n");
+        let generic = "def keep(x):\n    return x\n";
+        for use_it in [
+            "b = bool(g())",
+            "b = not g()",
+            "b = g() and 1",
+            "b = 1 if g() else 2",
+            "while g():\n    pass",
+            "ys = [1 for _ in [1] if g()]",
+            "it = g()\nb = bool(it)",
+            "b = bool(keep(g()))",
+            "if keep(g()):\n    pass",
+            "b = not keep(g())",
+            "b = 1 if keep(g()) else 2",
+        ] {
+            let message = checked(&format!("{base}{generic}{use_it}\n")).unwrap_err();
+            assert!(
+                message.contains("no truth value"),
+                "{use_it:?} gave {message:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_lazy_use_of_an_iterator_is_accepted_beside_the_truth_refusals() {
+        let base = format!("{IMPORT}def g() -> Iterator[int]:\n    yield 1\n");
+        let generic = "def keep(x):\n    return x\n";
+        for use_it in [
+            "b = bool(list(g()))",
+            "it = g()\nb = 1 if [x for x in it] else 2",
+            "it = keep(g())\nfor x in it:\n    print(x)",
+            "it = g() if True else g()\nfor x in it:\n    print(x)",
+            "if list(g()):\n    pass",
+            "b = bool(sum(g()))",
+        ] {
+            checked(&format!("{base}{generic}{use_it}\n"))
+                .unwrap_or_else(|e| panic!("{use_it:?} refused: {e}"));
+        }
+    }
+
+    #[test]
+    fn a_factory_call_consumed_counts_the_generators_it_may_return() {
+        let src = format!(
+            "{IMPORT}def g(n: int) -> Iterator[int]:\n    yield int('3')\n\
+             def make() -> Iterator[int]:\n    return g(1)\n\
+             def plain() -> Iterator[int]:\n    yield 1\n\
+             def eat() -> int:\n    t = 0\n    for x in make():\n        t += x\n    return t\n\
+             def eat_direct() -> int:\n    t = 0\n    for x in plain():\n        t += x\n    return t\n"
+        );
+        let types = checked(&src).expect("checks");
+        let raises = |name: &str| types.raises(name).map(|r| r.escapes().count());
+        assert_eq!(raises("eat"), Some(1));
+        assert_eq!(raises("eat_direct"), Some(0));
+    }
+
+    #[test]
+    fn a_consumer_defined_before_the_generator_it_receives_still_counts_its_raises() {
+        // `consume` has no call edge to `gen` and comes first in the order,
+        // and a loose caller of it must see the same set.
+        let src = format!(
+            "{IMPORT}def consume(it: Iterator[int]) -> int:\n    return sum(it)\n\
+             def mid() -> int:\n    return consume(gen())\n\
+             def gen() -> Iterator[int]:\n    yield 1\n    raise ValueError('x')\n\
+             def plain() -> int:\n    return 1\n"
+        );
+        let types = checked(&src).expect("checks");
+        let raises = |name: &str| types.raises(name).map(|r| r.escapes().count());
+        assert_eq!(raises("consume"), Some(1));
+        assert_eq!(raises("mid"), Some(1));
+        assert_eq!(raises("plain"), Some(0));
+    }
+
+    #[test]
+    fn extending_a_list_from_a_generator_counts_the_generators_raises() {
+        let base = format!(
+            "{IMPORT}temper def gen() -> Iterator[int] raises ValueError:\n    yield 1\n    raise ValueError('x')\n\
+             temper def calm() -> Iterator[int]:\n    yield 1\n"
+        );
+        let body = "    xs: list[int] = [0]\n    xs.extend(gen())\n    return len(xs)\n";
+        let message = checked(&format!("{base}temper def top() -> int:\n{body}")).unwrap_err();
+        assert!(message.contains("ValueError"), "{message}");
+        checked(&format!(
+            "{base}temper def top() -> int raises ValueError:\n{body}"
+        ))
+        .expect("declared set accepted");
+        let calm = "    xs: list[int] = [0]\n    xs.extend(calm())\n    return len(xs)\n";
+        checked(&format!("{base}temper def top() -> int:\n{calm}"))
+            .expect("a generator that raises nothing extends fine");
+    }
+
+    #[test]
+    fn a_def_shadowing_a_consuming_builtin_does_not_step_the_generator() {
+        let gen = format!(
+            "{IMPORT}temper def gen() -> Iterator[int] raises ValueError:\n    yield 1\n    raise ValueError('x')\n"
+        );
+        let shadow = "temper def sum(it: Iterator[int]) -> int:\n    return 0\n";
+        let top = "temper def top() -> int:\n    return sum(gen())\n";
+        checked(&format!("{IMPORT}{shadow}{}{top}", &gen[IMPORT.len()..]))
+            .expect("the def never advances the generator");
+        // The builtin does, so the same caller must declare it.
+        let message = checked(&format!("{gen}{top}")).unwrap_err();
+        assert!(message.contains("ValueError"), "{message}");
+    }
+
+    /// A program whose task function `mk` returns `ret` built by `body`,
+    /// with a closure capturing a generator made in `cap`.
+    fn task_result(ret: &str, body: &str) -> Result<Types, String> {
+        checked(&format!(
+            "import concurrent.futures\nfrom collections.abc import Callable, Iterator\n\
+             def nums() -> Iterator[int]:\n    yield 1\n\
+             def cap() -> Callable[[], int]:\n    g = nums()\n    def t() -> int:\n        return sum(g)\n    return t\n\
+             def plain() -> Callable[[], int]:\n    def t() -> int:\n        return 1\n    return t\n\
+             def mk() -> {ret}:\n    return {body}\n\
+             def main() -> int:\n    with concurrent.futures.ThreadPoolExecutor() as ex:\n        \
+             f = ex.submit(mk)\n        r = f.result()\n    return 0\n"
+        ))
+    }
+
+    #[test]
+    fn a_function_value_in_any_shape_cannot_carry_a_generator_out_of_a_task() {
+        for (ret, body) in [
+            ("Callable[[], int]", "cap()"),
+            ("list[Callable[[], int]]", "[cap()]"),
+            ("tuple[int, Callable[[], int]]", "(1, cap())"),
+            ("dict[str, Callable[[], int]]", "{'a': cap()}"),
+            ("Callable[[], int] | None", "cap()"),
+        ] {
+            let message = task_result(ret, body).unwrap_err();
+            assert!(message.contains("may carry one"), "{ret}: {message}");
+        }
+    }
+
+    #[test]
+    fn a_generator_free_function_value_may_still_leave_a_task() {
+        // No closure of this program captures a generator.
+        let no_capture = "import concurrent.futures\nfrom collections.abc import Callable\n\
+             def plain() -> Callable[[], int]:\n    def t() -> int:\n        return 1\n    return t\n\
+             def mk() -> list[Callable[[], int]]:\n    return [plain()]\n\
+             def main() -> int:\n    with concurrent.futures.ThreadPoolExecutor() as ex:\n        \
+             f = ex.submit(mk)\n        r = f.result()\n    return 0\n";
+        checked(no_capture).expect("generator-free callables cross");
+    }
+
+    #[test]
+    fn a_generic_task_function_cannot_pass_a_generator_through() {
+        let src = format!(
+            "import concurrent.futures\n{IMPORT}def nums() -> Iterator[int]:\n    yield 1\n\
+             def ident(x):\n    return x\n\
+             def main() -> int:\n    with concurrent.futures.ThreadPoolExecutor() as ex:\n        \
+             f = ex.submit(ident, nums())\n        r = f.result()\n    return 0\n"
+        );
+        let message = checked(&src).unwrap_err();
+        assert!(message.contains("cannot be a task's argument"), "{message}");
+    }
+
+    #[test]
+    fn an_iterator_is_not_a_value_to_print_compare_test_or_search() {
+        let base = format!("{IMPORT}def g() -> Iterator[int]:\n    yield 1\n");
+        for (use_it, want) in [
+            ("print(g())", "cannot be printed"),
+            ("x = g() == g()", "compares by identity"),
+            ("x = 1 in g()", "`in` of an `Iterator`"),
+            ("x = len(g())", "no len()"),
+            ("if g():\n    pass", "no truth value"),
+            (
+                "for i, x in enumerate(g()):\n    pass",
+                "`enumerate` and `zip`",
+            ),
+        ] {
+            let message = checked(&format!("{base}{use_it}\n")).unwrap_err();
+            assert!(message.contains(want), "{use_it:?} gave {message:?}");
+        }
+    }
+}

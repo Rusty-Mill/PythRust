@@ -386,26 +386,34 @@ impl<'a> Parser<'a> {
     }
 
     /// `from collections.abc import Callable [as NAME]`, or the same from
-    /// `typing` (D189): it binds a type, no value.
+    /// `typing` (D189): it binds a type, no value. `Iterator` (D297) comes
+    /// the same way, alone or after a comma; `Generator` and `Iterable` are
+    /// named refusals.
     fn import_callable(&mut self, module: &str) -> Result<Vec<Stmt>> {
-        let name = self.expect_name("`Callable`")?;
-        if name.name != "Callable" {
-            let msg = format!(
-                "`{module}.{}` is not supported yet; only `Callable` is",
-                name.name
-            );
-            return Err(error(name.span, msg));
+        loop {
+            let name = self.expect_name("`Callable` or `Iterator`")?;
+            let bound = match self.eat(&TokenKind::As) {
+                true => self.binding_name("a name for it")?.name,
+                false => name.name.clone(),
+            };
+            match name.name.as_str() {
+                "Callable" => self.callable = Some(bound),
+                "Iterator" => self.iterator = Some(bound),
+                "Generator" | "Iterable" => {
+                    let msg = format!("`{}` is not supported yet; write `Iterator[T]`", name.name);
+                    return Err(error(name.span, msg));
+                }
+                other => {
+                    let msg = format!(
+                        "`{module}.{other}` is not supported yet; only `Callable` and `Iterator` are"
+                    );
+                    return Err(error(name.span, msg));
+                }
+            }
+            if !self.eat(&TokenKind::Comma) {
+                return Ok(Vec::new());
+            }
         }
-        let bound = match self.eat(&TokenKind::As) {
-            true => self.binding_name("a name for it")?.name,
-            false => name.name,
-        };
-        if self.at(&TokenKind::Comma) {
-            let msg = "only `from collections.abc import Callable` is supported yet";
-            return Err(error(self.tok(0).span, msg));
-        }
-        self.callable = Some(bound);
-        Ok(Vec::new())
     }
 
     /// `NAME ('.' NAME)*`.

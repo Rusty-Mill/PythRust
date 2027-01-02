@@ -1,0 +1,10 @@
+# deviation: x = yield and yield as an expression are refused (D298)
+# expect-exit: 1
+# expect-error: `yield` is a statement only
+
+def g():
+    x = yield 1
+    print(x)
+
+
+print(list(g()))

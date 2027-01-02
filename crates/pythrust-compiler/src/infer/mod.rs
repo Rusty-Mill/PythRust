@@ -151,6 +151,7 @@ pub fn infer_lifted(module: &Module) -> Result<Types> {
 
 fn infer_in(module: &Module, lifted: bool) -> Result<Types> {
     let defs = top_level_defs(module)?;
+    plain_generators(module, &defs)?;
     let mut c = Checker {
         lifted,
         python: module.python.is_some(),
@@ -196,6 +197,23 @@ fn infer_in(module: &Module, lifted: bool) -> Result<Types> {
     Ok(types)
 }
 
+/// A generator def is a function: a method or a `@cache` body that yields is
+/// "not supported yet" (D297, D298).
+fn plain_generators(module: &Module, defs: &[&FuncDef]) -> Result<()> {
+    let methods = module.methods();
+    for f in defs.iter().filter(|f| f.is_generator()) {
+        let name = f.name.name.as_str();
+        let what = match () {
+            () if methods.contains(name) => "a method",
+            () if crate::ast::is_cache_hidden(name) => "a `@cache` function",
+            () => continue,
+        };
+        let msg = format!("{what} that yields is not supported yet; make it a plain function");
+        return Err(error(f.name.span, msg));
+    }
+    Ok(())
+}
+
 fn top_level_defs(module: &Module) -> Result<Vec<&FuncDef>> {
     let mut seen = BTreeSet::new();
     let mut defs = Vec::new();
@@ -236,6 +254,8 @@ struct Scheme {
 struct Frame {
     locals: HashMap<String, Type>,
     ret: Option<Type>,
+    /// In a generator def: the type its `yield`s give (D297).
+    yields: Option<Type>,
     /// Whether the function spells its return type.
     ret_written: bool,
     /// The locals an annotation types.
@@ -455,9 +475,27 @@ impl Checker {
         // A class's `__init__` returns nothing (D145).
         let ret = match f.name.name.ends_with(".__init__") {
             true => Type::None,
+            false if f.is_generator() => self.generator_ret(f)?,
             false => self.hint(f.returns.as_ref())?,
         };
         Ok(FuncType { params, ret })
+    }
+
+    /// The `Iterator[T]` a generator def returns (D297): what it writes,
+    /// which must be one, or one with a fresh element type.
+    fn generator_ret(&mut self, f: &FuncDef) -> Result<Type> {
+        let Some(written) = &f.returns else {
+            return Ok(Type::Iterator(Box::new(self.subst.fresh())));
+        };
+        let t = self.annotation(written)?;
+        if matches!(t, Type::Iterator(_)) {
+            return Ok(t);
+        }
+        let msg = format!(
+            "`{}` has a `yield`, so it returns `Iterator[T]`; write `-> Iterator[T]`",
+            f.name.name
+        );
+        Err(error(written.span, msg))
     }
 
     /// An annotation's type, or a fresh variable when there is none.
@@ -498,9 +536,14 @@ impl Checker {
             .collect();
         let params = sig.params.iter().filter(|p| p.written);
         written.extend(params.map(|p| p.name.clone()));
+        let yields = match (&sig.ret, f.is_generator()) {
+            (Type::Iterator(elem), true) => Some((**elem).clone()),
+            _ => None,
+        };
         self.frame = Frame {
             locals,
-            ret: Some(sig.ret.clone()),
+            yields,
+            ret: Some(generator_return(&sig.ret, f)),
             ret_written: f.returns.is_some(),
             written,
             narrowed: HashMap::new(),
@@ -509,7 +552,8 @@ impl Checker {
         };
         self.block(&f.body)?;
         self.frame = Frame::default();
-        if !scope::falls_through(&f.body) {
+        // A generator that reaches its end just ends (D297).
+        if !scope::falls_through(&f.body) || f.is_generator() {
             return Ok(());
         }
         let name = &f.name.name;
@@ -729,5 +773,14 @@ fn error(span: Span, message: String) -> Diagnostic {
         span,
         message,
         kind: DiagKind::Type,
+    }
+}
+
+/// What a bare `return` in `f` returns: in a generator def, nothing; its
+/// value is the `Iterator` the call made (D297).
+fn generator_return(ret: &Type, f: &FuncDef) -> Type {
+    match f.is_generator() {
+        true => Type::None,
+        false => ret.clone(),
     }
 }

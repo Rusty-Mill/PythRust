@@ -1,0 +1,40 @@
+from collections.abc import Iterator
+
+
+temper def keep(owned xs: list[int]) -> Iterator[int]:
+    for x in xs:
+        yield x * 2
+
+
+temper def copied() -> int:
+    xs = [1, 2, 3]
+    g = keep(list(xs))
+    xs.append(4)
+    total = 0
+    for v in g:
+        total += v
+    return total
+
+
+temper def after() -> int:
+    xs = [1, 2, 3]
+    total = 0
+    for v in keep(xs):
+        total += v
+    xs.append(4)
+    return total + len(xs)
+
+
+temper def names(owned words: list[str]) -> Iterator[str]:
+    for w in words:
+        yield w + "é"
+
+
+temper def shout() -> list[str]:
+    out: list[str] = []
+    for w in names(["a", "日本"]):
+        out.append(w)
+    return out
+
+
+print(copied(), after(), shout())

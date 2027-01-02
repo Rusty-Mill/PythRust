@@ -1,0 +1,18 @@
+# expect-exit: 1
+# expect-error: can raise ValueError here
+
+from collections.abc import Iterator
+
+
+temper def bad() -> Iterator[int] raises ValueError:
+    yield 1
+    raise ValueError("boom")
+
+
+temper def fill() -> int:
+    xs: list[int] = [0]
+    xs.extend(bad())
+    return len(xs)
+
+
+print(fill())

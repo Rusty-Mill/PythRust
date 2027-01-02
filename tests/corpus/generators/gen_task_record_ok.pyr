@@ -1,0 +1,30 @@
+import concurrent.futures
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Feed:
+    start: int
+    stop: int
+
+
+def nums(feed: Feed) -> Iterator[int]:
+    for i in range(feed.start, feed.stop):
+        yield i
+
+
+def total(feed: Feed) -> int:
+    t = 0
+    for x in nums(feed):
+        t += x
+    return t
+
+
+def main() -> int:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        f = ex.submit(total, Feed(1, 4))
+        return f.result()
+
+
+print(main())

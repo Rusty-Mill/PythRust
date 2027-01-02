@@ -1,0 +1,34 @@
+yield 1
+yield 2
+yield 3
+6
+yield 1
+yield 2
+yield 3
+yield 1
+yield 2
+3 1
+yield 1
+yield 2
+[2, 1]
+yield 1
+yield 2
+True
+yield 1
+True
+yield 1
+yield 2
+False
+yield 1
+yield 2
+2
+yield 1
+yield 2
+{1, 2}
+yield 1
+yield 2
+yield 3
+[2, 4, 6]
+yield 1
+yield 2
+3

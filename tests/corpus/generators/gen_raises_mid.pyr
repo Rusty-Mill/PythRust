@@ -1,0 +1,34 @@
+from collections.abc import Iterator
+
+
+def risky(n: int) -> Iterator[int]:
+    for i in range(n):
+        if i == 2:
+            raise ValueError("boom " + str(i))
+        yield 10 * i
+    print("not reached")
+
+
+g = risky(5)
+try:
+    for x in g:
+        print("got", x)
+except ValueError as e:
+    print("caught", e)
+print(list(g))
+print(list(risky(2)))
+try:
+    print(sum(risky(4)))
+except ValueError as e:
+    print("sum failed", e)
+
+
+def parse_all(items: list[str]) -> Iterator[int]:
+    for s in items:
+        yield int(s)
+
+
+try:
+    print(list(parse_all(["1", "2", "x"])))
+except ValueError as e:
+    print("bad", e)

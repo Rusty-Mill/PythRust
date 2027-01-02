@@ -53,6 +53,10 @@ pub enum Type {
     Future(Box<Type>),
     /// What `ex.map(f, xs)` returns: `f`'s results, in order, for `for`.
     Results(Box<Type>),
+    /// What a generator def returns (step 7, D297): `Iterator[T]`, one
+    /// counted value owning the suspended frame; consumed by `for`, `list`
+    /// and the reducers.
+    Iterator(Box<Type>),
     /// A frozen record (step 4, D129), by its qualified name: nominal,
     /// so two records with the same fields are different types.
     Record(String),
@@ -124,6 +128,7 @@ impl Type {
             | Type::Executor
             | Type::Future(_)
             | Type::Results(_)
+            | Type::Iterator(_)
             | Type::Record(_)
             | Type::Dyn => Some(true),
             _ => self.any_part(Type::holds_heap),
@@ -182,7 +187,8 @@ impl Type {
             Type::Optional(present)
             | Type::View(_, present)
             | Type::Future(present)
-            | Type::Results(present) => vec![pred(present)],
+            | Type::Results(present)
+            | Type::Iterator(present) => vec![pred(present)],
             Type::Var(_) => vec![None],
             _ => Vec::new(),
         };
@@ -239,7 +245,8 @@ impl Type {
             | Type::View(_, t)
             | Type::File(_, t)
             | Type::Future(t)
-            | Type::Results(t) => t.holds_dyn(),
+            | Type::Results(t)
+            | Type::Iterator(t) => t.holds_dyn(),
             Type::Dict(k, v) => k.holds_dyn() || v.holds_dyn(),
             Type::Tuple(ts) => ts.iter().any(Type::holds_dyn),
             Type::Func(ps, r) => r.holds_dyn() || ps.iter().any(Type::holds_dyn),
@@ -275,7 +282,7 @@ impl fmt::Display for Type {
             }),
             Type::Executor => f.write_str("ThreadPoolExecutor"),
             Type::Future(result) => write!(f, "Future[{result}]"),
-            Type::Results(result) => write!(f, "Iterator[{result}]"),
+            Type::Results(result) | Type::Iterator(result) => write!(f, "Iterator[{result}]"),
             Type::List(elem) => write!(f, "list[{elem}]"),
             Type::Dict(key, value) => write!(f, "dict[{key}, {value}]"),
             Type::Set(elem) => write!(f, "set[{elem}]"),

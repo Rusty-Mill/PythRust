@@ -1,0 +1,15 @@
+from collections.abc import Iterator
+
+
+def gen(n: int) -> Iterator[int]:
+    print("body starts")
+    yield n
+
+
+try:
+    g = gen(int("bad"))
+except ValueError:
+    print("error at the call")
+g = gen(int("4"))
+print("created")
+print(list(g))

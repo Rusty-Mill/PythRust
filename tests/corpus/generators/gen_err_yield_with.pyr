@@ -1,0 +1,12 @@
+# expect-exit: 1
+# expect-error: `yield` inside `with` is not supported yet
+
+from collections.abc import Iterator
+
+
+def lines(path: str) -> Iterator[str]:
+    with open(path) as f:
+        yield f.read()
+
+
+print(list(lines("x")))

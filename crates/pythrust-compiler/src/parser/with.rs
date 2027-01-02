@@ -54,6 +54,7 @@ impl Parser<'_> {
         let body = self.block();
         self.depth -= extra;
         let body = body?;
+        super::generator::refuse_yield(&[&body], super::generator::YIELD_WITH)?;
         let span = self.span_from(start);
         let nested = items.into_iter().rev();
         Ok(nested.fold(body, |inner, item| with_one(item, inner, start, span)))

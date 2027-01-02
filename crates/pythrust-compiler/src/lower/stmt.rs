@@ -153,6 +153,8 @@ impl FnBuilder<'_, '_> {
                 self.aug_assign(target, *op, value, s.span)
             }
             StmtKind::Return(value) => self.return_stmt(value.as_ref(), s.span),
+            StmtKind::Yield(e) => self.yield_stmt(e, s.span),
+            StmtKind::YieldFrom(e) => self.yield_from_stmt(e, s.span),
             StmtKind::Break => self.loop_jump(s.span, |l| l.exit),
             StmtKind::Continue => self.loop_jump(s.span, |l| l.next),
             StmtKind::Pass | StmtKind::Nonlocal(_) => Ok(()),
@@ -286,7 +288,56 @@ impl FnBuilder<'_, '_> {
 
     /// Leaves the value in the return slot and goes to the exit block,
     /// which releases the function's strings.
+    /// Entering a generator def, for analysis only (`build` refuses it
+    /// before, 7-3): its result is the list its `yield`s append to, in
+    /// the return slot, so what it yields is what it returns (D297).
+    pub(super) fn begin_generator(&mut self, f: &crate::ast::FuncDef) -> Result<()> {
+        if self.cx.reach == super::Reach::Called {
+            return Err(unsupported(f.name.span, super::GENERATORS));
+        }
+        if self.open_ret.take().is_some() {
+            let sig = self.cx.types.func(&f.name.name);
+            let ret = sig.map(|s| s.ret.clone());
+            let ret = ret.ok_or_else(|| super::internal(f.span, "a generator of no signature"))?;
+            self.ret = super::concrete(&ret, &self.subst, &mut self.cx.seqs, f.span)?;
+        }
+        let dest = self.return_slot();
+        let value = Rvalue::NewSeq(Vec::new());
+        self.emit(Inst::Assign {
+            dest,
+            value,
+            span: f.span,
+        });
+        Ok(())
+    }
+
+    /// `yield e`: appends `e` to what the generator has yielded.
+    fn yield_stmt(&mut self, e: &Expr, span: Span) -> Result<()> {
+        let v = self.expr(e)?;
+        let want = self.slot_ty(self.ret, 0, e.span)?;
+        let value = self.expect(v, want, e.span)?;
+        let list = Operand::Local(self.return_slot());
+        self.emit(Inst::Append { list, value, span });
+        Ok(())
+    }
+
+    /// `yield from it`: a list of the same items extends the result; any
+    /// other iterable holds no list an item could alias.
+    fn yield_from_stmt(&mut self, e: &Expr, span: Span) -> Result<()> {
+        let other = self.expr(e)?;
+        if self.ty(other) != self.ret {
+            return Ok(());
+        }
+        let list = Operand::Local(self.return_slot());
+        self.emit(Inst::Extend { list, other, span });
+        Ok(())
+    }
+
     fn return_stmt(&mut self, value: Option<&Expr>, span: Span) -> Result<()> {
+        if self.generator {
+            self.jump_away(Term::Goto(self.exit));
+            return Ok(());
+        }
         let v = match value {
             Some(e) => self.expr(e)?,
             None => Operand::None,

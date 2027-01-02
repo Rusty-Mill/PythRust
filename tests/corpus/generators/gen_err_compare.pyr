@@ -1,0 +1,9 @@
+# deviation: a generator is not comparable (D297)
+# expect-exit: 1
+# expect-error: compares by identity, which is not supported
+
+def g():
+    yield 1
+
+
+print(g() == g())

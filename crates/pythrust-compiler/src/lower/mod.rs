@@ -141,6 +141,15 @@ pub fn lower_every(module: &Module, types: &Types) -> Result<Program> {
 }
 
 fn lower_reaching(module: &Module, types: &Types, reach: Reach) -> Result<Program> {
+    if reach == Reach::Called {
+        let generator = module.body.iter().find_map(|s| match &s.kind {
+            StmtKind::FuncDef(f) if f.is_generator() => Some(f),
+            _ => None,
+        });
+        if let Some(f) = generator {
+            return Err(unsupported(f.name.span, GENERATORS));
+        }
+    }
     let mut defs = HashMap::new();
     for s in &module.body {
         if let StmtKind::FuncDef(f) = &s.kind {
@@ -505,6 +514,7 @@ impl<'a> Cx<'a> {
             b.open_ret = Some(sig.map_or(Type::None, |sig| sig.ret.clone()));
         }
         b.box_names(f);
+        b.generator = f.is_generator();
         let mut params = Vec::new();
         for (p, ty) in f.params.iter().zip(&job.args) {
             let id = b.new_local(*ty);
@@ -524,6 +534,9 @@ impl<'a> Cx<'a> {
                     boxed: None,
                 },
             );
+        }
+        if b.generator {
+            b.begin_generator(f)?;
         }
         let lowered = b.block(&f.body);
         if let Some(more) = b.pending_hints(lowered.is_ok()) {
@@ -585,6 +598,7 @@ fn is_closed(t: &Type, subst: &Subst) -> bool {
         | Type::Optional(t)
         | Type::View(_, t)
         | Type::Future(t)
+        | Type::Iterator(t)
         | Type::Results(t) => is_closed(t, subst),
         Type::Dict(k, v) => is_closed(k, subst) && is_closed(v, subst),
         Type::Tuple(ts) => ts.iter().all(|t| is_closed(t, subst)),
@@ -657,7 +671,8 @@ fn settle(t: &Type, subst: &Subst, bound: &Subst, seqs: &mut types::SeqTypes) ->
         Type::Future(_) if seqs.futures => Ty::Future,
         Type::Future(t) => settle(t, subst, bound, seqs),
         Type::Results(_) if seqs.futures => Ty::Results,
-        Type::Results(t) => {
+        // Analysis only: `build` refuses generators before this (7-3).
+        Type::Iterator(t) | Type::Results(t) => {
             let elem = settle(t, subst, bound, seqs);
             seqs.list(elem)
         }
@@ -701,7 +716,9 @@ fn bind(t: &Type, ty: Ty, seqs: &types::SeqTypes, subst: &mut Subst) -> bool {
         (Type::Future(_), Ty::Future) => true,
         (Type::Future(t), _) => bind(t, ty, seqs, subst),
         (Type::Results(_), Ty::Results) => true,
-        (Type::Results(t), Ty::List(_)) => seqs.elem(ty).is_some_and(|e| bind(t, e, seqs, subst)),
+        (Type::Iterator(t) | Type::Results(t), Ty::List(_)) => {
+            seqs.elem(ty).is_some_and(|e| bind(t, e, seqs, subst))
+        }
         (Type::Set(t), Ty::Set(_)) | (Type::View(_, t), Ty::View(_)) => {
             seqs.elem(ty).is_some_and(|e| bind(t, e, seqs, subst))
         }
@@ -859,6 +876,9 @@ struct FnBuilder<'c, 'a> {
     may_return: bool,
     /// Where `return` leaves its value, created by the first `return`.
     ret_slot: Option<LocalId>,
+    /// For analysis, in a generator def: the body builds the list its
+    /// `Iterator` stands for in the return slot, each `yield` an append.
+    generator: bool,
     /// Where every `return` goes: it releases the function's strings.
     exit: BlockId,
     /// Per statement (innermost last), the `Str` temporaries it owns,
@@ -928,6 +948,7 @@ impl<'c, 'a> FnBuilder<'c, 'a> {
             diverged: false,
             may_return: false,
             ret_slot: None,
+            generator: false,
             exit: BlockId(1),
             pools: vec![Vec::new()],
             tries: Vec::new(),
@@ -954,6 +975,7 @@ impl<'c, 'a> FnBuilder<'c, 'a> {
     /// function.
     fn finish(mut self, name: &str, params: Vec<LocalId>) -> Func {
         let end = match self.ret {
+            _ if self.generator => Term::Goto(self.exit),
             Ty::None => Term::Goto(self.exit),
             // Falling off returns `None`: the slot, never assigned on
             // that path, is null.
@@ -1230,7 +1252,10 @@ fn concrete(t: &Type, subst: &Subst, seqs: &mut types::SeqTypes, span: Span) -> 
         Type::Future(_) if seqs.futures => Ok(Ty::Future),
         Type::Future(t) => concrete(t, subst, seqs, span),
         Type::Results(_) if seqs.futures => Ok(Ty::Results),
-        Type::Results(t) => {
+        Type::Iterator(_) if seqs.futures => Err(unsupported(span, GENERATORS)),
+        // For analysis, a generator's `Iterator[T]` is the list of what it
+        // yields (`own` reads its frame as that list's owner).
+        Type::Iterator(t) | Type::Results(t) => {
             let elem = concrete(t, subst, seqs, span)?;
             Ok(seqs.list(elem))
         }
@@ -1298,6 +1323,9 @@ fn ir_view(view: crate::infer::View) -> crate::ir::View {
         crate::infer::View::Items => crate::ir::View::Items,
     }
 }
+
+/// What `build` names as its gap for a generator def or `Iterator` (7-3).
+pub(super) const GENERATORS: &str = "generators (`yield`, `Iterator[T]`)";
 
 pub(super) fn unsupported(span: Span, what: &str) -> Diagnostic {
     Diagnostic {

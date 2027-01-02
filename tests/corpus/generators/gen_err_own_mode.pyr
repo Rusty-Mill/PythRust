@@ -1,0 +1,13 @@
+# deviation: a generator's frame keeps its list parameter, so tempered code writes owned (D301)
+# expect-exit: 1
+# expect-error: tempered `keep` keeps `xs` after it returns; write `owned xs`
+
+from collections.abc import Iterator
+
+
+temper def keep(xs: list[int]) -> Iterator[int]:
+    for x in xs:
+        yield x
+
+
+print(list(keep([1, 2])))

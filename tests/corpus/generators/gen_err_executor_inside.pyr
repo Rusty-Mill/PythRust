@@ -1,0 +1,20 @@
+# deviation: a generator body opens no executor (D299)
+# expect-exit: 1
+# expect-error: an executor inside a generator is not supported yet
+
+import concurrent.futures
+from collections.abc import Iterator
+
+
+def three() -> int:
+    return 3
+
+
+def waits() -> Iterator[int]:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        f = ex.submit(three)
+        n = f.result()
+    yield n
+
+
+print(list(waits()))

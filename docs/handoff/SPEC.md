@@ -7,7 +7,7 @@ Nano (CDTO, Python-first) wants Python's surface with Rust's guarantees: a Pytho
 
 ## Scope
 - In: the phase-2 subset (ints, floats, strings, lists, tuples, dicts, sets, control flow, `T | None`); `temper def` with modes `mut`/`owned`, `raises`; the builtin exception hierarchy and user exception classes; the Cranelift native backend (`pythrust build`); stdlib (`sys`, `os`, `hashlib`, `open`, `csv`, `re`, parts of `collections`); Rust bindings (M6b); tasks via `concurrent.futures` + `pause` (M6c); the package tool (M6d, `pythrust.toml`, `pythrust.lock`); f-strings, comprehensions, multi-file modules, records and classes, function values, lambdas, closures, `@staticmethod`.
-- Out / later: the Python bridge's manifest and lock (M6e; `dyn` and imports built, `grammar.md#python-imports-m6e-3`), `shared[T]` and channels (parked), `@functools.cache` is built (D269); setters on `@property` stay out, inheritance between non-exception classes, generators, generator expressions outside a reducer's argument, slice assignment/deletion and computed tuple slices, `try`/`else`, bare `raise`, type-changing rebinding, general unions, arbitrary-precision ints. Full list: `grammar.md#deliberate-omissions-phase-2`.
+- Out / later: the Python bridge's manifest and lock (M6e; `dyn` and imports built, `grammar.md#python-imports-m6e-3`), `shared[T]` and channels (parked), `@functools.cache` is built (D269); setters on `@property` stay out, inheritance between non-exception classes, native generators (7-3; `check` and `run` have them, D297-D301), generator expressions outside a reducer's argument, slice assignment/deletion and computed tuple slices, `try`/`else`, bare `raise`, type-changing rebinding, general unions, arbitrary-precision ints. Full list: `grammar.md#deliberate-omissions-phase-2`.
 
 ## Constraints
 - Tempering never changes meaning: removing `temper`/modes/`raises` from an accepted program leaves output unchanged. [stated]
@@ -36,7 +36,7 @@ As of main `52df9e3` (2026-12-31). The [roadmap](../roadmap.md) is the implement
 
 **Not built**
 - M6e: the `[python]` manifest and lock (#1290), then its exit driver (#1150).
-- Step 7, generators ([research](../research/generators.md)).
+- Step 7, generators ([research](../research/generators.md)): 7-2 built (`check` and `run`); 7-3 native, 7-4 iterators as values, and Q41 (`next`) remain.
 - Parked: `shared[T]` and channels, and the other items the roadmap lists with their triggers.
 
 **Worth knowing**

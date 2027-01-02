@@ -78,7 +78,11 @@ impl<'a> Sites<'a> {
                 self.target(target, None);
                 self.faults |= divides(*op, value);
             }
-            StmtKind::AnnAssign { value, .. } | StmtKind::Expr(value) | StmtKind::Raise(value) => {
+            StmtKind::AnnAssign { value, .. }
+            | StmtKind::Expr(value)
+            | StmtKind::Yield(value)
+            | StmtKind::YieldFrom(value)
+            | StmtKind::Raise(value) => {
                 self.expr(value);
             }
             StmtKind::Return(value) => value.iter().for_each(|v| self.expr(v)),

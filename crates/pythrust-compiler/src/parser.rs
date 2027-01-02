@@ -173,6 +173,8 @@ struct Parser<'a> {
     dataclass: bool,
     /// The name `Callable` was imported under (D189), if it was.
     callable: Option<String>,
+    /// The name `Iterator` was imported under (D297), if it was.
+    iterator: Option<String>,
     /// The names `import functools` and `from functools import cache`
     /// bound (D269), if they did.
     functools: Option<String>,
@@ -224,6 +226,7 @@ impl<'a> Parser<'a> {
             user_ordering: key::defines_ordering(tokens),
             dataclass: false,
             callable: None,
+            iterator: None,
             functools: None,
             cache: None,
             collections: collections::Names::default(),
@@ -474,6 +477,7 @@ impl<'a> Parser<'a> {
                 StmtKind::Pass
             }
             TokenKind::Nonlocal => self.nonlocal_stmt()?,
+            TokenKind::Yield => self.yield_stmt()?,
             _ => self.expr_stmt()?,
         };
         Ok(Stmt {
@@ -494,6 +498,23 @@ impl<'a> Parser<'a> {
             return Ok(StmtKind::Return(None));
         }
         Ok(StmtKind::Return(Some(self.expr_list()?)))
+    }
+
+    /// `'yield' expr_list` or `'yield' 'from' expr` (D297, D298): a
+    /// statement of a generator def, never an expression.
+    fn yield_stmt(&mut self) -> Result<StmtKind> {
+        let span = self.bump().span;
+        if !self.in_func {
+            return Err(error(span, "`yield` outside function"));
+        }
+        if self.eat(&TokenKind::From) {
+            return Ok(StmtKind::YieldFrom(self.expr()?));
+        }
+        if !starts_expr(self.peek()) {
+            let msg = "a bare `yield` is not supported yet; write `yield None`";
+            return Err(error(span, msg));
+        }
+        Ok(StmtKind::Yield(self.expr_list()?))
     }
 
     /// `'raise' expr`. A bare `raise` (re-raise) is not supported yet.
@@ -702,6 +723,7 @@ impl<'a> Parser<'a> {
         self.in_func = outer;
         let mut body = body?;
         self.close_function(mode, &params, &mut body, lambdas)?;
+        generator::check_def(&body, outer)?;
         Ok(FuncDef {
             mode,
             name,
@@ -843,6 +865,11 @@ impl<'a> Parser<'a> {
             }
             false => None,
         };
+        if let Some(fin) = &finally {
+            let mut blocks: Vec<&[Stmt]> = vec![&body, fin];
+            blocks.extend(handlers.iter().map(|h| h.body.as_slice()));
+            generator::refuse_yield(&blocks, generator::YIELD_FINALLY)?;
+        }
         Ok(Stmt {
             kind: StmtKind::Try {
                 body,
@@ -983,7 +1010,10 @@ impl<'a> Parser<'a> {
         if self.callable.as_deref() == Some(name.as_str()) {
             return self.callable_type(tok.span);
         }
-        let name = self.imported_type(name, tok.span)?;
+        let name = match self.iterator.as_deref() == Some(name.as_str()) {
+            true => crate::ast::ITERATOR.to_string(),
+            false => self.imported_type(name, tok.span)?,
+        };
         let mut args = Vec::new();
         if self.eat(&TokenKind::LBracket) {
             args.push(self.nested(Self::type_expr)?);
@@ -1387,6 +1417,7 @@ impl<'a> Parser<'a> {
             TokenKind::LParen => return self.paren(),
             TokenKind::LBracket => return self.list(),
             TokenKind::LBrace => return self.braces(),
+            TokenKind::Yield => return Err(error(tok.span, generator::YIELD_EXPR)),
             TokenKind::Pause => {
                 let msg = "`pause` covers a whole expression: put it first, or wrap \
                            what it covers in parentheses: `(pause ...)`";
@@ -1893,6 +1924,7 @@ fn describe(kind: &TokenKind) -> String {
         TokenKind::Pause => "pause",
         TokenKind::Lambda => "lambda",
         TokenKind::Class => "class",
+        TokenKind::Yield => "yield",
         TokenKind::Pipe => "|",
         TokenKind::At => "@",
         TokenKind::Plus => "+",
@@ -1933,6 +1965,7 @@ fn describe(kind: &TokenKind) -> String {
 
 mod class;
 mod closure;
+mod generator;
 pub use closure::{cell_names, cell_use, CellUse};
 mod exc_class;
 mod format;

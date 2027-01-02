@@ -1,0 +1,17 @@
+from collections.abc import Iterator
+
+
+def safe_div(xs: list[int]) -> Iterator[str]:
+    for x in xs:
+        try:
+            yield str(10 // x)
+        except ZeroDivisionError:
+            yield "∞"
+        try:
+            y = 10 // x
+            yield "ok " + str(y)
+        except ZeroDivisionError as e:
+            yield "zéro"
+
+
+print(list(safe_div([5, 0, 2])))

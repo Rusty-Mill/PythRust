@@ -1,0 +1,10 @@
+# deviation: enumerate and zip of an Iterator wait for 7-4 (D300)
+# expect-exit: 1
+# expect-error: `enumerate` and `zip` of an `Iterator` are not supported yet
+
+def g():
+    yield 1
+
+
+for i, x in enumerate(g()):
+    print(i, x)

@@ -1,0 +1,16 @@
+# deviation: `bool(g)` of an infinite generator is refused, not run forever (D297)
+# expect-exit: 1
+# expect-error: an `Iterator` has no truth value here
+
+from collections.abc import Iterator
+
+
+def naturals() -> Iterator[int]:
+    n = 0
+    while True:
+        yield n
+        n += 1
+
+
+flag = bool(naturals())
+print(flag)

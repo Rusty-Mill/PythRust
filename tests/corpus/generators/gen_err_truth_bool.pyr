@@ -1,0 +1,13 @@
+# deviation: a generator is not truthy, so `bool(g)` is refused before any body runs (D297)
+# expect-exit: 1
+# expect-error: an `Iterator` has no truth value here
+
+from collections.abc import Iterator
+
+
+def noisy() -> Iterator[int]:
+    print("body ran")
+    yield 1
+
+
+print(bool(noisy()))

@@ -1,0 +1,27 @@
+from collections.abc import Iterator
+
+
+def tenth(n: int) -> Iterator[float]:
+    for _ in range(n):
+        yield 0.1
+
+
+def cancel() -> Iterator[float]:
+    yield 1e100
+    yield 1.0
+    yield -1e100
+    yield 1.0
+
+
+def bad() -> Iterator[float]:
+    yield 0.5
+    yield 0.25
+    raise ValueError("late")
+
+
+print(sum(tenth(10)), sum(tenth(10), 0.5), sum(cancel()))
+print(sum(tenth(200000)))
+try:
+    print(sum(bad()))
+except ValueError as e:
+    print("raised", e)

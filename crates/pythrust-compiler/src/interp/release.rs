@@ -2,7 +2,8 @@
 //! its own drop, one stack frame per level, so a long linked structure
 //! would overflow the interpreter's stack. The types that can nest without
 //! bound ([`Record`](super::value::Record), [`Exc`](super::value::Exc),
-//! [`Closure`](super::value::Closure)) instead hand what they hold to
+//! [`Closure`](super::value::Closure),
+//! [`Generator`](super::gen::Generator)) instead hand what they hold to
 //! [`release`], which takes each value apart from a worklist.
 //!
 //! Lists, tuples and dicts need no `Drop` of their own: their types are
@@ -58,6 +59,11 @@ fn take_apart<'m>(value: Value<'m>, todo: &mut Vec<Value<'m>>) {
         Value::Cell(c) => {
             if let Some(c) = Rc::into_inner(c) {
                 todo.extend(c.into_inner());
+            }
+        }
+        Value::Gen(g) => {
+            if let Some(mut g) = Rc::into_inner(g) {
+                g.hand_over(todo);
             }
         }
         Value::Bound(b) => {
@@ -172,6 +178,7 @@ mod tests {
                 def: &def,
                 defaults: Vec::new(),
                 locals: HashSet::new(),
+                generator: false,
             });
             let shared: Rc<str> = "kept".into();
             let tail = Rc::new(RefCell::new(vec![Value::Str(Rc::clone(&shared))]));

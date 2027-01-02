@@ -115,9 +115,14 @@ pub(super) fn check(
         globals,
         sets: declared.clone(),
     };
-    for group in scope::groups(defs, &methods) {
-        a.infer_group(&group, &declared);
-    }
+    // A consumer reads the sets of generators it has no call edge to (a
+    // generator passed in as an argument), so one pass in dependency order
+    // is not enough: repeat until no set grows (D301).
+    let groups = scope::groups(defs, &methods);
+    while groups
+        .iter()
+        .fold(false, |grew, g| a.infer_group(g, &declared) | grew)
+    {}
     let mut warnings = Vec::new();
     for f in defs {
         if let Some(set) = declared.get(f.name.name.as_str()) {
@@ -359,13 +364,14 @@ impl<'a> Analysis<'a> {
     /// Infers the undeclared sets of one strongly connected `group`,
     /// from nothing (a call to a function with no set yet adds nothing)
     /// up to a fixpoint. Sets only grow, and there are
-    /// finitely many escapes, so this stops.
-    fn infer_group(&mut self, group: &[&'a FuncDef], declared: &HashMap<&str, Raises>) {
+    /// finitely many escapes, so this stops. Whether any set grew.
+    fn infer_group(&mut self, group: &[&'a FuncDef], declared: &HashMap<&str, Raises>) -> bool {
         let inferred: Vec<&'a FuncDef> = group
             .iter()
             .copied()
             .filter(|f| !declared.contains_key(f.name.name.as_str()))
             .collect();
+        let mut grew = false;
         let mut changed = true;
         while changed {
             changed = false;
@@ -374,7 +380,9 @@ impl<'a> Analysis<'a> {
                 let old = self.sets.insert(&f.name.name, set.clone());
                 changed |= old.is_none_or(|o| !o.same_escapes(&set));
             }
+            grew |= changed;
         }
+        grew
     }
 
     /// What `f`'s body lets escape, given the current sets.
@@ -551,7 +559,12 @@ impl<'a> Cx<'_, 'a> {
                 self.target(target, &mut out);
             }
             StmtKind::AnnAssign { value, .. } => self.expr(value, &mut out),
-            StmtKind::Expr(value) => self.expr(value, &mut out),
+            StmtKind::Expr(value) | StmtKind::Yield(value) => self.expr(value, &mut out),
+            // `yield from it` reads `it` as `for` does.
+            StmtKind::YieldFrom(value) => {
+                self.expr(value, &mut out);
+                self.read(value, &mut out);
+            }
             // A missing item is an untracked fault, as reading it is.
             StmtKind::Del { value, index } => {
                 self.expr(value, &mut out);
@@ -656,6 +669,41 @@ impl<'a> Cx<'_, 'a> {
         self.parts(e, out);
     }
 
+    /// What a consumer's step of the generator `e` (an `Iterator[elem]`)
+    /// may raise (D297, D301): its body's set. A direct call names the def;
+    /// any other expression may be any generator def of that element type,
+    /// which is an over-approximation a declared set allows.
+    fn generator_steps(&self, e: &Expr, elem: &Type, out: &mut Raises) {
+        let direct = match &e.kind {
+            ExprKind::Call { func, .. } => match &func.kind {
+                // Only a generator def's call names its body; a factory that
+                // returns one may return any of that element type.
+                ExprKind::Name(n) => self
+                    .a
+                    .defs
+                    .get(n.as_str())
+                    .filter(|d| d.is_generator())
+                    .map(|d| d.name.name.as_str()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let yields_elem = |name: &&&str| match self.a.types.func(name).map(|f| &f.ret) {
+            Some(Type::Iterator(t)) => direct.is_some() || **t == *elem || has_var(t),
+            _ => false,
+        };
+        let mut defs: Vec<&str> = match direct {
+            Some(name) => vec![name],
+            None => self.a.defs.keys().copied().collect(),
+        };
+        defs.retain(|n| self.a.defs[n].is_generator());
+        for name in defs.iter().filter(yields_elem) {
+            if let Some(set) = self.a.sets.get(name) {
+                set.escapes().for_each(|k| out.add(k, e.span));
+            }
+        }
+    }
+
     /// Reading `map`'s results, as `for`, `in`, `list`, `sorted` and
     /// `set` do, takes each task's result; making, binding or testing
     /// them takes none. Reading a text file's lines raises what
@@ -663,6 +711,7 @@ impl<'a> Cx<'_, 'a> {
     fn read(&self, e: &Expr, out: &mut Raises) {
         match self.a.types.at(e.span) {
             Some(Type::Results(_)) => self.tasks.escapes().for_each(|k| out.add(k, e.span)),
+            Some(Type::Iterator(elem)) => self.generator_steps(e, elem, out),
             Some(t @ Type::File(..)) => {
                 let kinds = file_raises(StdFn::Readline, t);
                 kinds.into_iter().for_each(|k| out.add(k, e.span));
@@ -686,7 +735,14 @@ impl<'a> Cx<'_, 'a> {
                 if python {
                     out.add(ExcKind::Python, e.span);
                 }
-                if matches!(&func.kind, ExprKind::Name(n) if builtins::reads_results(n)) {
+                // A `def` that has surely run shadows the builtin and steps no
+                // generator; a later one may not have run, so it still counts.
+                let consumer = |n: &String| {
+                    builtins::reads_results(n)
+                        && !(self.a.defs.contains_key(n.as_str())
+                            && self.a.early.contains(n.as_str()))
+                };
+                if matches!(&func.kind, ExprKind::Name(n) if consumer(n)) {
                     args.iter().for_each(|a| self.read(&a.value, out));
                 }
                 // A call through a function value may raise anything (D191).
@@ -712,6 +768,12 @@ impl<'a> Cx<'_, 'a> {
                                 set.escapes().for_each(|k| out.add(k, e.span));
                             }
                             return;
+                        }
+                        // `xs.extend(g)` steps the generator.
+                        let extends = attr.name == "extend"
+                            && matches!(self.a.types.at(value.span), Some(Type::List(_)));
+                        if extends {
+                            args.iter().for_each(|a| self.read(&a.value, out));
                         }
                         let kinds = self.method(value, &attr.name, args);
                         kinds.into_iter().for_each(|k| out.add(k, e.span));
@@ -827,8 +889,10 @@ impl<'a> Cx<'_, 'a> {
     /// not have run yet, so both count.
     fn call(&self, name: &str, args: &[Arg], at: Span, out: &mut Raises) {
         let first = args.first();
-        // Only a `def` or a stub has a set; a stub's is declared.
-        if let Some(set) = self.a.sets.get(name) {
+        // Only a `def` or a stub has a set; a stub's is declared. A generator
+        // def's is its body's, which the call does not run (D301).
+        let deferred = self.a.defs.get(name).is_some_and(|d| d.is_generator());
+        if let Some(set) = self.a.sets.get(name).filter(|_| !deferred) {
             set.escapes().for_each(|e| out.add(e, at));
         }
         if self.a.early.contains(name) {
@@ -976,6 +1040,17 @@ fn file_raises(f: StdFn, t: &Type) -> Vec<ExcKind> {
 /// Whether `e` is the literal `0`.
 fn is_zero(e: &Expr) -> bool {
     matches!(e.kind, ExprKind::Int(0))
+}
+
+/// Whether `t` still has an inference variable: a generic element type.
+fn has_var(t: &Type) -> bool {
+    match t {
+        Type::Var(_) => true,
+        Type::List(t) | Type::Set(t) | Type::Optional(t) | Type::Iterator(t) => has_var(t),
+        Type::Dict(k, v) => has_var(k) || has_var(v),
+        Type::Tuple(ts) => ts.iter().any(has_var),
+        _ => false,
+    }
 }
 
 #[cfg(test)]

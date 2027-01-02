@@ -1746,3 +1746,141 @@ fn a_lambda_reading_a_def_early_stops_with_the_free_variable_error_and_late_retu
     assert_eq!(fails_src(&run(true)), free);
     assert_eq!(ok_src(&run(false)), "7\n");
 }
+
+// ---- generators (step 7-2, D297) ------------------------------------------
+
+#[test]
+fn a_generator_call_runs_no_body_and_steps_lazily() {
+    let out = src_ok(
+        "def g(n):\n    print('start')\n    for i in range(n):\n        print('make', i)\n        \
+         yield i\n    print('end')\nit = g(2)\nprint('called')\nfor x in it:\n    print('got', x)\n",
+    );
+    assert_eq!(out, "called\nstart\nmake 0\ngot 0\nmake 1\ngot 1\nend\n");
+}
+
+#[test]
+fn a_finished_generator_stays_empty_and_an_exception_ends_it() {
+    let out = src_ok(
+        "def g():\n    yield 1\n    raise ValueError('x')\n    yield 2\nit = g()\ntry:\n    \
+         for x in it:\n        print(x)\nexcept ValueError:\n    print('caught')\nprint(list(it))\n",
+    );
+    assert_eq!(out, "1\ncaught\n[]\n");
+}
+
+#[test]
+fn a_generator_stepping_itself_is_already_executing() {
+    let out = src_ok(
+        "def g():\n    try:\n        for x in it:\n            yield x\n    except ValueError as e:\n        \
+         print(e)\n    yield 1\nit = g()\nprint(list(it))\n",
+    );
+    assert_eq!(out, "generator already executing\n[1]\n");
+}
+
+#[test]
+fn while_else_break_and_continue_inside_a_generator() {
+    let out = src_ok(
+        "def g(n):\n    i = 0\n    while i < n:\n        i += 1\n        if i == 2:\n            continue\n        \
+         if i == 4:\n            break\n        yield i\n    else:\n        yield 99\n    yield -1\n\
+         print(list(g(10)), list(g(3)))\n",
+    );
+    assert_eq!(out, "[1, 3, -1] [1, 3, 99, -1]\n");
+}
+
+#[test]
+fn a_handler_name_is_unbound_after_it_inside_a_generator() {
+    let out = src_ok(
+        "def g():\n    try:\n        raise KeyError('k')\n    except KeyError as e:\n        yield 'in'\n\
+         for s in g():\n    print(s)\n",
+    );
+    assert_eq!(out, "in\n");
+}
+
+#[test]
+fn any_and_all_stop_a_generator_at_the_item_that_decides() {
+    let out = src_ok(
+        "def g():\n    for i in range(5):\n        print('y', i)\n        yield i\n\
+         print(any(g()), all(g()))\n",
+    );
+    assert_eq!(out, "y 0\ny 1\ny 0\nTrue False\n");
+}
+
+#[test]
+fn sum_overflows_at_its_item_before_the_body_runs_on() {
+    let big = "9223372036854775807";
+    let (out, err) = exec_src(&format!(
+        "def g():\n    yield {big}\n    yield 1\n    print('later')\n    yield 2\nprint(sum(g()))\n"
+    ));
+    assert_eq!(out, "");
+    assert!(err.is_some_and(|e| e.message.contains("overflow")));
+}
+
+#[test]
+fn min_max_and_extend_work_between_resumes_and_append_keeps_the_generator() {
+    let out = src_ok(
+        "def g(xs):\n    yield xs\n    yield [2]\n    xs[0] = 10\nys = [1]\nprint(min(g(ys)))\n\
+         def bad():\n    yield 1\n    raise ValueError('x')\nzs = []\ntry:\n    zs.extend(bad())\n\
+         except ValueError:\n    print('caught', zs)\nits = []\nits.append(bad())\nprint(len(its))\n\
+         print(sum(g([1.5]), 1.0) if False else 0)\n",
+    );
+    assert_eq!(out, "[10]\ncaught [1]\n1\n0\n");
+}
+
+/// Discarding a chain of unstarted generators, each holding the last, frees
+/// them from a worklist: one stack frame per level would overflow this
+/// small stack (as `release` does for records and closures). `run` itself
+/// has a 256 MiB stack, so the test drives the interpreter on its own.
+#[test]
+fn a_very_long_chain_of_unstarted_generators_is_freed_without_deep_recursion() {
+    let src = "def chain(it):\n    yield from it\n\
+               def one():\n    yield 7\n\
+               g = one()\n\
+               for i in range(200000):\n    g = chain(g)\n\
+               g = one()\n\
+               h = one()\n\
+               for i in range(100):\n    h = chain(h)\n\
+               print(list(h))\n";
+    let thread = std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(move || {
+            let tokens = crate::lexer::lex(src).expect("lexes");
+            let module = crate::parser::parse(&tokens).expect("parses");
+            let mut out = Vec::new();
+            let result = super::run_here(
+                &module,
+                &Types::default(),
+                &[],
+                &mut out,
+                super::Host::Plain,
+            );
+            (result.map_err(|d| d.message), String::from_utf8(out))
+        })
+        .expect("spawn");
+    let (result, out) = thread.join().expect("no stack overflow");
+    assert_eq!(result, Ok(0));
+    assert_eq!(out.as_deref(), Ok("[7]\n"));
+}
+
+#[test]
+fn a_return_inside_a_handler_unbinds_its_name_as_leaving_it_does() {
+    // A closure yielded from the handler reads `e` after the generator is
+    // exhausted: the name is unbound, as CPython has it (NameError).
+    let (out, err) = run_src(
+        "def g():\n    try:\n        raise KeyError('k')\n    except KeyError as e:\n        \
+         def show():\n            return str(e)\n        yield show\n        return\n\
+         it = g()\nshow = None\nfor f in it:\n    show = f\nprint(show())\n",
+    );
+    assert_eq!(out, "");
+    let err = err.expect("reading an unbound name fails");
+    assert!(err.contains("NameError"), "{err}");
+}
+
+#[test]
+fn a_float_sum_of_a_generator_is_compensated_and_a_later_raise_wins() {
+    let out = src_ok(
+        "def tenth():\n    for i in range(10):\n        yield 0.1\n\
+         def bad():\n    yield 0.5\n    yield 0.25\n    raise ValueError('x')\n\
+         print(sum(tenth()), sum(tenth(), 0.0))\n\
+         try:\n    print(sum(bad()))\nexcept ValueError:\n    print('raised')\n",
+    );
+    assert_eq!(out, "1.0 1.0\nraised\n");
+}

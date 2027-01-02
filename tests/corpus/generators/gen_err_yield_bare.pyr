@@ -1,0 +1,9 @@
+# deviation: a bare yield is refused (write yield None)
+# expect-exit: 1
+# expect-error: a bare `yield` is not supported yet
+
+def g():
+    yield
+
+
+print(list(g()))

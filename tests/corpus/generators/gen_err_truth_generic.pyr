@@ -1,0 +1,17 @@
+# deviation: a truth test of an `Iterator` is refused through a generic pass-through too (D297)
+# expect-exit: 1
+# expect-error: an `Iterator` has no truth value here
+
+from collections.abc import Iterator
+
+
+def keep(x):
+    return x
+
+
+def noisy() -> Iterator[int]:
+    print("body ran")
+    yield 1
+
+
+print(1 if keep(noisy()) else 2)

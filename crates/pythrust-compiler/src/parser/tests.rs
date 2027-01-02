@@ -168,6 +168,8 @@ fn sx_stmt(s: &Stmt) -> String {
         }
         StmtKind::Return(None) => "(return)".to_string(),
         StmtKind::Return(Some(e)) => format!("(return {})", sx(e)),
+        StmtKind::Yield(e) => format!("(yield {})", sx(e)),
+        StmtKind::YieldFrom(e) => format!("(yield-from {})", sx(e)),
         StmtKind::Break => "break".to_string(),
         StmtKind::Continue => "continue".to_string(),
         StmtKind::Pass => "pass".to_string(),

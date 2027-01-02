@@ -1,0 +1,12 @@
+# deviation: Generator[...] is refused (D297): write Iterator[T]
+# expect-exit: 1
+# expect-error: `Generator` is not supported yet; write `Iterator[T]`
+
+from collections.abc import Generator
+
+
+def g() -> Generator[int, None, None]:
+    yield 1
+
+
+print(list(g()))

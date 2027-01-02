@@ -1,0 +1,23 @@
+# deviation: an executor's `map` of a generator is not supported yet (Q54)
+# expect-exit: 1
+# expect-error: an executor's `map` of an `Iterator` is not supported yet
+
+import concurrent.futures
+from collections.abc import Iterator
+
+
+def square(x: int) -> int:
+    return x * x
+
+
+def nums() -> Iterator[int]:
+    yield 1
+    yield 2
+
+
+def main() -> int:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        return sum(ex.map(square, nums()))
+
+
+print(main())

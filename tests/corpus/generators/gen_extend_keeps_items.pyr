@@ -1,0 +1,15 @@
+from collections.abc import Iterator
+
+
+def bad() -> Iterator[int]:
+    yield 1
+    yield 2
+    raise ValueError("boom")
+
+
+xs: list[int] = [0]
+try:
+    xs.extend(bad())
+except ValueError:
+    print("caught")
+print(xs)

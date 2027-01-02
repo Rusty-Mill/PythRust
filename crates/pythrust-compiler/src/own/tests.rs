@@ -2599,3 +2599,31 @@ fn a_loop_is_ordered_before_the_blocks_after_it() {
     // And the analysis of it is what it is of one such line.
     assert_eq!(modes(&src, "f"), (vec![Mode::Read], vec![false]));
 }
+
+// ---- generators (step 7-2, D297, D301) ------------------------------------
+
+mod generators {
+    use super::{analyzed, modes, Mode, Precision};
+
+    const SRC: &str = "from collections.abc import Iterator\n\
+        def g(xs: list[int], n: int, unused: list[int]) -> Iterator[int]:\n    \
+        for x in xs:\n        yield x + n\n";
+
+    #[test]
+    fn a_generator_keeps_each_heap_parameter_its_body_uses() {
+        let (modes, aliases) = modes(SRC, "g");
+        assert_eq!(modes, vec![Mode::Owned, Mode::Read, Mode::Read]);
+        assert_eq!(aliases, vec![true, false, false]);
+    }
+
+    #[test]
+    fn the_analysis_of_a_generator_program_is_precise() {
+        assert_eq!(analyzed(SRC).precision, Precision::Precise);
+    }
+
+    #[test]
+    fn a_plain_function_over_the_same_body_only_reads() {
+        let src = "def f(xs: list[int], n: int) -> int:\n    t = 0\n    for x in xs:\n        t += x + n\n    return t\n";
+        assert_eq!(modes(src, "f").0, vec![Mode::Read, Mode::Read]);
+    }
+}

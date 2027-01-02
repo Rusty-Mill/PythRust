@@ -41,6 +41,11 @@ pub(super) enum Need {
     /// The loop a `Counter(it)` became counts what `it` iterates; a
     /// dict's counts would be copied by CPython, not counted (D236).
     NotDict(Type),
+    /// `enumerate`, `zip` (7-4) and an executor's `map` (Q54) take no
+    /// generator's `Iterator` yet; `what` names the use.
+    NotIterator(Type, &'static str),
+    /// A truth test of the type (D297): an `Iterator` has none.
+    NoTruth(Type),
     /// Iterating `iterable` yields `elem` (`in`, the builtins that read
     /// an iterable).
     Iter {
@@ -258,6 +263,8 @@ pub(super) fn rename(s: &Subst, need: &Need, map: &HashMap<TypeVar, Type>) -> Ne
         },
         Need::Len(t) => Need::Len(r(t)),
         Need::NotDict(t) => Need::NotDict(r(t)),
+        Need::NotIterator(t, what) => Need::NotIterator(r(t), what),
+        Need::NoTruth(t) => Need::NoTruth(r(t)),
         Need::Iter { iterable, elem } => Need::Iter {
             iterable: r(iterable),
             elem: r(elem),
@@ -353,6 +360,8 @@ fn need_types(need: &Need) -> Vec<&Type> {
         Need::Equal { left, right } | Need::Order { left, right } => vec![left, right],
         Need::Len(t)
         | Need::NotDict(t)
+        | Need::NotIterator(t, _)
+        | Need::NoTruth(t)
         | Need::SliceBound(t)
         | Need::Hashable(t)
         | Need::ExitArg(t)
@@ -438,6 +447,8 @@ fn step(s: &mut Subst, records: &HashMap<String, Record>, c: &Constraint) -> Res
         Need::Order { left, right } => order(s, c, left, right),
         Need::Len(t) => len(s, c, t),
         Need::NotDict(t) => not_dict(s, c, t),
+        Need::NotIterator(t, what) => not_iterator(s, c, t, what),
+        Need::NoTruth(t) => no_truth(s, c, t),
         Need::SliceBound(t) => slice_bound(s, c, t),
         Need::Iter { iterable, elem } => iter(s, c, iterable, elem),
         Need::Loop { iterable, elem } => match known(s, iterable) {
@@ -459,7 +470,7 @@ fn step(s: &mut Subst, records: &HashMap<String, Record>, c: &Constraint) -> Res
         Need::Format { value, conv, spec } => format_field(s, c, value, *conv, spec),
         Need::Comparable(t) => comparable(s, c, t),
         Need::OrNone { value, out } => or_none(s, c, value, out),
-        Need::Probe { container, item } => probe(s, container, item),
+        Need::Probe { container, item } => probe(s, c, container, item),
         Need::ToList { arg, elem } => to_list(s, c, arg, elem),
         Need::Key { key, index } => dict_key(s, c, key, index),
         Need::ToNumber { func, arg } => to_number(s, c, func, arg),
@@ -491,6 +502,9 @@ fn format_field(
     let Some(t) = known(s, value) else {
         return Ok(Step::Waiting);
     };
+    if matches!(t, Type::Iterator(_)) {
+        return Err(error(c, NOT_SHOWN.to_string()));
+    }
     let shown = Need::Printable {
         value: t.clone(),
         nested: conv == Some('r'),
@@ -538,6 +552,7 @@ fn printable(
         Ok(Step::Done(needs.collect()))
     };
     match t {
+        Type::Iterator(_) => Err(error(c, NOT_SHOWN.to_string())),
         Type::Func(..) => Err(error(
             c,
             "printing a function needs a name: its address is not stable".to_string(),
@@ -897,7 +912,7 @@ fn comparable(s: &Subst, c: &Constraint, t: &Type) -> Result<Step> {
         Type::Func(..) => {
             return Err(error(c, "function values can't be compared".to_string()));
         }
-        Type::Executor | Type::Future(_) | Type::Results(_) => {
+        Type::Executor | Type::Future(_) | Type::Results(_) | Type::Iterator(_) => {
             let msg = format!(
                 "{} compares by identity, which is not supported",
                 s.zonk(&t)
@@ -1000,6 +1015,7 @@ fn iter(s: &mut Subst, c: &Constraint, iterable: &Type, elem: &Type) -> Result<S
         | Type::Set(item)
         | Type::Dict(item, _)
         | Type::View(_, item)
+        | Type::Iterator(item)
         | Type::Results(item) => expect(s, c, elem, item)?,
         Type::Str => expect(s, c, elem, &Type::Str)?,
         Type::Range => expect(s, c, elem, &Type::Int)?,
@@ -1242,6 +1258,7 @@ fn to_list(s: &mut Subst, c: &Constraint, arg: &Type, elem: &Type) -> Result<Ste
         | Type::Set(item)
         | Type::Dict(item, _)
         | Type::View(_, item)
+        | Type::Iterator(item)
         | Type::Results(item) => {
             expect(s, c, elem, item)?;
             Ok(Step::Done(vec![]))
@@ -1257,9 +1274,43 @@ fn to_list(s: &mut Subst, c: &Constraint, arg: &Type, elem: &Type) -> Result<Ste
     }
 }
 
-fn probe(s: &mut Subst, container: &Type, item: &Type) -> Result<Step> {
+/// Why a generator's `Iterator` is never tested (D297).
+pub(super) const NO_TRUTH: &str =
+    "an `Iterator` has no truth value here; test what it yields instead";
+
+/// Why a generator's `Iterator` is never shown (D297).
+const NOT_SHOWN: &str = "an `Iterator` cannot be printed or formatted: its address is not stable; \
+                         print what it yields, as in `list(g)`";
+
+/// [`Need::NoTruth`].
+fn no_truth(s: &mut Subst, c: &Constraint, t: &Type) -> Result<Step> {
+    match known(s, t) {
+        Some(Type::Iterator(_)) => Err(error(c, NO_TRUTH.to_string())),
+        Some(Type::Optional(present)) => no_truth(s, c, &present),
+        None => Ok(Step::Waiting),
+        Some(_) => Ok(Step::Done(vec![])),
+    }
+}
+
+/// [`Need::NotIterator`].
+fn not_iterator(s: &mut Subst, c: &Constraint, t: &Type, what: &str) -> Result<Step> {
+    match known(s, t) {
+        Some(Type::Iterator(_)) => {
+            let msg = format!("{what} not supported yet; use a `for` over it");
+            Err(error(c, msg))
+        }
+        None => Ok(Step::Waiting),
+        Some(_) => Ok(Step::Done(vec![])),
+    }
+}
+
+fn probe(s: &mut Subst, c: &Constraint, container: &Type, item: &Type) -> Result<Step> {
     match known(s, container) {
         None => Ok(Step::Waiting),
+        Some(Type::Iterator(_)) => {
+            let msg = "`in` of an `Iterator` is not supported yet; use a `for` over it";
+            Err(error(c, msg.to_string()))
+        }
         Some(Type::Dict(..) | Type::Set(_) | Type::View(View::Keys, _)) => {
             Ok(Step::Done(vec![Need::Hashable(item.clone())]))
         }
