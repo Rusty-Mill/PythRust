@@ -1746,3 +1746,63 @@ fn a_lambda_reading_a_def_early_stops_with_the_free_variable_error_and_late_retu
     assert_eq!(fails_src(&run(true)), free);
     assert_eq!(ok_src(&run(false)), "7\n");
 }
+
+// ---- generators (step 7-2, D297) ------------------------------------------
+
+#[test]
+fn a_generator_call_runs_no_body_and_steps_lazily() {
+    let out = src_ok(
+        "def g(n):\n    print('start')\n    for i in range(n):\n        print('make', i)\n        \
+         yield i\n    print('end')\nit = g(2)\nprint('called')\nfor x in it:\n    print('got', x)\n",
+    );
+    assert_eq!(
+        out,
+        "called\nstart\nmake 0\ngot 0\nmake 1\ngot 1\nend\n"
+    );
+}
+
+#[test]
+fn a_finished_generator_stays_empty_and_an_exception_ends_it() {
+    let out = src_ok(
+        "def g():\n    yield 1\n    raise ValueError('x')\n    yield 2\nit = g()\ntry:\n    \
+         for x in it:\n        print(x)\nexcept ValueError:\n    print('caught')\nprint(list(it))\n",
+    );
+    assert_eq!(out, "1\ncaught\n[]\n");
+}
+
+#[test]
+fn a_generator_stepping_itself_is_already_executing() {
+    let out = src_ok(
+        "def g():\n    try:\n        for x in it:\n            yield x\n    except ValueError as e:\n        \
+         print(e)\n    yield 1\nit = g()\nprint(list(it))\n",
+    );
+    assert_eq!(out, "generator already executing\n[1]\n");
+}
+
+#[test]
+fn while_else_break_and_continue_inside_a_generator() {
+    let out = src_ok(
+        "def g(n):\n    i = 0\n    while i < n:\n        i += 1\n        if i == 2:\n            continue\n        \
+         if i == 4:\n            break\n        yield i\n    else:\n        yield 99\n    yield -1\n\
+         print(list(g(10)), list(g(3)))\n",
+    );
+    assert_eq!(out, "[1, 3, -1] [1, 3, 99, -1]\n");
+}
+
+#[test]
+fn a_handler_name_is_unbound_after_it_inside_a_generator() {
+    let out = src_ok(
+        "def g():\n    try:\n        raise KeyError('k')\n    except KeyError as e:\n        yield 'in'\n\
+         for s in g():\n    print(s)\n",
+    );
+    assert_eq!(out, "in\n");
+}
+
+#[test]
+fn any_and_all_stop_a_generator_at_the_item_that_decides() {
+    let out = src_ok(
+        "def g():\n    for i in range(5):\n        print('y', i)\n        yield i\n\
+         print(any(g()), all(g()))\n",
+    );
+    assert_eq!(out, "y 0\ny 1\ny 0\nTrue False\n");
+}

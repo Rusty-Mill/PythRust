@@ -151,6 +151,7 @@ pub fn infer_lifted(module: &Module) -> Result<Types> {
 
 fn infer_in(module: &Module, lifted: bool) -> Result<Types> {
     let defs = top_level_defs(module)?;
+    plain_generators(module, &defs)?;
     let mut c = Checker {
         lifted,
         python: module.python.is_some(),
@@ -194,6 +195,23 @@ fn infer_in(module: &Module, lifted: bool) -> Result<Types> {
     pause::check(module, &defs, &types)?;
     (types.raises, types.warnings) = raises::check(module, &defs, &types)?;
     Ok(types)
+}
+
+/// A generator def is a function: a method or a `@cache` body that yields is
+/// "not supported yet" (D297, D298).
+fn plain_generators(module: &Module, defs: &[&FuncDef]) -> Result<()> {
+    let methods = module.methods();
+    for f in defs.iter().filter(|f| f.is_generator()) {
+        let name = f.name.name.as_str();
+        let what = match () {
+            () if methods.contains(name) => "a method",
+            () if crate::ast::is_cache_hidden(name) => "a `@cache` function",
+            () => continue,
+        };
+        let msg = format!("{what} that yields is not supported yet; make it a plain function");
+        return Err(error(f.name.span, msg));
+    }
+    Ok(())
 }
 
 fn top_level_defs(module: &Module) -> Result<Vec<&FuncDef>> {

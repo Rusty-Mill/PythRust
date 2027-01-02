@@ -3025,3 +3025,67 @@ fn raises_sets_hold_user_classes_and_their_bases_admit_them() {
     });
     assert_eq!(escapes, Ok(Some(vec!["AppError".to_string()])));
 }
+
+// ---- generators (step 7-2, D297) ------------------------------------------
+
+mod generators {
+    use super::{Type, Types};
+
+    fn checked(src: &str) -> Result<Types, String> {
+        let tokens = crate::lexer::lex(src).map_err(|d| d.message)?;
+        let module = crate::parser::parse(&tokens).map_err(|d| d.message)?;
+        crate::infer::infer(&module).map_err(|d| d.message)
+    }
+
+    const IMPORT: &str = "from collections.abc import Iterator\n";
+
+    #[test]
+    fn a_generator_def_returns_an_iterator_of_what_it_yields() {
+        let src = format!("{IMPORT}def g(n: int):\n    for i in range(n):\n        yield str(i)\n");
+        let types = checked(&src).expect("checks");
+        let ret = &types.func("g").expect("signature").ret;
+        assert_eq!(ret, &Type::Iterator(Box::new(Type::Str)));
+    }
+
+    #[test]
+    fn yields_share_one_type_and_the_annotation_must_be_an_iterator() {
+        let two = format!("{IMPORT}def g():\n    yield 1\n    yield 2.5\n");
+        assert!(checked(&two).unwrap_err().contains("yielded value does not match"));
+        let wrong = format!("{IMPORT}def g() -> list[int]:\n    yield 1\n");
+        assert!(checked(&wrong).unwrap_err().contains("returns `Iterator[T]`"));
+        let fine = format!("{IMPORT}def g() -> Iterator[float]:\n    yield 1.5\n    yield 2.5\n");
+        assert!(checked(&fine).is_ok());
+    }
+
+    #[test]
+    fn the_call_raises_nothing_and_the_consumer_raises_the_body() {
+        let src = format!(
+            "{IMPORT}def g(n: int) -> Iterator[int]:\n    yield int('3')\n\
+             def make() -> Iterator[int]:\n    return g(1)\n\
+             def eat() -> int:\n    t = 0\n    for x in g(2):\n        t += x\n    return t\n\
+             def call_only() -> int:\n    it = g(3)\n    return 0\n"
+        );
+        let types = checked(&src).expect("checks");
+        let raises = |name: &str| types.raises(name).map(|r| r.escapes().count());
+        assert_eq!(raises("g"), Some(1));
+        assert_eq!(raises("make"), Some(0));
+        assert_eq!(raises("call_only"), Some(0));
+        assert_eq!(raises("eat"), Some(1));
+    }
+
+    #[test]
+    fn an_iterator_is_not_a_value_to_print_compare_test_or_search() {
+        let base = format!("{IMPORT}def g() -> Iterator[int]:\n    yield 1\n");
+        for (use_it, want) in [
+            ("print(g())", "cannot be printed"),
+            ("x = g() == g()", "compares by identity"),
+            ("x = 1 in g()", "`in` of an `Iterator`"),
+            ("x = len(g())", "no len()"),
+            ("if g():\n    pass", "no truth value"),
+            ("for i, x in enumerate(g()):\n    pass", "`enumerate` and `zip`"),
+        ] {
+            let message = checked(&format!("{base}{use_it}\n")).unwrap_err();
+            assert!(message.contains(want), "{use_it:?} gave {message:?}");
+        }
+    }
+}

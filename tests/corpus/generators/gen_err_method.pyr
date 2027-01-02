@@ -1,0 +1,18 @@
+# deviation: a method that yields is refused for now (D297)
+# expect-exit: 1
+# expect-error: a method that yields is not supported yet
+
+from collections.abc import Iterator
+
+
+class Box:
+    def __init__(self) -> None:
+        self.items: list[int] = [1, 2]
+
+    def each(self) -> Iterator[int]:
+        for x in self.items:
+            yield x
+
+
+for x in Box().each():
+    print(x)
