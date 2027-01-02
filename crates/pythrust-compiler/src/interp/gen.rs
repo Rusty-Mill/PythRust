@@ -11,6 +11,7 @@ use std::rc::Rc;
 use super::builtins::{extreme_of, float_sum, Builtin};
 use super::methods::{Method, Name};
 use super::ops::overflow;
+use super::release::release;
 use super::value::{Iter, Value};
 use super::{rt_err, stdlib, tasks, writable, zip, Exec, Flow, Frame, Func, Interp, MAX_DEPTH};
 use crate::ast::{Block, Expr, Handler, Ident, Stmt, StmtKind, Target};
@@ -27,6 +28,49 @@ pub(super) struct Generator<'m> {
 impl fmt::Debug for Generator<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("<generator>")
+    }
+}
+
+/// Dropping a generator frees its frame from the release worklist, not by
+/// recursion: a chain of unstarted generators, each holding the last as a
+/// parameter or a `yield from` source, is as long as a program cares to
+/// make it (D301). Runs no code.
+impl Drop for Generator<'_> {
+    fn drop(&mut self) {
+        let mut held = Vec::new();
+        self.hand_over(&mut held);
+        release(held);
+    }
+}
+
+impl<'m> Generator<'m> {
+    /// Moves what a suspended frame holds onto `held`, leaving the shell
+    /// finished: [`release`](super::release) calls this as it takes a
+    /// generator apart.
+    pub(super) fn hand_over(&mut self, held: &mut Vec<Value<'m>>) {
+        let State::Suspended(live) = std::mem::replace(self.state.get_mut(), State::Done) else {
+            return;
+        };
+        let Live { frame, stack } = *live;
+        held.extend(frame.vars.into_values());
+        for cont in stack {
+            match cont {
+                Cont::For(ForLoop { items, .. }) | Cont::From(items) => items.release_into(held),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl<'m> Items<'m> {
+    /// Moves the values this source alone keeps alive onto `held`.
+    fn release_into(self, held: &mut Vec<Value<'m>>) {
+        match self {
+            Items::Gen(g) => held.push(Value::Gen(g)),
+            Items::Iter(Iter::List(l, _), _) => held.push(Value::List(l)),
+            Items::Iter(Iter::Tuple(t, _), _) => held.push(Value::Tuple(t)),
+            _ => {}
+        }
     }
 }
 

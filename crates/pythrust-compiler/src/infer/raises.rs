@@ -115,9 +115,14 @@ pub(super) fn check(
         globals,
         sets: declared.clone(),
     };
-    for group in scope::groups(defs, &methods) {
-        a.infer_group(&group, &declared);
-    }
+    // A consumer reads the sets of generators it has no call edge to (a
+    // generator passed in as an argument), so one pass in dependency order
+    // is not enough: repeat until no set grows (D301).
+    let groups = scope::groups(defs, &methods);
+    while groups
+        .iter()
+        .fold(false, |grew, g| a.infer_group(g, &declared) | grew)
+    {}
     let mut warnings = Vec::new();
     for f in defs {
         if let Some(set) = declared.get(f.name.name.as_str()) {
@@ -359,13 +364,14 @@ impl<'a> Analysis<'a> {
     /// Infers the undeclared sets of one strongly connected `group`,
     /// from nothing (a call to a function with no set yet adds nothing)
     /// up to a fixpoint. Sets only grow, and there are
-    /// finitely many escapes, so this stops.
-    fn infer_group(&mut self, group: &[&'a FuncDef], declared: &HashMap<&str, Raises>) {
+    /// finitely many escapes, so this stops. Whether any set grew.
+    fn infer_group(&mut self, group: &[&'a FuncDef], declared: &HashMap<&str, Raises>) -> bool {
         let inferred: Vec<&'a FuncDef> = group
             .iter()
             .copied()
             .filter(|f| !declared.contains_key(f.name.name.as_str()))
             .collect();
+        let mut grew = false;
         let mut changed = true;
         while changed {
             changed = false;
@@ -374,7 +380,9 @@ impl<'a> Analysis<'a> {
                 let old = self.sets.insert(&f.name.name, set.clone());
                 changed |= old.is_none_or(|o| !o.same_escapes(&set));
             }
+            grew |= changed;
         }
+        grew
     }
 
     /// What `f`'s body lets escape, given the current sets.
@@ -753,6 +761,12 @@ impl<'a> Cx<'_, 'a> {
                                 set.escapes().for_each(|k| out.add(k, e.span));
                             }
                             return;
+                        }
+                        // `xs.extend(g)` steps the generator.
+                        let extends = attr.name == "extend"
+                            && matches!(self.a.types.at(value.span), Some(Type::List(_)));
+                        if extends {
+                            args.iter().for_each(|a| self.read(&a.value, out));
                         }
                         let kinds = self.method(value, &attr.name, args);
                         kinds.into_iter().for_each(|k| out.add(k, e.span));

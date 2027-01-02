@@ -973,6 +973,8 @@ const NATIVE_GAPS: &[(&str, &str)] = &[
     ("gen_stored_in_list", GENERATOR_GAP),
     ("gen_task_record_ok", GENERATOR_GAP),
     ("gen_executor_map_list", GENERATOR_GAP),
+    ("gen_extend_raises_ok", GENERATOR_GAP),
+    ("gen_consumer_first", GENERATOR_GAP),
     ("fstring_repr_record", "`!r` of this type in an f-string"),
     (
         "exception_list_cycle",

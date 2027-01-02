@@ -1824,3 +1824,38 @@ fn min_max_and_extend_work_between_resumes_and_append_keeps_the_generator() {
     );
     assert_eq!(out, "[10]\ncaught [1]\n1\n0\n");
 }
+
+/// Discarding a chain of unstarted generators, each holding the last, frees
+/// them from a worklist: one stack frame per level would overflow this
+/// small stack (as `release` does for records and closures). `run` itself
+/// has a 256 MiB stack, so the test drives the interpreter on its own.
+#[test]
+fn a_very_long_chain_of_unstarted_generators_is_freed_without_deep_recursion() {
+    let src = "def chain(it):\n    yield from it\n\
+               def one():\n    yield 7\n\
+               g = one()\n\
+               for i in range(200000):\n    g = chain(g)\n\
+               g = one()\n\
+               h = one()\n\
+               for i in range(100):\n    h = chain(h)\n\
+               print(list(h))\n";
+    let thread = std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(move || {
+            let tokens = crate::lexer::lex(src).expect("lexes");
+            let module = crate::parser::parse(&tokens).expect("parses");
+            let mut out = Vec::new();
+            let result = super::run_here(
+                &module,
+                &Types::default(),
+                &[],
+                &mut out,
+                super::Host::Plain,
+            );
+            (result.map_err(|d| d.message), String::from_utf8(out))
+        })
+        .expect("spawn");
+    let (result, out) = thread.join().expect("no stack overflow");
+    assert_eq!(result, Ok(0));
+    assert_eq!(out.as_deref(), Ok("[7]\n"));
+}

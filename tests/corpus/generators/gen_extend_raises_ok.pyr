@@ -1,0 +1,30 @@
+from collections.abc import Iterator
+
+
+temper def bad() -> Iterator[int] raises ValueError:
+    yield 1
+    raise ValueError("boom")
+
+
+temper def calm() -> Iterator[int]:
+    yield 2
+    yield 3
+
+
+temper def fill() -> int raises ValueError:
+    xs: list[int] = [0]
+    xs.extend(bad())
+    return len(xs)
+
+
+temper def fill_calm() -> int:
+    xs: list[int] = [0]
+    xs.extend(calm())
+    return len(xs)
+
+
+print(fill_calm())
+try:
+    print(fill())
+except ValueError as e:
+    print("caught", e)

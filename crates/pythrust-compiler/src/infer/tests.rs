@@ -3135,6 +3135,41 @@ mod generators {
     }
 
     #[test]
+    fn a_consumer_defined_before_the_generator_it_receives_still_counts_its_raises() {
+        // `consume` has no call edge to `gen` and comes first in the order,
+        // and a loose caller of it must see the same set.
+        let src = format!(
+            "{IMPORT}def consume(it: Iterator[int]) -> int:\n    return sum(it)\n\
+             def mid() -> int:\n    return consume(gen())\n\
+             def gen() -> Iterator[int]:\n    yield 1\n    raise ValueError('x')\n\
+             def plain() -> int:\n    return 1\n"
+        );
+        let types = checked(&src).expect("checks");
+        let raises = |name: &str| types.raises(name).map(|r| r.escapes().count());
+        assert_eq!(raises("consume"), Some(1));
+        assert_eq!(raises("mid"), Some(1));
+        assert_eq!(raises("plain"), Some(0));
+    }
+
+    #[test]
+    fn extending_a_list_from_a_generator_counts_the_generators_raises() {
+        let base = format!(
+            "{IMPORT}temper def gen() -> Iterator[int] raises ValueError:\n    yield 1\n    raise ValueError('x')\n\
+             temper def calm() -> Iterator[int]:\n    yield 1\n"
+        );
+        let body = "    xs: list[int] = [0]\n    xs.extend(gen())\n    return len(xs)\n";
+        let message = checked(&format!("{base}temper def top() -> int:\n{body}")).unwrap_err();
+        assert!(message.contains("ValueError"), "{message}");
+        checked(&format!(
+            "{base}temper def top() -> int raises ValueError:\n{body}"
+        ))
+        .expect("declared set accepted");
+        let calm = "    xs: list[int] = [0]\n    xs.extend(calm())\n    return len(xs)\n";
+        checked(&format!("{base}temper def top() -> int:\n{calm}"))
+            .expect("a generator that raises nothing extends fine");
+    }
+
+    #[test]
     fn an_iterator_is_not_a_value_to_print_compare_test_or_search() {
         let base = format!("{IMPORT}def g() -> Iterator[int]:\n    yield 1\n");
         for (use_it, want) in [
