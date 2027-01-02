@@ -1,0 +1,13 @@
+# deviation: a tempered generator may not yield a parameter's list (D3 as for a return, D297)
+# expect-exit: 1
+# expect-error: tempered `first` yields a value sharing a list with its parameter `rows`
+
+from collections.abc import Iterator
+
+
+temper def first(owned rows: list[list[int]]) -> Iterator[list[int]]:
+    for r in rows:
+        yield r
+
+
+print(list(first([[1], [2]])))

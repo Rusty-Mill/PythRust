@@ -514,6 +514,7 @@ impl<'a> Cx<'a> {
             b.open_ret = Some(sig.map_or(Type::None, |sig| sig.ret.clone()));
         }
         b.box_names(f);
+        b.generator = f.is_generator();
         let mut params = Vec::new();
         for (p, ty) in f.params.iter().zip(&job.args) {
             let id = b.new_local(*ty);
@@ -533,6 +534,9 @@ impl<'a> Cx<'a> {
                     boxed: None,
                 },
             );
+        }
+        if b.generator {
+            b.begin_generator(f)?;
         }
         let lowered = b.block(&f.body);
         if let Some(more) = b.pending_hints(lowered.is_ok()) {
@@ -712,7 +716,9 @@ fn bind(t: &Type, ty: Ty, seqs: &types::SeqTypes, subst: &mut Subst) -> bool {
         (Type::Future(_), Ty::Future) => true,
         (Type::Future(t), _) => bind(t, ty, seqs, subst),
         (Type::Results(_), Ty::Results) => true,
-        (Type::Results(t), Ty::List(_)) => seqs.elem(ty).is_some_and(|e| bind(t, e, seqs, subst)),
+        (Type::Iterator(t) | Type::Results(t), Ty::List(_)) => {
+            seqs.elem(ty).is_some_and(|e| bind(t, e, seqs, subst))
+        }
         (Type::Set(t), Ty::Set(_)) | (Type::View(_, t), Ty::View(_)) => {
             seqs.elem(ty).is_some_and(|e| bind(t, e, seqs, subst))
         }
@@ -870,6 +876,9 @@ struct FnBuilder<'c, 'a> {
     may_return: bool,
     /// Where `return` leaves its value, created by the first `return`.
     ret_slot: Option<LocalId>,
+    /// For analysis, in a generator def: the body builds the list its
+    /// `Iterator` stands for in the return slot, each `yield` an append.
+    generator: bool,
     /// Where every `return` goes: it releases the function's strings.
     exit: BlockId,
     /// Per statement (innermost last), the `Str` temporaries it owns,
@@ -939,6 +948,7 @@ impl<'c, 'a> FnBuilder<'c, 'a> {
             diverged: false,
             may_return: false,
             ret_slot: None,
+            generator: false,
             exit: BlockId(1),
             pools: vec![Vec::new()],
             tries: Vec::new(),
@@ -965,6 +975,7 @@ impl<'c, 'a> FnBuilder<'c, 'a> {
     /// function.
     fn finish(mut self, name: &str, params: Vec<LocalId>) -> Func {
         let end = match self.ret {
+            _ if self.generator => Term::Goto(self.exit),
             Ty::None => Term::Goto(self.exit),
             // Falling off returns `None`: the slot, never assigned on
             // that path, is null.

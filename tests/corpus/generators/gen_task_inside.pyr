@@ -1,0 +1,23 @@
+import concurrent.futures
+from collections.abc import Iterator
+
+
+def nums(n: int) -> Iterator[int]:
+    for i in range(n):
+        yield i * i
+
+
+def total(n: int) -> int:
+    t = 0
+    for x in nums(n):
+        t += x
+    return t
+
+
+def main() -> int:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        f = ex.submit(total, 5)
+        return f.result()
+
+
+print(main())

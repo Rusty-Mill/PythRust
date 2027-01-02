@@ -551,8 +551,11 @@ impl<'a> Cx<'_, 'a> {
                 self.target(target, &mut out);
             }
             StmtKind::AnnAssign { value, .. } => self.expr(value, &mut out),
-            StmtKind::Expr(value) | StmtKind::Yield(value) | StmtKind::YieldFrom(value) => {
-                self.expr(value, &mut out)
+            StmtKind::Expr(value) | StmtKind::Yield(value) => self.expr(value, &mut out),
+            // `yield from it` reads `it` as `for` does.
+            StmtKind::YieldFrom(value) => {
+                self.expr(value, &mut out);
+                self.read(value, &mut out);
             }
             // A missing item is an untracked fault, as reading it is.
             StmtKind::Del { value, index } => {
@@ -658,6 +661,34 @@ impl<'a> Cx<'_, 'a> {
         self.parts(e, out);
     }
 
+    /// What a consumer's step of the generator `e` (an `Iterator[elem]`)
+    /// may raise (D297, D301): its body's set. A direct call names the def;
+    /// any other expression may be any generator def of that element type,
+    /// which is an over-approximation a declared set allows.
+    fn generator_steps(&self, e: &Expr, elem: &Type, out: &mut Raises) {
+        let direct = match &e.kind {
+            ExprKind::Call { func, .. } => match &func.kind {
+                ExprKind::Name(n) => self.a.defs.get(n.as_str()).map(|d| d.name.name.as_str()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let yields_elem = |name: &&&str| match self.a.types.func(name).map(|f| &f.ret) {
+            Some(Type::Iterator(t)) => direct.is_some() || **t == *elem || has_var(t),
+            _ => false,
+        };
+        let mut defs: Vec<&str> = match direct {
+            Some(name) => vec![name],
+            None => self.a.defs.keys().copied().collect(),
+        };
+        defs.retain(|n| self.a.defs[n].is_generator());
+        for name in defs.iter().filter(yields_elem) {
+            if let Some(set) = self.a.sets.get(name) {
+                set.escapes().for_each(|k| out.add(k, e.span));
+            }
+        }
+    }
+
     /// Reading `map`'s results, as `for`, `in`, `list`, `sorted` and
     /// `set` do, takes each task's result; making, binding or testing
     /// them takes none. Reading a text file's lines raises what
@@ -665,6 +696,7 @@ impl<'a> Cx<'_, 'a> {
     fn read(&self, e: &Expr, out: &mut Raises) {
         match self.a.types.at(e.span) {
             Some(Type::Results(_)) => self.tasks.escapes().for_each(|k| out.add(k, e.span)),
+            Some(Type::Iterator(elem)) => self.generator_steps(e, elem, out),
             Some(t @ Type::File(..)) => {
                 let kinds = file_raises(StdFn::Readline, t);
                 kinds.into_iter().for_each(|k| out.add(k, e.span));
@@ -829,8 +861,10 @@ impl<'a> Cx<'_, 'a> {
     /// not have run yet, so both count.
     fn call(&self, name: &str, args: &[Arg], at: Span, out: &mut Raises) {
         let first = args.first();
-        // Only a `def` or a stub has a set; a stub's is declared.
-        if let Some(set) = self.a.sets.get(name) {
+        // Only a `def` or a stub has a set; a stub's is declared. A generator
+        // def's is its body's, which the call does not run (D301).
+        let deferred = self.a.defs.get(name).is_some_and(|d| d.is_generator());
+        if let Some(set) = self.a.sets.get(name).filter(|_| !deferred) {
             set.escapes().for_each(|e| out.add(e, at));
         }
         if self.a.early.contains(name) {
@@ -1956,5 +1990,16 @@ def opens(p: str) -> bytes:\n    return open(p, \"rb\").read()\n";
              with concurrent.futures.ThreadPoolExecutor() as ex:\n        return sorted(ex.map(bad, xs))\n"
         );
         assert_eq!(raises(&direct, "g"), "ValueError");
+    }
+}
+
+/// Whether `t` still has an inference variable: a generic element type.
+fn has_var(t: &Type) -> bool {
+    match t {
+        Type::Var(_) => true,
+        Type::List(t) | Type::Set(t) | Type::Optional(t) | Type::Iterator(t) => has_var(t),
+        Type::Dict(k, v) => has_var(k) || has_var(v),
+        Type::Tuple(ts) => ts.iter().any(has_var),
+        _ => false,
     }
 }

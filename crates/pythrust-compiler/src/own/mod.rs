@@ -24,6 +24,7 @@
 mod alias;
 mod body;
 mod calls;
+mod generators;
 mod modes;
 mod strs;
 mod tasks;
@@ -180,7 +181,7 @@ pub fn analyze(module: &Module, types: &Types) -> Analysis {
     match lower::lower_every(module, types) {
         Ok(mut program) => {
             values::dispatch(&mut program);
-            let summaries = infer(&program);
+            let summaries = infer_held(&program, &generators::held(module));
             let stores = body::stores(&program, &summaries);
             let calls = program.funcs.iter().enumerate();
             let calls: Vec<CallSite> = calls
@@ -188,7 +189,7 @@ pub fn analyze(module: &Module, types: &Types) -> Analysis {
                 .collect();
             Analysis {
                 funcs: by_name(&program, &summaries),
-                aliasing: alias::tempered(module, &program, &summaries),
+                aliasing: generators::yielding(module, alias::tempered(module, &program, &summaries)),
                 names: program.funcs.iter().map(|f| f.name.clone()).collect(),
                 heaps: program
                     .funcs
@@ -271,6 +272,12 @@ fn needs_checks(module: &Module) -> Option<&'static str> {
 /// Every round only grows summaries, which form a finite lattice, so it
 /// ends.
 pub fn infer(program: &Program) -> Vec<Summary> {
+    infer_held(program, &BTreeMap::new())
+}
+
+/// [`infer`], where each generator def in `held` keeps the parameters
+/// it marks, by source name: its frame holds them from the call (D301).
+fn infer_held(program: &Program, held: &BTreeMap<String, Vec<bool>>) -> Vec<Summary> {
     let mut summaries: Vec<Summary> = program
         .funcs
         .iter()
@@ -279,7 +286,10 @@ pub fn infer(program: &Program) -> Vec<Summary> {
     loop {
         let mut changed = false;
         for (i, func) in program.funcs.iter().enumerate() {
-            let next = body::summarize(program, func, &summaries);
+            let mut next = body::summarize(program, func, &summaries);
+            if let Some(used) = held.get(&func.name) {
+                generators::hold(program, func, used, &mut next);
+            }
             if next != summaries[i] {
                 summaries[i] = next;
                 changed = true;

@@ -1,0 +1,23 @@
+# deviation: changing a list a live generator holds is the D4 aliasing error in tempered code (D297)
+# expect-exit: 1
+# expect-error: changes `xs` while `g` may be the same list and is used later
+
+from collections.abc import Iterator
+
+
+temper def keep(owned xs: list[int]) -> Iterator[int]:
+    for x in xs:
+        yield x
+
+
+temper def caller() -> int:
+    xs = [1, 2, 3]
+    g = keep(xs)
+    xs.append(4)
+    total = 0
+    for v in g:
+        total += v
+    return total
+
+
+print(caller())

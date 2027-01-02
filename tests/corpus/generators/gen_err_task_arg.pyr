@@ -1,0 +1,27 @@
+# deviation: a generator is no task's argument, result or capture (D299)
+# expect-exit: 1
+# expect-error: a generator's `Iterator` cannot be a task's argument, result or capture
+
+import concurrent.futures
+from collections.abc import Iterator
+
+
+def nums() -> Iterator[int]:
+    yield 1
+    yield 2
+
+
+def total(it: Iterator[int]) -> int:
+    t = 0
+    for x in it:
+        t += x
+    return t
+
+
+def main() -> int:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        f = ex.submit(total, nums())
+        return f.result()
+
+
+print(main())

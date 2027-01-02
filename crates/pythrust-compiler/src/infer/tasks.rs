@@ -164,6 +164,7 @@ pub(super) fn check(module: &Module, defs: &[&FuncDef], types: &Types) -> Result
             return Err(error(w.span, msg.to_string()));
         }
     }
+    generators_and_tasks(module, defs, types)?;
     let names: BTreeSet<&str> = defs.iter().map(|f| f.name.name.as_str()).collect();
     let capturing = has_capturing_closure(module, defs);
     values_in_tasks(defs, &names, types, capturing)?;
@@ -801,5 +802,51 @@ def keep(fut):\n    pass\n";
             got.contains("an executor at module level is not supported"),
             "{got}"
         );
+    }
+}
+
+/// D299: a generator is no task's argument, result or capture, and no
+/// generator body opens an executor or pauses (a wait across a suspended
+/// frame); consuming a generator inside a task is fine.
+fn generators_and_tasks(module: &Module, defs: &[&FuncDef], types: &Types) -> Result<()> {
+    for f in defs.iter().filter(|f| f.is_generator()) {
+        if let Some(w) = scope::withs(&f.body).first() {
+            let msg = "an executor inside a generator is not supported yet: \
+                       a wait cannot cross a suspended frame";
+            return Err(error(w.span, msg.to_string()));
+        }
+        let pause = module.pauses.iter().find(|p| scope::within(p.keyword, f.span));
+        if let Some(p) = pause {
+            let msg = "`pause` inside a generator is not supported yet: \
+                       a wait cannot cross a suspended frame";
+            return Err(error(p.keyword, msg.to_string()));
+        }
+    }
+    let calls = defs.iter().flat_map(|f| scope::exprs(&f.body));
+    for e in calls {
+        let Some((name, _, _)) = scope::task_call(e) else {
+            continue;
+        };
+        let Some(sig) = types.func(name) else {
+            continue;
+        };
+        let types = sig.params.iter().map(|p| &p.ty).chain([&sig.ret]);
+        if types.into_iter().any(has_iterator) {
+            let msg = "a generator's `Iterator` cannot be a task's argument, result or \
+                       capture; make and consume it inside the task";
+            return Err(error(e.span, msg.to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `t` is, or holds, a generator's `Iterator`.
+fn has_iterator(t: &Type) -> bool {
+    match t {
+        Type::Iterator(_) => true,
+        Type::List(t) | Type::Set(t) | Type::Optional(t) | Type::Future(t) => has_iterator(t),
+        Type::Dict(k, v) => has_iterator(k) || has_iterator(v),
+        Type::Tuple(ts) => ts.iter().any(has_iterator),
+        _ => false,
     }
 }
