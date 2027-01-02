@@ -967,6 +967,7 @@ const NATIVE_GAPS: &[(&str, &str)] = &[
     ("gen_task_inside", GENERATOR_GAP),
     ("gen_own_ok", GENERATOR_GAP),
     ("gen_truth_lazy", GENERATOR_GAP),
+    ("gen_truth_optional_ok", GENERATOR_GAP),
     ("gen_min_between_resumes", GENERATOR_GAP),
     ("gen_extend_keeps_items", GENERATOR_GAP),
     ("gen_stored_in_list", GENERATOR_GAP),

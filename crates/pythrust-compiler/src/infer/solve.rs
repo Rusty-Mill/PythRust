@@ -1286,6 +1286,7 @@ const NOT_SHOWN: &str = "an `Iterator` cannot be printed or formatted: its addre
 fn no_truth(s: &mut Subst, c: &Constraint, t: &Type) -> Result<Step> {
     match known(s, t) {
         Some(Type::Iterator(_)) => Err(error(c, NO_TRUTH.to_string())),
+        Some(Type::Optional(present)) => no_truth(s, c, &present),
         None => Ok(Step::Waiting),
         Some(_) => Ok(Step::Done(vec![])),
     }

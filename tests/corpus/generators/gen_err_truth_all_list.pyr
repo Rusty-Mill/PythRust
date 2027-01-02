@@ -1,0 +1,13 @@
+# deviation: `all` of a list of generators tests each for truth, refused (D297)
+# expect-exit: 1
+# expect-error: an `Iterator` has no truth value here
+
+from collections.abc import Iterator
+
+
+def inner() -> Iterator[int]:
+    print("body ran")
+    yield 0
+
+
+print(all([inner()]))

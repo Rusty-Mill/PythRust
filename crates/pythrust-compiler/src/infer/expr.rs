@@ -456,6 +456,7 @@ impl Checker {
     pub(super) fn no_truth_of_iterator(&mut self, t: &Type, span: Span) -> Result<()> {
         match self.subst.resolve(t) {
             Type::Iterator(_) => Err(error(span, NO_TRUTH.to_string())),
+            Type::Optional(present) => self.no_truth_of_iterator(&present, span),
             Type::Var(_) => {
                 self.need(Need::NoTruth(t.clone()), span);
                 Ok(())

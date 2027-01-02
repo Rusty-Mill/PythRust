@@ -128,7 +128,15 @@ impl Checker {
             "any" | "all" => {
                 let (iterable, _) = self.one(name, args, span)?;
                 let elem = self.subst.fresh();
-                self.need(Need::Iter { iterable, elem }, span);
+                self.need(
+                    Need::Iter {
+                        iterable,
+                        elem: elem.clone(),
+                    },
+                    span,
+                );
+                // Each item is truth-tested (D297).
+                self.no_truth_of_iterator(&elem, span)?;
                 Ok(Type::Bool)
             }
             "float" => self.number("float", Type::Float, args, span),
