@@ -3050,9 +3050,13 @@ mod generators {
     #[test]
     fn yields_share_one_type_and_the_annotation_must_be_an_iterator() {
         let two = format!("{IMPORT}def g():\n    yield 1\n    yield 2.5\n");
-        assert!(checked(&two).unwrap_err().contains("yielded value does not match"));
+        assert!(checked(&two)
+            .unwrap_err()
+            .contains("yielded value does not match"));
         let wrong = format!("{IMPORT}def g() -> list[int]:\n    yield 1\n");
-        assert!(checked(&wrong).unwrap_err().contains("returns `Iterator[T]`"));
+        assert!(checked(&wrong)
+            .unwrap_err()
+            .contains("returns `Iterator[T]`"));
         let fine = format!("{IMPORT}def g() -> Iterator[float]:\n    yield 1.5\n    yield 2.5\n");
         assert!(checked(&fine).is_ok());
     }
@@ -3082,7 +3086,10 @@ mod generators {
             ("x = 1 in g()", "`in` of an `Iterator`"),
             ("x = len(g())", "no len()"),
             ("if g():\n    pass", "no truth value"),
-            ("for i, x in enumerate(g()):\n    pass", "`enumerate` and `zip`"),
+            (
+                "for i, x in enumerate(g()):\n    pass",
+                "`enumerate` and `zip`",
+            ),
         ] {
             let message = checked(&format!("{base}{use_it}\n")).unwrap_err();
             assert!(message.contains(want), "{use_it:?} gave {message:?}");

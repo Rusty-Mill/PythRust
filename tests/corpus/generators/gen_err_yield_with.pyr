@@ -1,4 +1,3 @@
-# deviation: a yield under with is refused (D298)
 # expect-exit: 1
 # expect-error: `yield` inside `with` is not supported yet
 

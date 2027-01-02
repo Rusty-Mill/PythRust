@@ -26,7 +26,10 @@ const RETURN_VALUE: &str = "a generator's `return value` is not supported yet; \
 
 /// An error at the first `yield` of `blocks`, if there is one.
 pub(super) fn refuse_yield(blocks: &[&[Stmt]], message: &str) -> Result<()> {
-    match blocks.iter().find_map(|b| ast::yields(b).into_iter().next()) {
+    match blocks
+        .iter()
+        .find_map(|b| ast::yields(b).into_iter().next())
+    {
         Some(span) => Err(error(span, message)),
         None => Ok(()),
     }
@@ -84,7 +87,10 @@ mod tests {
     #[test]
     fn a_def_with_yield_is_a_generator_and_one_without_is_not() {
         assert!(def("def g():\n    yield 1\n").is_generator());
-        assert!(def("def g(xs):\n    for x in xs:\n        if x:\n            yield x\n").is_generator());
+        assert!(
+            def("def g(xs):\n    for x in xs:\n        if x:\n            yield x\n")
+                .is_generator()
+        );
         assert!(def("def g(xs):\n    yield from xs\n").is_generator());
         assert!(!def("def f():\n    return 1\n").is_generator());
     }
@@ -104,13 +110,25 @@ mod tests {
             ("def g():\n    yield\n", "bare `yield`"),
             ("def g():\n    yield 1\n    return 2\n", "`return value`"),
             ("yield 1\n", "outside function"),
-            ("def f():\n    def g():\n        yield 1\n    return 0\n", "nested `def`"),
-            ("def g():\n    try:\n        yield 1\n    finally:\n        pass\n", "`finally`"),
-            ("def g(p):\n    with open(p) as f:\n        yield f.read()\n", "inside `with`"),
+            (
+                "def f():\n    def g():\n        yield 1\n    return 0\n",
+                "nested `def`",
+            ),
+            (
+                "def g():\n    try:\n        yield 1\n    finally:\n        pass\n",
+                "`finally`",
+            ),
+            (
+                "def g(p):\n    with open(p) as f:\n        yield f.read()\n",
+                "inside `with`",
+            ),
         ];
         for (src, want) in cases {
             let message = refused(src);
-            assert!(message.contains(want), "{src:?} gave {message:?}, wanted {want:?}");
+            assert!(
+                message.contains(want),
+                "{src:?} gave {message:?}, wanted {want:?}"
+            );
         }
     }
 

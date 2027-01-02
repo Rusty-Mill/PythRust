@@ -189,7 +189,10 @@ pub fn analyze(module: &Module, types: &Types) -> Analysis {
                 .collect();
             Analysis {
                 funcs: by_name(&program, &summaries),
-                aliasing: generators::yielding(module, alias::tempered(module, &program, &summaries)),
+                aliasing: generators::yielding(
+                    module,
+                    alias::tempered(module, &program, &summaries),
+                ),
                 names: program.funcs.iter().map(|f| f.name.clone()).collect(),
                 heaps: program
                     .funcs

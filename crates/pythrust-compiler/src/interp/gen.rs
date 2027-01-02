@@ -84,7 +84,11 @@ enum Move<'m> {
 impl<'m> Interp<'m, '_> {
     /// The call of generator def `func`: binds its arguments now, as any
     /// call does, and runs nothing (D297, D301).
-    pub(super) fn start(&mut self, func: Rc<Func<'m>>, vars: std::collections::HashMap<&'m str, Value<'m>>) -> Value<'m> {
+    pub(super) fn start(
+        &mut self,
+        func: Rc<Func<'m>>,
+        vars: std::collections::HashMap<&'m str, Value<'m>>,
+    ) -> Value<'m> {
         let body = &func.def.body;
         let frame = Frame {
             func: Rc::clone(&func),

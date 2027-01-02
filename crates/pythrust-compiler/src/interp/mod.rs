@@ -349,7 +349,11 @@ impl<'m> Interp<'m, '_> {
                 return Ok(Flow::Return(v, stmt.span));
             }
             StmtKind::Yield(_) | StmtKind::YieldFrom(_) => {
-                return Err(rt_err(stmt.span, "internal: a `yield` outside its generator".to_string()).into())
+                return Err(rt_err(
+                    stmt.span,
+                    "internal: a `yield` outside its generator".to_string(),
+                )
+                .into())
             }
             StmtKind::Break => return Ok(Flow::Break(stmt.span)),
             StmtKind::Continue => return Ok(Flow::Continue(stmt.span)),

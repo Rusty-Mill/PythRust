@@ -400,10 +400,7 @@ impl<'a> Parser<'a> {
                 "Callable" => self.callable = Some(bound),
                 "Iterator" => self.iterator = Some(bound),
                 "Generator" | "Iterable" => {
-                    let msg = format!(
-                        "`{}` is not supported yet; write `Iterator[T]`",
-                        name.name
-                    );
+                    let msg = format!("`{}` is not supported yet; write `Iterator[T]`", name.name);
                     return Err(error(name.span, msg));
                 }
                 other => {

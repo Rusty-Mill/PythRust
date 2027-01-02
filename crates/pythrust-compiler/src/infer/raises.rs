@@ -1014,6 +1014,17 @@ fn is_zero(e: &Expr) -> bool {
     matches!(e.kind, ExprKind::Int(0))
 }
 
+/// Whether `t` still has an inference variable: a generic element type.
+fn has_var(t: &Type) -> bool {
+    match t {
+        Type::Var(_) => true,
+        Type::List(t) | Type::Set(t) | Type::Optional(t) | Type::Iterator(t) => has_var(t),
+        Type::Dict(k, v) => has_var(k) || has_var(v),
+        Type::Tuple(ts) => ts.iter().any(has_var),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{infer, lexer, parser};
@@ -1990,16 +2001,5 @@ def opens(p: str) -> bytes:\n    return open(p, \"rb\").read()\n";
              with concurrent.futures.ThreadPoolExecutor() as ex:\n        return sorted(ex.map(bad, xs))\n"
         );
         assert_eq!(raises(&direct, "g"), "ValueError");
-    }
-}
-
-/// Whether `t` still has an inference variable: a generic element type.
-fn has_var(t: &Type) -> bool {
-    match t {
-        Type::Var(_) => true,
-        Type::List(t) | Type::Set(t) | Type::Optional(t) | Type::Iterator(t) => has_var(t),
-        Type::Dict(k, v) => has_var(k) || has_var(v),
-        Type::Tuple(ts) => ts.iter().any(has_var),
-        _ => false,
     }
 }

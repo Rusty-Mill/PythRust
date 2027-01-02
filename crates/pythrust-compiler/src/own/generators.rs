@@ -11,8 +11,8 @@
 use std::collections::BTreeMap;
 
 use super::{holds_list, source, strs, Mode, Summary};
-use crate::diag::Diagnostic;
 use crate::ast::{ExprKind, FuncDef, Module, StmtKind};
+use crate::diag::Diagnostic;
 use crate::infer::scope;
 use crate::ir::{Func, Program};
 

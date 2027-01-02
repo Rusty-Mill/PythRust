@@ -316,7 +316,12 @@ impl Checker {
             return Err(error(span, "`yield` outside a generator def".to_string()));
         };
         let found = self.checked(value, &elem)?;
-        self.expect(span, &elem, &found, "yielded value does not match the generator")
+        self.expect(
+            span,
+            &elem,
+            &found,
+            "yielded value does not match the generator",
+        )
     }
 
     /// `yield from it`: `for x in it: yield x` (D298).
@@ -331,7 +336,12 @@ impl Checker {
             elem: item.clone(),
         };
         self.need(need, value.span);
-        self.expect(span, &elem, &item, "yielded value does not match the generator")
+        self.expect(
+            span,
+            &elem,
+            &item,
+            "yielded value does not match the generator",
+        )
     }
 
     fn ret(&mut self, value: Option<&Expr>, span: Span) -> Result<()> {

@@ -1755,10 +1755,7 @@ fn a_generator_call_runs_no_body_and_steps_lazily() {
         "def g(n):\n    print('start')\n    for i in range(n):\n        print('make', i)\n        \
          yield i\n    print('end')\nit = g(2)\nprint('called')\nfor x in it:\n    print('got', x)\n",
     );
-    assert_eq!(
-        out,
-        "called\nstart\nmake 0\ngot 0\nmake 1\ngot 1\nend\n"
-    );
+    assert_eq!(out, "called\nstart\nmake 0\ngot 0\nmake 1\ngot 1\nend\n");
 }
 
 #[test]

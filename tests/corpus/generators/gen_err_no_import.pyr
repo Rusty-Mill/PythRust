@@ -1,4 +1,3 @@
-# deviation: Iterator needs its import (D297)
 # expect-exit: 1
 # expect-error: unknown type `Iterator`
 
