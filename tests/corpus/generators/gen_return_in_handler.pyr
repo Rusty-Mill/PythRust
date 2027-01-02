@@ -1,0 +1,23 @@
+# expect-exit: 1
+
+from collections.abc import Callable, Iterator
+
+
+def g() -> Iterator[Callable[[], str]]:
+    try:
+        raise KeyError("k")
+    except KeyError as e:
+
+        def show() -> str:
+            return str(e)
+
+        yield show
+        return
+
+
+shows: list[Callable[[], str]] = []
+for f in g():
+    shows.append(f)
+print("before")
+print(shows[0]())
+print("not reached")

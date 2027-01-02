@@ -1859,3 +1859,28 @@ fn a_very_long_chain_of_unstarted_generators_is_freed_without_deep_recursion() {
     assert_eq!(result, Ok(0));
     assert_eq!(out.as_deref(), Ok("[7]\n"));
 }
+
+#[test]
+fn a_return_inside_a_handler_unbinds_its_name_as_leaving_it_does() {
+    // A closure yielded from the handler reads `e` after the generator is
+    // exhausted: the name is unbound, as CPython has it (NameError).
+    let (out, err) = run_src(
+        "def g():\n    try:\n        raise KeyError('k')\n    except KeyError as e:\n        \
+         def show():\n            return str(e)\n        yield show\n        return\n\
+         it = g()\nshow = None\nfor f in it:\n    show = f\nprint(show())\n",
+    );
+    assert_eq!(out, "");
+    let err = err.expect("reading an unbound name fails");
+    assert!(err.contains("NameError"), "{err}");
+}
+
+#[test]
+fn a_float_sum_of_a_generator_is_compensated_and_a_later_raise_wins() {
+    let out = src_ok(
+        "def tenth():\n    for i in range(10):\n        yield 0.1\n\
+         def bad():\n    yield 0.5\n    yield 0.25\n    raise ValueError('x')\n\
+         print(sum(tenth()), sum(tenth(), 0.0))\n\
+         try:\n    print(sum(bad()))\nexcept ValueError:\n    print('raised')\n",
+    );
+    assert_eq!(out, "1.0 1.0\nraised\n");
+}

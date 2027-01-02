@@ -337,7 +337,12 @@ impl<'m> Interp<'m, '_> {
     fn jump(&mut self, stack: &mut Vec<Cont<'m>>, flow: Flow<'m>) -> Exec<'m, Move<'m>> {
         let (span, ends, word) = match flow {
             Flow::Return(..) => {
-                stack.clear();
+                // Leaving a handler unbinds its `as` name, `return` too.
+                while let Some(top) = stack.pop() {
+                    if let Cont::Handler(binding) = top {
+                        self.unbind(binding);
+                    }
+                }
                 return Ok(Move::Finished);
             }
             Flow::Break(span) => (span, true, "'break' outside loop"),
@@ -519,16 +524,28 @@ impl<'m> Interp<'m, '_> {
         Ok(Value::Int(total))
     }
 
+    /// The rest of a float `sum`: each resumed item goes straight into
+    /// the compensated accumulator, so no item is kept. An exception the
+    /// body raises wins over the partial total.
     fn float_rest(
         &mut self,
         g: &Rc<Generator<'m>>,
         start: f64,
-        mut items: Vec<Value<'m>>,
+        first: Vec<Value<'m>>,
     ) -> Exec<'m, Value<'m>> {
-        while let Some(v) = self.resume(g)? {
-            items.push(v);
+        let mut failed = None;
+        let rest = std::iter::from_fn(|| match self.resume(g) {
+            Ok(item) => item,
+            Err(e) => {
+                failed = Some(e);
+                None
+            }
+        });
+        let total = float_sum(start, first.into_iter().chain(rest));
+        match failed {
+            Some(e) => Err(e),
+            None => Ok(Value::Float(total)),
         }
-        Ok(Value::Float(float_sum(start, items.into_iter())))
     }
 
     /// `any` (`any` true) or `all` of a generator: takes items until one
