@@ -668,7 +668,14 @@ impl<'a> Cx<'_, 'a> {
     fn generator_steps(&self, e: &Expr, elem: &Type, out: &mut Raises) {
         let direct = match &e.kind {
             ExprKind::Call { func, .. } => match &func.kind {
-                ExprKind::Name(n) => self.a.defs.get(n.as_str()).map(|d| d.name.name.as_str()),
+                // Only a generator def's call names its body; a factory that
+                // returns one may return any of that element type.
+                ExprKind::Name(n) => self
+                    .a
+                    .defs
+                    .get(n.as_str())
+                    .filter(|d| d.is_generator())
+                    .map(|d| d.name.name.as_str()),
                 _ => None,
             },
             _ => None,

@@ -1,0 +1,18 @@
+from collections.abc import Iterator
+
+
+def noisy() -> Iterator[int]:
+    print("body ran")
+    yield 1
+    yield 2
+
+
+def keep(x):
+    return x
+
+
+g = keep(noisy())
+print("before")
+print(1 if [1] else 2)
+print(bool(list(g)))
+print(bool(list(g)))

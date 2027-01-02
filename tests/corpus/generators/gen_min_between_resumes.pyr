@@ -1,0 +1,13 @@
+from collections.abc import Iterator
+
+
+def rows(xs: list[int]) -> Iterator[list[int]]:
+    yield xs
+    yield [2]
+    xs[0] = 10
+
+
+xs = [1]
+print(min(rows(xs)))
+ys = [1]
+print(max(rows(ys)))

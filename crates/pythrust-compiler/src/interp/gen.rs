@@ -8,8 +8,11 @@ use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
 
+use super::builtins::{extreme_of, float_sum, Builtin};
+use super::methods::{Method, Name};
+use super::ops::overflow;
 use super::value::{Iter, Value};
-use super::{rt_err, stdlib, tasks, zip, Exec, Flow, Frame, Func, Interp, MAX_DEPTH};
+use super::{rt_err, stdlib, tasks, writable, zip, Exec, Flow, Frame, Func, Interp, MAX_DEPTH};
 use crate::ast::{Block, Expr, Handler, Ident, Stmt, StmtKind, Target};
 use crate::span::Span;
 
@@ -406,6 +409,84 @@ impl<'m> Interp<'m, '_> {
 }
 
 impl<'m> Interp<'m, '_> {
+    /// `callee` of a generator argument that reads it between resumes, not
+    /// after draining it: `any`, `all`, `sum`, `min`, `max` and
+    /// `list.extend` (D297). `None` when `callee` is no such consumer, so
+    /// the generator is passed on as the value it is (`xs.append(g)`).
+    /// `values` are the call's evaluated arguments, in source order.
+    pub(super) fn consume_gen(
+        &mut self,
+        callee: &Value<'m>,
+        args: &[crate::ast::Arg],
+        values: &[Value<'m>],
+        span: Span,
+    ) -> Exec<'m, Option<Value<'m>>> {
+        let Some((Value::Gen(g), rest)) = values.split_first() else {
+            return Ok(None);
+        };
+        if args.first().is_some_and(|a| a.name.is_some()) {
+            return Ok(None);
+        }
+        Ok(Some(match (callee, rest) {
+            (Value::Builtin(b @ (Builtin::Any | Builtin::All)), []) => {
+                self.decide_gen(g, *b == Builtin::Any)?
+            }
+            (Value::Builtin(Builtin::Sum), [] | [_]) => self.sum_gen(g, rest.first(), span)?,
+            (Value::Builtin(b @ (Builtin::Min | Builtin::Max)), []) => {
+                extreme_of(*b, || self.resume(g), span)?
+            }
+            (Value::Method(m), []) => match m.as_ref() {
+                Method::List(Name::Extend, list) => {
+                    while let Some(v) = self.resume(g)? {
+                        writable(list, span)?.push(v);
+                    }
+                    Value::None
+                }
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        }))
+    }
+
+    /// `sum` of a generator: an int total checked at each item, as
+    /// `builtins::sum` does, so an overflow comes before the body's later
+    /// steps. From the first float on, the rest is read and summed as CPython's
+    /// compensated float sum (which cannot fail).
+    fn sum_gen(
+        &mut self,
+        g: &Rc<Generator<'m>>,
+        start: Option<&Value<'m>>,
+        span: Span,
+    ) -> Exec<'m, Value<'m>> {
+        let mut total = match start {
+            Some(Value::Float(f)) => return self.float_rest(g, *f, Vec::new()),
+            Some(v) => v.int().unwrap_or(0),
+            None => 0,
+        };
+        while let Some(x) = self.resume(g)? {
+            if let Value::Float(_) = x {
+                return self.float_rest(g, total as f64, vec![x]);
+            }
+            let n = x
+                .int()
+                .ok_or_else(|| rt_err(span, "TypeError: sum() of a non-number".to_string()))?;
+            total = total.checked_add(n).ok_or_else(|| overflow(span))?;
+        }
+        Ok(Value::Int(total))
+    }
+
+    fn float_rest(
+        &mut self,
+        g: &Rc<Generator<'m>>,
+        start: f64,
+        mut items: Vec<Value<'m>>,
+    ) -> Exec<'m, Value<'m>> {
+        while let Some(v) = self.resume(g)? {
+            items.push(v);
+        }
+        Ok(Value::Float(float_sum(start, items.into_iter())))
+    }
+
     /// `any` (`any` true) or `all` of a generator: takes items until one
     /// decides, as CPython's stop at it, so the rest of the body never runs.
     pub(super) fn decide_gen(&mut self, g: &Rc<Generator<'m>>, any: bool) -> Exec<'m, Value<'m>> {

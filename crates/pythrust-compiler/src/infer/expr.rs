@@ -10,7 +10,7 @@ use crate::diag::Result;
 use crate::span::Span;
 
 use super::scope;
-use super::solve::{Access, Binary, Need};
+use super::solve::{Access, Binary, Need, NO_TRUTH};
 use super::ty::{FuncType, Type};
 use super::{builtins, error, Checker, Func, TruthUse};
 
@@ -93,7 +93,8 @@ impl Checker {
             ExprKind::Logical { op, left, right } => self.logical(*op, left, right),
             ExprKind::Compare { left, rest } => self.compare(left, rest),
             ExprKind::IfExp { test, body, orelse } => {
-                self.expr(test)?;
+                let t = self.expr(test)?;
+                self.no_truth_of_iterator(&t, test.span)?;
                 let b = self.narrowed(&scope::not_none(test, true), &[], |c| c.expr(body))?;
                 let o = self.narrowed(&scope::not_none(test, false), &[], |c| c.expr(orelse))?;
                 let what = "both branches of a conditional must share one type";
@@ -216,7 +217,8 @@ impl Checker {
         let Some((test, more)) = ifs.split_first() else {
             return self.comp_clauses(g, rest);
         };
-        self.expr(test)?;
+        let t = self.expr(test)?;
+        self.no_truth_of_iterator(&t, test.span)?;
         let saved = (self.frame.truthy.clone(), self.frame.truth_uses.len());
         self.frame.truthy.extend(scope::truth_tested(test));
         let inside = scope::not_none(test, true);
@@ -449,12 +451,17 @@ impl Checker {
     }
 
     /// A truth test of a generator's `Iterator` is refused (D297).
+    /// A type still open is checked when it settles ([`Need::NoTruth`]),
+    /// so a generic pass-through cannot hide it.
     pub(super) fn no_truth_of_iterator(&mut self, t: &Type, span: Span) -> Result<()> {
-        if !matches!(self.subst.resolve(t), Type::Iterator(_)) {
-            return Ok(());
+        match self.subst.resolve(t) {
+            Type::Iterator(_) => Err(error(span, NO_TRUTH.to_string())),
+            Type::Var(_) => {
+                self.need(Need::NoTruth(t.clone()), span);
+                Ok(())
+            }
+            _ => Ok(()),
         }
-        let msg = "an `Iterator` has no truth value here; test what it yields instead";
-        Err(error(span, msg.to_string()))
     }
 
     /// `and`/`or` return an operand, so both sides share one type. The
@@ -462,6 +469,7 @@ impl Checker {
     /// so it sees what that proves (`x is None or k > x`).
     fn logical(&mut self, op: LogicalOp, left: &Expr, right: &Expr) -> Result<Type> {
         let l = self.expr(left)?;
+        self.no_truth_of_iterator(&l, left.span)?;
         let (word, holds) = match op {
             LogicalOp::And => ("and", true),
             LogicalOp::Or => ("or", false),

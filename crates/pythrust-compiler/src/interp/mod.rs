@@ -1133,16 +1133,20 @@ impl<'m> Interp<'m, '_> {
         // `any` and `all` take `map`'s results until one decides.
         let decides = matches!(callee, Value::Builtin(Builtin::Any | Builtin::All));
         let reads = matches!(callee, Value::Builtin(b) if crate::infer::reads_results(b.name()));
-        if let (Value::Builtin(b @ (Builtin::Any | Builtin::All)), [Value::Gen(g)]) =
-            (&callee, values.as_slice())
-        {
-            return self.decide_gen(g, *b == Builtin::Any);
+        if let Some(out) = self.consume_gen(&callee, args, &values, span)? {
+            let sum = matches!(callee, Value::Builtin(Builtin::Sum));
+            return Ok(if sum { self.float_sum(out, span) } else { out });
         }
-        let builtin = matches!(callee, Value::Builtin(_) | Value::Method(_));
+        // Only these take what a generator yields, drained first; any
+        // other callee (`xs.append(g)`) keeps the generator itself.
+        let drains = matches!(
+            callee,
+            Value::Builtin(Builtin::List | Builtin::Set | Builtin::Sorted | Builtin::SortedBy)
+        );
         for (arg, v) in args.iter().zip(values) {
             let v = match v {
                 // `list`, `sorted`, `sum` and the rest take what it yields.
-                Value::Gen(g) if builtin => self.drain_gen(&g)?,
+                Value::Gen(g) if drains => self.drain_gen(&g)?,
                 // `list`, `sorted`, `set`, `sum`, `min` or `max` of `map`'s results.
                 Value::Results(r) if !decides => tasks::drain(&r)?,
                 // A text file's lines (D91).

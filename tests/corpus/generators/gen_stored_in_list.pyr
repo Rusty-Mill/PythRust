@@ -1,0 +1,20 @@
+from collections.abc import Iterator
+
+
+def noisy() -> Iterator[int]:
+    print("body ran")
+    yield 1
+    yield 2
+
+
+its: list[Iterator[int]] = []
+its.append(noisy())
+its.insert(0, noisy())
+d: dict[int, Iterator[int]] = {}
+d.setdefault(1, noisy())
+print("stored", len(its), len(d))
+for x in its[1]:
+    print(x)
+for x in d[1]:
+    print(x)
+print(len(list(its[0])))

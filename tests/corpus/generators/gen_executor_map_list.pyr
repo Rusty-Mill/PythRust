@@ -1,0 +1,19 @@
+import concurrent.futures
+from collections.abc import Iterator
+
+
+def square(x: int) -> int:
+    return x * x
+
+
+def nums() -> Iterator[int]:
+    yield 1
+    yield 2
+
+
+def main() -> int:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        return sum(ex.map(square, list(nums())))
+
+
+print(main())

@@ -116,6 +116,9 @@ impl Checker {
         };
         let iterable = self.expr(&xs.value)?;
         let elem = self.subst.fresh();
+        let not_gen =
+            Need::NotIterator(iterable.clone(), "an executor's `map` of an `Iterator` is");
+        self.need(not_gen, xs.value.span);
         let need = Need::Iter {
             iterable,
             elem: elem.clone(),
@@ -536,8 +539,11 @@ fn generators_and_tasks(module: &Module, defs: &[&FuncDef], types: &Types) -> Re
         let Some(sig) = types.func(name) else {
             continue;
         };
-        let types = sig.params.iter().map(|p| &p.ty).chain([&sig.ret]);
-        if types.into_iter().any(has_iterator) {
+        let tys = sig.params.iter().map(|p| &p.ty).chain([&sig.ret]);
+        if tys
+            .into_iter()
+            .any(|t| has_iterator(t, types, &mut Vec::new()))
+        {
             let msg = "a generator's `Iterator` cannot be a task's argument, result or \
                        capture; make and consume it inside the task";
             return Err(error(e.span, msg.to_string()));
@@ -546,13 +552,22 @@ fn generators_and_tasks(module: &Module, defs: &[&FuncDef], types: &Types) -> Re
     Ok(())
 }
 
-/// Whether `t` is, or holds, a generator's `Iterator`.
-fn has_iterator(t: &Type) -> bool {
+/// Whether `t` is, or holds, a generator's `Iterator`, through a record's
+/// fields too; `seen` holds the records being walked, so one that names
+/// itself ends the walk.
+fn has_iterator<'t>(t: &'t Type, types: &'t Types, seen: &mut Vec<&'t str>) -> bool {
     match t {
         Type::Iterator(_) => true,
-        Type::List(t) | Type::Set(t) | Type::Optional(t) | Type::Future(t) => has_iterator(t),
-        Type::Dict(k, v) => has_iterator(k) || has_iterator(v),
-        Type::Tuple(ts) => ts.iter().any(has_iterator),
+        Type::List(t) | Type::Set(t) | Type::Optional(t) | Type::Future(t) => {
+            has_iterator(t, types, seen)
+        }
+        Type::Dict(k, v) => has_iterator(k, types, seen) || has_iterator(v, types, seen),
+        Type::Tuple(ts) => ts.iter().any(|t| has_iterator(t, types, seen)),
+        Type::Record(name) if !seen.contains(&name.as_str()) => {
+            seen.push(name);
+            let fields = types.record(name).unwrap_or_default();
+            fields.iter().any(|(_, t)| has_iterator(t, types, seen))
+        }
         _ => false,
     }
 }

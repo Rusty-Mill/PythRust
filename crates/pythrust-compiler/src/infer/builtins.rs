@@ -96,6 +96,8 @@ impl Checker {
                 for (t, at) in self.positional(name, args, 0, 1, span)? {
                     if name == "str" {
                         self.printed(t, at);
+                    } else {
+                        self.no_truth_of_iterator(&t, at)?;
                     }
                 }
                 Ok(if name == "str" { Type::Str } else { Type::Bool })
@@ -804,7 +806,13 @@ impl Checker {
             }
         }
         let elem = self.subst.fresh();
-        self.need(Need::NotIterator(iterable.clone()), span);
+        self.need(
+            Need::NotIterator(
+                iterable.clone(),
+                "`enumerate` and `zip` of an `Iterator` are",
+            ),
+            span,
+        );
         let need = Need::Iter {
             iterable,
             elem: elem.clone(),
@@ -827,7 +835,13 @@ impl Checker {
         let mut items = Vec::new();
         for (iterable, _) in self.positional("zip", args, 0, usize::MAX, span)? {
             let elem = self.subst.fresh();
-            self.need(Need::NotIterator(iterable.clone()), span);
+            self.need(
+                Need::NotIterator(
+                    iterable.clone(),
+                    "`enumerate` and `zip` of an `Iterator` are",
+                ),
+                span,
+            );
             let need = Need::Iter {
                 iterable,
                 elem: elem.clone(),

@@ -3078,6 +3078,63 @@ mod generators {
     }
 
     #[test]
+    fn every_truth_use_of_an_iterator_is_refused_even_when_deferred() {
+        let base = format!("{IMPORT}def g() -> Iterator[int]:\n    yield 1\n");
+        let generic = "def keep(x):\n    return x\n";
+        for use_it in [
+            "b = bool(g())",
+            "b = not g()",
+            "b = g() and 1",
+            "b = 1 if g() else 2",
+            "while g():\n    pass",
+            "ys = [1 for _ in [1] if g()]",
+            "it = g()\nb = bool(it)",
+            "b = bool(keep(g()))",
+            "if keep(g()):\n    pass",
+            "b = not keep(g())",
+            "b = 1 if keep(g()) else 2",
+        ] {
+            let message = checked(&format!("{base}{generic}{use_it}\n")).unwrap_err();
+            assert!(
+                message.contains("no truth value"),
+                "{use_it:?} gave {message:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_lazy_use_of_an_iterator_is_accepted_beside_the_truth_refusals() {
+        let base = format!("{IMPORT}def g() -> Iterator[int]:\n    yield 1\n");
+        let generic = "def keep(x):\n    return x\n";
+        for use_it in [
+            "b = bool(list(g()))",
+            "it = g()\nb = 1 if [x for x in it] else 2",
+            "it = keep(g())\nfor x in it:\n    print(x)",
+            "it = g() if True else g()\nfor x in it:\n    print(x)",
+            "if list(g()):\n    pass",
+            "b = bool(sum(g()))",
+        ] {
+            checked(&format!("{base}{generic}{use_it}\n"))
+                .unwrap_or_else(|e| panic!("{use_it:?} refused: {e}"));
+        }
+    }
+
+    #[test]
+    fn a_factory_call_consumed_counts_the_generators_it_may_return() {
+        let src = format!(
+            "{IMPORT}def g(n: int) -> Iterator[int]:\n    yield int('3')\n\
+             def make() -> Iterator[int]:\n    return g(1)\n\
+             def plain() -> Iterator[int]:\n    yield 1\n\
+             def eat() -> int:\n    t = 0\n    for x in make():\n        t += x\n    return t\n\
+             def eat_direct() -> int:\n    t = 0\n    for x in plain():\n        t += x\n    return t\n"
+        );
+        let types = checked(&src).expect("checks");
+        let raises = |name: &str| types.raises(name).map(|r| r.escapes().count());
+        assert_eq!(raises("eat"), Some(1));
+        assert_eq!(raises("eat_direct"), Some(0));
+    }
+
+    #[test]
     fn an_iterator_is_not_a_value_to_print_compare_test_or_search() {
         let base = format!("{IMPORT}def g() -> Iterator[int]:\n    yield 1\n");
         for (use_it, want) in [

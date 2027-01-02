@@ -1803,3 +1803,24 @@ fn any_and_all_stop_a_generator_at_the_item_that_decides() {
     );
     assert_eq!(out, "y 0\ny 1\ny 0\nTrue False\n");
 }
+
+#[test]
+fn sum_overflows_at_its_item_before_the_body_runs_on() {
+    let big = "9223372036854775807";
+    let (out, err) = exec_src(&format!(
+        "def g():\n    yield {big}\n    yield 1\n    print('later')\n    yield 2\nprint(sum(g()))\n"
+    ));
+    assert_eq!(out, "");
+    assert!(err.is_some_and(|e| e.message.contains("overflow")));
+}
+
+#[test]
+fn min_max_and_extend_work_between_resumes_and_append_keeps_the_generator() {
+    let out = src_ok(
+        "def g(xs):\n    yield xs\n    yield [2]\n    xs[0] = 10\nys = [1]\nprint(min(g(ys)))\n\
+         def bad():\n    yield 1\n    raise ValueError('x')\nzs = []\ntry:\n    zs.extend(bad())\n\
+         except ValueError:\n    print('caught', zs)\nits = []\nits.append(bad())\nprint(len(its))\n\
+         print(sum(g([1.5]), 1.0) if False else 0)\n",
+    );
+    assert_eq!(out, "[10]\ncaught [1]\n1\n0\n");
+}
