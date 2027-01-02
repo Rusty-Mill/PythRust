@@ -1,0 +1,10 @@
+# deviation: a generator is not truthy (D297)
+# expect-exit: 1
+# expect-error: an `Iterator` has no truth value here
+
+def g():
+    yield 1
+
+
+if g():
+    print("always")

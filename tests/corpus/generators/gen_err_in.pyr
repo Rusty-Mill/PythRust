@@ -1,0 +1,9 @@
+# deviation: in of an Iterator is refused (D297)
+# expect-exit: 1
+# expect-error: `in` of an `Iterator` is not supported yet
+
+def g():
+    yield 1
+
+
+print(1 in g())

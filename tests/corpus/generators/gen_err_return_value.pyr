@@ -1,0 +1,13 @@
+# deviation: a generator's return value is refused (D298)
+# expect-exit: 1
+# expect-error: a generator's `return value` is not supported yet
+
+from collections.abc import Iterator
+
+
+def g() -> Iterator[int]:
+    yield 1
+    return 5
+
+
+print(list(g()))

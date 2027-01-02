@@ -413,6 +413,7 @@ impl Checker {
     fn unary(&mut self, op: UnaryOp, operand: &Expr, span: Span) -> Result<Type> {
         let t = self.expr(operand)?;
         if op == UnaryOp::Not {
+            self.no_truth_of_iterator(&t, operand.span)?;
             return Ok(Type::Bool);
         }
         let out = self.subst.fresh();
@@ -445,6 +446,15 @@ impl Checker {
             name: name.clone(),
             narrowed: narrow(*present),
         });
+    }
+
+    /// A truth test of a generator's `Iterator` is refused (D297).
+    pub(super) fn no_truth_of_iterator(&mut self, t: &Type, span: Span) -> Result<()> {
+        if !matches!(self.subst.resolve(t), Type::Iterator(_)) {
+            return Ok(());
+        }
+        let msg = "an `Iterator` has no truth value here; test what it yields instead";
+        Err(error(span, msg.to_string()))
     }
 
     /// `and`/`or` return an operand, so both sides share one type. The
@@ -817,7 +827,7 @@ impl Checker {
                 Type::Dyn
             }
             "list" => return self.list_annotation(args, t.span),
-            "Iterator" => return iterator_annotation(args, t.span),
+            crate::ast::ITERATOR => return iterator_annotation(args, t.span),
             "dict" | "set" => return self.container_annotation(name, args, t.span),
             "tuple" if args.is_empty() => {
                 let msg = "`tuple` needs its element types, as in `tuple[int, str]`";

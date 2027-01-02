@@ -1,0 +1,20 @@
+from collections.abc import Iterator
+
+
+def count(start: int) -> Iterator[int]:
+    while True:
+        yield start
+        start += 1
+
+
+gens = [count(0), count(100)]
+for g in gens:
+    for x in g:
+        if x % 100 == 2:
+            break
+total = 0
+for g in gens:
+    for x in g:
+        total += x
+        break
+print(total)

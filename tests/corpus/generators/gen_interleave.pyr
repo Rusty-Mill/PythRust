@@ -1,0 +1,17 @@
+from collections.abc import Iterator
+
+
+def words(names: list[str]) -> Iterator[str]:
+    print("début")
+    for name in names:
+        print("avant", name)
+        yield name.upper()
+        print("après", name)
+    print("fin")
+
+
+g = words(["éclair", "naïve", "日本"])
+print("créé")
+for w in g:
+    print("reçu", w)
+print("terminé")

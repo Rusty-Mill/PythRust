@@ -1,0 +1,21 @@
+from collections.abc import Iterator
+
+
+def letters() -> Iterator[str]:
+    for c in "abcde":
+        yield c
+
+
+g = letters()
+for c in g:
+    print("first", c)
+    if c == "b":
+        break
+for c in g:
+    print("second", c)
+    if c == "d":
+        break
+print(list(g))
+for c in g:
+    print("never")
+print(list(g))

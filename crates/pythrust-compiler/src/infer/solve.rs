@@ -496,6 +496,9 @@ fn format_field(
     let Some(t) = known(s, value) else {
         return Ok(Step::Waiting);
     };
+    if matches!(t, Type::Iterator(_)) {
+        return Err(error(c, NOT_SHOWN.to_string()));
+    }
     let shown = Need::Printable {
         value: t.clone(),
         nested: conv == Some('r'),
@@ -543,6 +546,7 @@ fn printable(
         Ok(Step::Done(needs.collect()))
     };
     match t {
+        Type::Iterator(_) => Err(error(c, NOT_SHOWN.to_string())),
         Type::Func(..) => Err(error(
             c,
             "printing a function needs a name: its address is not stable".to_string(),
@@ -1263,6 +1267,10 @@ fn to_list(s: &mut Subst, c: &Constraint, arg: &Type, elem: &Type) -> Result<Ste
         }
     }
 }
+
+/// Why a generator's `Iterator` is never shown (D297).
+const NOT_SHOWN: &str = "an `Iterator` cannot be printed or formatted: its address is not stable; \
+                         print what it yields, as in `list(g)`";
 
 /// [`Need::NotIterator`].
 fn not_iterator(s: &mut Subst, c: &Constraint, t: &Type) -> Result<Step> {

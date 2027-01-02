@@ -1,0 +1,15 @@
+from collections.abc import Iterator
+
+
+def echo(xs: list[int]) -> Iterator[int]:
+    for x in xs:
+        yield x
+
+
+items = [1, 2]
+g = echo(items)
+for x in g:
+    print("saw", x)
+    if len(items) < 4:
+        items.append(x + 10)
+print(items)

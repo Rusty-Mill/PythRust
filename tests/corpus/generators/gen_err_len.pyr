@@ -1,0 +1,9 @@
+# deviation: a generator has no len (D297)
+# expect-exit: 1
+# expect-error: has no len()
+
+def g():
+    yield 1
+
+
+print(len(g()))

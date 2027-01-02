@@ -203,7 +203,10 @@ impl Checker {
     /// `not_none` names are narrowed in both, as is the name the test
     /// itself proves is not `None`.
     fn branch(&mut self, b: &Branch, not_none: &BTreeSet<String>) -> Result<()> {
-        self.narrowed(not_none, &[], |c| c.expr(&b.test).map(drop))?;
+        self.narrowed(not_none, &[], |c| {
+            let t = c.expr(&b.test)?;
+            c.no_truth_of_iterator(&t, b.test.span)
+        })?;
         let mut inside = not_none.clone();
         inside.extend(scope::not_none(&b.test, true));
         // Names the test checks only for truth, unless the body assigns

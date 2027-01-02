@@ -1,0 +1,20 @@
+from collections.abc import Iterator
+
+
+def naturals() -> Iterator[int]:
+    n = 0
+    while True:
+        print("produce", n)
+        yield n
+        n += 1
+
+
+def main() -> None:
+    for n in naturals():
+        print("consume", n)
+        if n == 2:
+            break
+    print("done")
+
+
+main()

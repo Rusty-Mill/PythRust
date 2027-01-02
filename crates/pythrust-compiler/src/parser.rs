@@ -1011,7 +1011,7 @@ impl<'a> Parser<'a> {
             return self.callable_type(tok.span);
         }
         let name = match self.iterator.as_deref() == Some(name.as_str()) {
-            true => "Iterator".to_string(),
+            true => crate::ast::ITERATOR.to_string(),
             false => self.imported_type(name, tok.span)?,
         };
         let mut args = Vec::new();

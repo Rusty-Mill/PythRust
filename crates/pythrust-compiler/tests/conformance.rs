@@ -947,7 +947,23 @@ const NATIVE: &[&str] = &[
 /// The corpus programs `run` accepts that `build` refuses, each a named
 /// backend gap, with why. `corpus_matches_native` fails when one builds,
 /// so a closed gap moves to `NATIVE`.
+/// Why every generator program is a named gap until step 7-3 (D300): `build`
+/// refuses `yield` and `Iterator[T]`.
+const GENERATOR_GAP: &str = "generators: `build` refuses `yield` and `Iterator[T]` until 7-3";
+
 const NATIVE_GAPS: &[(&str, &str)] = &[
+    ("gen_infinite_break", GENERATOR_GAP),
+    ("gen_interleave", GENERATOR_GAP),
+    ("gen_chain", GENERATOR_GAP),
+    ("gen_yield_from", GENERATOR_GAP),
+    ("gen_half_used", GENERATOR_GAP),
+    ("gen_raises_mid", GENERATOR_GAP),
+    ("gen_call_args", GENERATOR_GAP),
+    ("gen_reducers", GENERATOR_GAP),
+    ("gen_try_inside", GENERATOR_GAP),
+    ("gen_list_change", GENERATOR_GAP),
+    ("gen_return_end", GENERATOR_GAP),
+    ("gen_stored", GENERATOR_GAP),
     ("fstring_repr_record", "`!r` of this type in an f-string"),
     (
         "exception_list_cycle",

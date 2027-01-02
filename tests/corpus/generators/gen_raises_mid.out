@@ -1,0 +1,8 @@
+got 0
+got 10
+caught boom 2
+[]
+not reached
+[0, 10]
+sum failed boom 2
+bad invalid literal for int() with base 10: 'x'

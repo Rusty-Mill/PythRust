@@ -1,0 +1,9 @@
+# deviation: a generator def is annotated Iterator[T] (D297)
+# expect-exit: 1
+# expect-error: `g` has a `yield`, so it returns `Iterator[T]`
+
+def g() -> list[int]:
+    yield 1
+
+
+print(list(g()))

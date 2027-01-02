@@ -1,0 +1,18 @@
+from collections.abc import Iterator
+
+
+def inner(tag: str, n: int) -> Iterator[str]:
+    for i in range(n):
+        yield tag + str(i)
+
+
+def outer() -> Iterator[str]:
+    yield "début"
+    yield from inner("α", 2)
+    yield from ["x", "y"]
+    yield from inner("β", 1)
+    yield "fin"
+
+
+for s in outer():
+    print(s)

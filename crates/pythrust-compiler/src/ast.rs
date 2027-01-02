@@ -127,6 +127,10 @@ pub(crate) fn children(s: &Stmt) -> std::vec::IntoIter<&[Stmt]> {
     blocks.into_iter()
 }
 
+/// The name an imported `Iterator` annotation goes by in the tree (D297):
+/// the parser writes it only once `Iterator` is imported from `collections.abc`.
+pub const ITERATOR: &str = "collections.abc.Iterator";
+
 /// The suffix of a cached function's hidden body (D269): the apostrophe
 /// no source can spell, so no method or name is taken for one.
 const CACHE_BODY: &str = ".body'";

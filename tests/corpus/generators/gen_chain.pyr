@@ -1,0 +1,25 @@
+from collections.abc import Iterator
+
+
+def evens(limit: int) -> Iterator[int]:
+    for i in range(limit):
+        if i % 2 == 0:
+            yield i
+
+
+def squares(source: Iterator[int]) -> Iterator[int]:
+    for x in source:
+        print("square", x)
+        yield x * x
+
+
+def plus_one(source: Iterator[int]) -> Iterator[int]:
+    for x in source:
+        yield x + 1
+
+
+print(list(plus_one(squares(evens(7)))))
+for v in plus_one(squares(evens(5))):
+    print("got", v)
+    if v > 1:
+        break

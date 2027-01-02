@@ -1,0 +1,12 @@
+# deviation: a generator must be a top-level def for now
+# expect-exit: 1
+# expect-error: `yield` in a nested `def` is not supported yet
+
+def outer() -> list[int]:
+    def inner():
+        yield 1
+
+    return list(inner())
+
+
+print(outer())

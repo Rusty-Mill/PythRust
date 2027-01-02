@@ -1,0 +1,9 @@
+# deviation: Iterator needs its import (D297)
+# expect-exit: 1
+# expect-error: unknown type `Iterator`
+
+def g() -> Iterator[int]:
+    yield 1
+
+
+print(list(g()))
