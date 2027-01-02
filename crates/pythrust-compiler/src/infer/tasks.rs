@@ -535,18 +535,25 @@ fn generators_and_tasks(module: &Module, defs: &[&FuncDef], types: &Types) -> Re
     // A function value may carry a generator a closure captured, through
     // any helper, record or container, so once the program makes one that
     // does, no task argument or result may hold a function value (Q54).
+    // A capture of a still-generic type (an unannotated helper's
+    // parameter) counts when some call hands an `Iterator` to a generic def.
+    let generic_gets_iterator = roots.iter().any(|e| passes_iterator_to_generic(e, types));
     let carrying = roots
         .iter()
         .filter(|e| is_closure(e))
         .flat_map(|e| closure_captures(e))
         .any(|c| {
-            let ty = types.at(c.span);
-            ty.is_some_and(|t| holds(t, types, &mut Vec::new(), is_iterator))
+            let Some(t) = types.at(c.span) else {
+                return false;
+            };
+            holds(t, types, &mut Vec::new(), is_iterator)
+                || generic_gets_iterator && holds(t, types, &mut Vec::new(), is_var)
         });
     for e in roots.iter().copied() {
         let Some((name, _, args)) = scope::task_call(e) else {
             continue;
         };
+        task_reads_globals(name, defs, types, carrying)?;
         // What crosses: the signature's, and what this call's values are
         // (a generic task function's parameter or result is a variable).
         let sig = types.func(name);
@@ -578,6 +585,52 @@ fn generators_and_tasks(module: &Module, defs: &[&FuncDef], types: &Types) -> Re
     Ok(())
 }
 
+/// D299: what a task reads of the module's own variables is a capture. A
+/// task function, and every def it may reach (by name, `P(...)`'s
+/// `__init__`, or a method `x.m()` names), may not read a module variable
+/// that holds an `Iterator`, nor, once the program makes a closure that
+/// captures one, a function value (`carrying`).
+fn task_reads_globals(task: &str, defs: &[&FuncDef], types: &Types, carrying: bool) -> Result<()> {
+    let by_name: std::collections::HashMap<&str, &FuncDef> =
+        defs.iter().map(|f| (f.name.name.as_str(), *f)).collect();
+    let mut todo = vec![task.to_string()];
+    let mut seen = BTreeSet::new();
+    while let Some(name) = todo.pop() {
+        let Some(f) = by_name
+            .get(name.as_str())
+            .filter(|_| seen.insert(name.clone()))
+        else {
+            continue;
+        };
+        for (n, span) in scope::name_uses(f) {
+            if by_name.contains_key(n) {
+                todo.push(n.to_string());
+                continue;
+            }
+            todo.push(crate::ast::method_name(n, "__init__"));
+            let ty = types.at(span);
+            let leaks = ty.is_some_and(|t| {
+                holds(t, types, &mut Vec::new(), is_iterator)
+                    || carrying && holds(t, types, &mut Vec::new(), is_func)
+            });
+            if leaks {
+                let msg = format!(
+                    "a generator's `Iterator` cannot be a task's argument, result or \
+                     capture: `{n}`, read inside the task, holds one (or a function value \
+                     that may); make and consume it inside the task"
+                );
+                return Err(error(span, msg));
+            }
+        }
+        let called = scope::method_calls(f);
+        let methods = by_name
+            .keys()
+            .filter(|k| called.contains(crate::ast::unqualified(k)));
+        todo.extend(methods.map(|k| k.to_string()));
+    }
+    Ok(())
+}
+
 /// Every expression of the defs' bodies and of the module's own statements.
 fn module_exprs<'a>(module: &'a Module, defs: &[&'a FuncDef]) -> Vec<&'a Expr> {
     let top = module
@@ -587,6 +640,31 @@ fn module_exprs<'a>(module: &'a Module, defs: &[&'a FuncDef]) -> Vec<&'a Expr> {
     let tops = top.flat_map(|s| scope::exprs(std::slice::from_ref(s)));
     let bodies = defs.iter().flat_map(|f| scope::exprs(&f.body));
     bodies.chain(tops).collect()
+}
+
+fn is_var(t: &Type) -> bool {
+    matches!(t, Type::Var(_))
+}
+
+/// Whether `e` calls a def whose parameters are generic with an argument
+/// that holds an `Iterator`.
+fn passes_iterator_to_generic(e: &Expr, types: &Types) -> bool {
+    let ExprKind::Call { func, args } = &e.kind else {
+        return false;
+    };
+    let ExprKind::Name(name) = &func.kind else {
+        return false;
+    };
+    let generic = types.func(name).is_some_and(|s| {
+        s.params
+            .iter()
+            .any(|p| holds(&p.ty, types, &mut Vec::new(), is_var))
+    });
+    generic
+        && args.iter().any(|a| {
+            let ty = types.at(a.value.span);
+            ty.is_some_and(|t| holds(t, types, &mut Vec::new(), is_iterator))
+        })
 }
 
 fn is_iterator(t: &Type) -> bool {
@@ -623,9 +701,12 @@ fn holds<'t>(
         return true;
     }
     match t {
-        Type::List(t) | Type::Set(t) | Type::Optional(t) | Type::Future(t) => {
-            holds(t, types, seen, leaf)
-        }
+        Type::List(t)
+        | Type::Set(t)
+        | Type::Optional(t)
+        | Type::Future(t)
+        | Type::Results(t)
+        | Type::View(_, t) => holds(t, types, seen, leaf),
         Type::Dict(k, v) => holds(k, types, seen, leaf) || holds(v, types, seen, leaf),
         Type::Tuple(ts) => ts.iter().any(|t| holds(t, types, seen, leaf)),
         Type::Record(name) if !seen.contains(&name.as_str()) => {

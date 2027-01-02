@@ -1,0 +1,35 @@
+import concurrent.futures
+from collections.abc import Callable, Iterator
+
+
+def nums() -> Iterator[int]:
+    yield 1
+    yield 2
+
+
+def wrap(x):
+    def get() -> int:
+        return len([x])
+
+    return get
+
+
+def make() -> Callable[[], int]:
+    return wrap(7)
+
+
+scale = 3
+
+
+def scaled() -> int:
+    return scale * sum(nums())
+
+
+def main() -> int:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        f = ex.submit(make)
+        h = ex.submit(scaled)
+        return f.result()() + h.result()
+
+
+print(main())

@@ -509,7 +509,7 @@ pub(super) fn groups<'a>(
 
 /// The method names `f` calls, `m` of each `x.m(...)`, its defaults'
 /// included.
-fn method_calls(f: &FuncDef) -> BTreeSet<&str> {
+pub(super) fn method_calls(f: &FuncDef) -> BTreeSet<&str> {
     let defaults = f.params.iter().filter_map(|p| p.default.as_ref());
     let roots = exprs(&f.body).into_iter().chain(defaults.flat_map(tree));
     roots

@@ -1,0 +1,27 @@
+# deviation: a function value or module variable that may carry a generator is no task capture, argument or result (D299, Q54)
+# expect-exit: 1
+# expect-error: cannot be a task's argument, result or capture
+
+import concurrent.futures
+from collections.abc import Iterator
+
+
+def nums() -> Iterator[int]:
+    yield 1
+    yield 2
+
+
+g = nums()
+
+
+def t() -> int:
+    return sum(g)
+
+
+def main() -> int:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        f = ex.submit(t)
+        return f.result()
+
+
+print(main())
