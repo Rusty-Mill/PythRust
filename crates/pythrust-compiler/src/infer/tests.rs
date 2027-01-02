@@ -3183,6 +3183,57 @@ mod generators {
         assert!(message.contains("ValueError"), "{message}");
     }
 
+    /// A program whose task function `mk` returns `ret` built by `body`,
+    /// with a closure capturing a generator made in `cap`.
+    fn task_result(ret: &str, body: &str) -> Result<Types, String> {
+        checked(&format!(
+            "import concurrent.futures\nfrom collections.abc import Callable, Iterator\n\
+             def nums() -> Iterator[int]:\n    yield 1\n\
+             def cap() -> Callable[[], int]:\n    g = nums()\n    def t() -> int:\n        return sum(g)\n    return t\n\
+             def plain() -> Callable[[], int]:\n    def t() -> int:\n        return 1\n    return t\n\
+             def mk() -> {ret}:\n    return {body}\n\
+             def main() -> int:\n    with concurrent.futures.ThreadPoolExecutor() as ex:\n        \
+             f = ex.submit(mk)\n        r = f.result()\n    return 0\n"
+        ))
+    }
+
+    #[test]
+    fn a_function_value_in_any_shape_cannot_carry_a_generator_out_of_a_task() {
+        for (ret, body) in [
+            ("Callable[[], int]", "cap()"),
+            ("list[Callable[[], int]]", "[cap()]"),
+            ("tuple[int, Callable[[], int]]", "(1, cap())"),
+            ("dict[str, Callable[[], int]]", "{'a': cap()}"),
+            ("Callable[[], int] | None", "cap()"),
+        ] {
+            let message = task_result(ret, body).unwrap_err();
+            assert!(message.contains("may carry one"), "{ret}: {message}");
+        }
+    }
+
+    #[test]
+    fn a_generator_free_function_value_may_still_leave_a_task() {
+        // No closure of this program captures a generator.
+        let no_capture = "import concurrent.futures\nfrom collections.abc import Callable\n\
+             def plain() -> Callable[[], int]:\n    def t() -> int:\n        return 1\n    return t\n\
+             def mk() -> list[Callable[[], int]]:\n    return [plain()]\n\
+             def main() -> int:\n    with concurrent.futures.ThreadPoolExecutor() as ex:\n        \
+             f = ex.submit(mk)\n        r = f.result()\n    return 0\n";
+        checked(no_capture).expect("generator-free callables cross");
+    }
+
+    #[test]
+    fn a_generic_task_function_cannot_pass_a_generator_through() {
+        let src = format!(
+            "import concurrent.futures\n{IMPORT}def nums() -> Iterator[int]:\n    yield 1\n\
+             def ident(x):\n    return x\n\
+             def main() -> int:\n    with concurrent.futures.ThreadPoolExecutor() as ex:\n        \
+             f = ex.submit(ident, nums())\n        r = f.result()\n    return 0\n"
+        );
+        let message = checked(&src).unwrap_err();
+        assert!(message.contains("cannot be a task's argument"), "{message}");
+    }
+
     #[test]
     fn an_iterator_is_not_a_value_to_print_compare_test_or_search() {
         let base = format!("{IMPORT}def g() -> Iterator[int]:\n    yield 1\n");

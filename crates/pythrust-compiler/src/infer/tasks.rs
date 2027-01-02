@@ -531,41 +531,70 @@ fn generators_and_tasks(module: &Module, defs: &[&FuncDef], types: &Types) -> Re
             return Err(error(p.keyword, msg.to_string()));
         }
     }
-    let calls = defs.iter().flat_map(|f| scope::exprs(&f.body));
-    for e in calls {
-        let Some((name, _, _)) = scope::task_call(e) else {
+    let roots: Vec<&Expr> = module_exprs(module, defs);
+    // A function value may carry a generator a closure captured, through
+    // any helper, record or container, so once the program makes one that
+    // does, no task argument or result may hold a function value (Q54).
+    let carrying = roots
+        .iter()
+        .filter(|e| is_closure(e))
+        .flat_map(|e| closure_captures(e))
+        .any(|c| {
+            let ty = types.at(c.span);
+            ty.is_some_and(|t| holds(t, types, &mut Vec::new(), is_iterator))
+        });
+    for e in roots.iter().copied() {
+        let Some((name, _, args)) = scope::task_call(e) else {
             continue;
         };
-        let Some(sig) = types.func(name) else {
-            continue;
-        };
-        let tys = sig.params.iter().map(|p| &p.ty).chain([&sig.ret]);
+        // What crosses: the signature's, and what this call's values are
+        // (a generic task function's parameter or result is a variable).
+        let sig = types.func(name);
+        let sig_tys = sig
+            .iter()
+            .flat_map(|s| s.params.iter().map(|p| &p.ty).chain([&s.ret]));
+        let use_tys = args.iter().filter_map(|a| types.at(a.value.span));
+        let tys: Vec<&Type> = sig_tys.chain(use_tys).chain(types.at(e.span)).collect();
         if tys
-            .into_iter()
-            .any(|t| has_iterator(t, types, &mut Vec::new()))
+            .iter()
+            .any(|t| holds(t, types, &mut Vec::new(), is_iterator))
         {
             let msg = "a generator's `Iterator` cannot be a task's argument, result or \
                        capture; make and consume it inside the task";
             return Err(error(e.span, msg.to_string()));
         }
-        // A result that is a function value carries what it captured out.
-        let returns_value = has_func(&sig.ret);
-        let task = defs.iter().find(|f| f.name.name == name);
-        let captured = task.filter(|_| returns_value).and_then(|f| {
-            let closures = scope::exprs(&f.body).into_iter().filter(|c| is_closure(c));
-            closures.flat_map(closure_captures).find(|c| {
-                let ty = types.at(c.span);
-                ty.is_some_and(|t| has_iterator(t, types, &mut Vec::new()))
-            })
-        });
-        if let Some(c) = captured {
+        if carrying
+            && tys
+                .iter()
+                .any(|t| holds(t, types, &mut Vec::new(), is_func))
+        {
             let msg = "a generator's `Iterator` cannot be a task's argument, result or \
-                       capture: the result function value captures one; consume it inside \
-                       the task";
-            return Err(error(c.span, msg.to_string()));
+                       capture, and a function value here may carry one: this program makes \
+                       a closure that captures an `Iterator`, so no task argument or result \
+                       may hold a function value; consume the generator inside the task";
+            return Err(error(e.span, msg.to_string()));
         }
     }
     Ok(())
+}
+
+/// Every expression of the defs' bodies and of the module's own statements.
+fn module_exprs<'a>(module: &'a Module, defs: &[&'a FuncDef]) -> Vec<&'a Expr> {
+    let top = module
+        .body
+        .iter()
+        .filter(|s| !matches!(s.kind, StmtKind::FuncDef(_)));
+    let tops = top.flat_map(|s| scope::exprs(std::slice::from_ref(s)));
+    let bodies = defs.iter().flat_map(|f| scope::exprs(&f.body));
+    bodies.chain(tops).collect()
+}
+
+fn is_iterator(t: &Type) -> bool {
+    matches!(t, Type::Iterator(_))
+}
+
+fn is_func(t: &Type) -> bool {
+    matches!(t, Type::Func(..))
 }
 
 /// Whether `e` makes a closure value, `<closure>(def, captures...)` (D205).
@@ -581,32 +610,28 @@ fn closure_captures(e: &Expr) -> Vec<&Expr> {
     }
 }
 
-/// Whether `t` is, or holds, a function value.
-fn has_func(t: &Type) -> bool {
-    match t {
-        Type::Func(..) => true,
-        Type::List(t) | Type::Set(t) | Type::Optional(t) | Type::Future(t) => has_func(t),
-        Type::Dict(k, v) => has_func(k) || has_func(v),
-        Type::Tuple(ts) => ts.iter().any(has_func),
-        _ => false,
-    }
-}
-
-/// Whether `t` is, or holds, a generator's `Iterator`, through a record's
+/// Whether `t` is, or holds, a type `leaf` accepts, through a record's
 /// fields too; `seen` holds the records being walked, so one that names
 /// itself ends the walk.
-fn has_iterator<'t>(t: &'t Type, types: &'t Types, seen: &mut Vec<&'t str>) -> bool {
+fn holds<'t>(
+    t: &'t Type,
+    types: &'t Types,
+    seen: &mut Vec<&'t str>,
+    leaf: fn(&Type) -> bool,
+) -> bool {
+    if leaf(t) {
+        return true;
+    }
     match t {
-        Type::Iterator(_) => true,
         Type::List(t) | Type::Set(t) | Type::Optional(t) | Type::Future(t) => {
-            has_iterator(t, types, seen)
+            holds(t, types, seen, leaf)
         }
-        Type::Dict(k, v) => has_iterator(k, types, seen) || has_iterator(v, types, seen),
-        Type::Tuple(ts) => ts.iter().any(|t| has_iterator(t, types, seen)),
+        Type::Dict(k, v) => holds(k, types, seen, leaf) || holds(v, types, seen, leaf),
+        Type::Tuple(ts) => ts.iter().any(|t| holds(t, types, seen, leaf)),
         Type::Record(name) if !seen.contains(&name.as_str()) => {
             seen.push(name);
             let fields = types.record(name).unwrap_or_default();
-            fields.iter().any(|(_, t)| has_iterator(t, types, seen))
+            fields.iter().any(|(_, t)| holds(t, types, seen, leaf))
         }
         _ => false,
     }
