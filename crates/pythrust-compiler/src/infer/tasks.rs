@@ -511,6 +511,13 @@ impl<'a> Body<'a> {
     }
 }
 
+/// D299, as two checks over one predicate, [`holds`]: (1) every type that
+/// crosses a task boundary (signature, each call's argument and result
+/// types), and (2) the type of every module variable that code reachable
+/// from the task reads ([`task_reads_globals`]; reachability follows
+/// names, `P(...)`, methods, and reaches every def through a call of a
+/// function value). Captures ride on (1) and (2): a closure that captures
+/// an `Iterator` switches function values to "may carry one" (`carrying`).
 /// D299: a generator is no task's argument, result or capture, and no
 /// generator body opens an executor or pauses (a wait across a suspended
 /// frame); consuming a generator inside a task is fine.
@@ -589,7 +596,9 @@ fn generators_and_tasks(module: &Module, defs: &[&FuncDef], types: &Types) -> Re
 /// task function, and every def it may reach (by name, `P(...)`'s
 /// `__init__`, or a method `x.m()` names), may not read a module variable
 /// that holds an `Iterator`, nor, once the program makes a closure that
-/// captures one, a function value (`carrying`).
+/// captures one, a function value (`carrying`). One reachability over the
+/// call graph serves every route to a module variable: a call through a
+/// function value reaches every def, so the rule stays simple and sound.
 fn task_reads_globals(task: &str, defs: &[&FuncDef], types: &Types, carrying: bool) -> Result<()> {
     let by_name: std::collections::HashMap<&str, &FuncDef> =
         defs.iter().map(|f| (f.name.name.as_str(), *f)).collect();
@@ -621,6 +630,18 @@ fn task_reads_globals(task: &str, defs: &[&FuncDef], types: &Types, carrying: bo
                 );
                 return Err(error(span, msg));
             }
+        }
+        // A call through a function value may reach any def.
+        let indirect = scope::exprs(&f.body).into_iter().any(|e| match &e.kind {
+            ExprKind::Call { func, .. } => {
+                let named =
+                    matches!(&func.kind, ExprKind::Name(n) if by_name.contains_key(n.as_str()));
+                !named && matches!(types.at(func.span), Some(Type::Func(..)))
+            }
+            _ => false,
+        });
+        if indirect {
+            todo.extend(by_name.keys().map(|k| k.to_string()));
         }
         let called = scope::method_calls(f);
         let methods = by_name

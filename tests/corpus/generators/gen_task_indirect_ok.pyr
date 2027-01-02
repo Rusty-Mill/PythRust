@@ -1,0 +1,27 @@
+import concurrent.futures
+from collections.abc import Callable, Iterator
+
+
+def nums() -> Iterator[int]:
+    yield 1
+    yield 2
+
+
+scale = 3
+
+
+def plain() -> int:
+    return scale * 2
+
+
+def task(f: Callable[[], int]) -> int:
+    return f()
+
+
+def main() -> int:
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        r = ex.submit(task, plain)
+        return r.result() + sum(nums())
+
+
+print(main())

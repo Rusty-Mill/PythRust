@@ -980,6 +980,7 @@ const NATIVE_GAPS: &[(&str, &str)] = &[
     ("gen_return_in_handler", GENERATOR_GAP),
     ("gen_sum_float_stream", GENERATOR_GAP),
     ("gen_task_generic_closure_ok", GENERATOR_GAP),
+    ("gen_task_indirect_ok", GENERATOR_GAP),
     ("fstring_repr_record", "`!r` of this type in an f-string"),
     (
         "exception_list_cycle",
