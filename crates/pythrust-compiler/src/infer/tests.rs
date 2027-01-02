@@ -3170,6 +3170,20 @@ mod generators {
     }
 
     #[test]
+    fn a_def_shadowing_a_consuming_builtin_does_not_step_the_generator() {
+        let gen = format!(
+            "{IMPORT}temper def gen() -> Iterator[int] raises ValueError:\n    yield 1\n    raise ValueError('x')\n"
+        );
+        let shadow = "temper def sum(it: Iterator[int]) -> int:\n    return 0\n";
+        let top = "temper def top() -> int:\n    return sum(gen())\n";
+        checked(&format!("{IMPORT}{shadow}{}{top}", &gen[IMPORT.len()..]))
+            .expect("the def never advances the generator");
+        // The builtin does, so the same caller must declare it.
+        let message = checked(&format!("{gen}{top}")).unwrap_err();
+        assert!(message.contains("ValueError"), "{message}");
+    }
+
+    #[test]
     fn an_iterator_is_not_a_value_to_print_compare_test_or_search() {
         let base = format!("{IMPORT}def g() -> Iterator[int]:\n    yield 1\n");
         for (use_it, want) in [

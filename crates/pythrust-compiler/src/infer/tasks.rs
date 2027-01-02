@@ -548,8 +548,48 @@ fn generators_and_tasks(module: &Module, defs: &[&FuncDef], types: &Types) -> Re
                        capture; make and consume it inside the task";
             return Err(error(e.span, msg.to_string()));
         }
+        // A result that is a function value carries what it captured out.
+        let returns_value = has_func(&sig.ret);
+        let task = defs.iter().find(|f| f.name.name == name);
+        let captured = task.filter(|_| returns_value).and_then(|f| {
+            let closures = scope::exprs(&f.body).into_iter().filter(|c| is_closure(c));
+            closures.flat_map(closure_captures).find(|c| {
+                let ty = types.at(c.span);
+                ty.is_some_and(|t| has_iterator(t, types, &mut Vec::new()))
+            })
+        });
+        if let Some(c) = captured {
+            let msg = "a generator's `Iterator` cannot be a task's argument, result or \
+                       capture: the result function value captures one; consume it inside \
+                       the task";
+            return Err(error(c.span, msg.to_string()));
+        }
     }
     Ok(())
+}
+
+/// Whether `e` makes a closure value, `<closure>(def, captures...)` (D205).
+fn is_closure(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Call { func, .. } if matches!(&func.kind, ExprKind::Name(n) if n == CLOSURE))
+}
+
+/// The expressions a closure call `<closure>(def, captures...)` captures.
+fn closure_captures(e: &Expr) -> Vec<&Expr> {
+    match &e.kind {
+        ExprKind::Call { args, .. } => args.iter().skip(1).map(|a| &a.value).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Whether `t` is, or holds, a function value.
+fn has_func(t: &Type) -> bool {
+    match t {
+        Type::Func(..) => true,
+        Type::List(t) | Type::Set(t) | Type::Optional(t) | Type::Future(t) => has_func(t),
+        Type::Dict(k, v) => has_func(k) || has_func(v),
+        Type::Tuple(ts) => ts.iter().any(has_func),
+        _ => false,
+    }
 }
 
 /// Whether `t` is, or holds, a generator's `Iterator`, through a record's

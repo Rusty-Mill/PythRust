@@ -735,7 +735,14 @@ impl<'a> Cx<'_, 'a> {
                 if python {
                     out.add(ExcKind::Python, e.span);
                 }
-                if matches!(&func.kind, ExprKind::Name(n) if builtins::reads_results(n)) {
+                // A `def` that has surely run shadows the builtin and steps no
+                // generator; a later one may not have run, so it still counts.
+                let consumer = |n: &String| {
+                    builtins::reads_results(n)
+                        && !(self.a.defs.contains_key(n.as_str())
+                            && self.a.early.contains(n.as_str()))
+                };
+                if matches!(&func.kind, ExprKind::Name(n) if consumer(n)) {
                     args.iter().for_each(|a| self.read(&a.value, out));
                 }
                 // A call through a function value may raise anything (D191).
