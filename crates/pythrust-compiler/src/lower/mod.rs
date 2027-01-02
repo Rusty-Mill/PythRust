@@ -141,6 +141,15 @@ pub fn lower_every(module: &Module, types: &Types) -> Result<Program> {
 }
 
 fn lower_reaching(module: &Module, types: &Types, reach: Reach) -> Result<Program> {
+    if reach == Reach::Called {
+        let generator = module.body.iter().find_map(|s| match &s.kind {
+            StmtKind::FuncDef(f) if f.is_generator() => Some(f),
+            _ => None,
+        });
+        if let Some(f) = generator {
+            return Err(unsupported(f.name.span, GENERATORS));
+        }
+    }
     let mut defs = HashMap::new();
     for s in &module.body {
         if let StmtKind::FuncDef(f) = &s.kind {
@@ -585,6 +594,7 @@ fn is_closed(t: &Type, subst: &Subst) -> bool {
         | Type::Optional(t)
         | Type::View(_, t)
         | Type::Future(t)
+        | Type::Iterator(t)
         | Type::Results(t) => is_closed(t, subst),
         Type::Dict(k, v) => is_closed(k, subst) && is_closed(v, subst),
         Type::Tuple(ts) => ts.iter().all(|t| is_closed(t, subst)),
@@ -657,7 +667,8 @@ fn settle(t: &Type, subst: &Subst, bound: &Subst, seqs: &mut types::SeqTypes) ->
         Type::Future(_) if seqs.futures => Ty::Future,
         Type::Future(t) => settle(t, subst, bound, seqs),
         Type::Results(_) if seqs.futures => Ty::Results,
-        Type::Results(t) => {
+        // Analysis only: `build` refuses generators before this (7-3).
+        Type::Iterator(t) | Type::Results(t) => {
             let elem = settle(t, subst, bound, seqs);
             seqs.list(elem)
         }
@@ -1230,7 +1241,10 @@ fn concrete(t: &Type, subst: &Subst, seqs: &mut types::SeqTypes, span: Span) -> 
         Type::Future(_) if seqs.futures => Ok(Ty::Future),
         Type::Future(t) => concrete(t, subst, seqs, span),
         Type::Results(_) if seqs.futures => Ok(Ty::Results),
-        Type::Results(t) => {
+        Type::Iterator(_) if seqs.futures => Err(unsupported(span, GENERATORS)),
+        // For analysis, a generator's `Iterator[T]` is the list of what it
+        // yields (`own` reads its frame as that list's owner).
+        Type::Iterator(t) | Type::Results(t) => {
             let elem = concrete(t, subst, seqs, span)?;
             Ok(seqs.list(elem))
         }
@@ -1298,6 +1312,9 @@ fn ir_view(view: crate::infer::View) -> crate::ir::View {
         crate::infer::View::Items => crate::ir::View::Items,
     }
 }
+
+/// What `build` names as its gap for a generator def or `Iterator` (7-3).
+pub(super) const GENERATORS: &str = "generators (`yield`, `Iterator[T]`)";
 
 pub(super) fn unsupported(span: Span, what: &str) -> Diagnostic {
     Diagnostic {

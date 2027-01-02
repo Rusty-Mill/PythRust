@@ -804,6 +804,7 @@ impl Checker {
             }
         }
         let elem = self.subst.fresh();
+        self.need(Need::NotIterator(iterable.clone()), span);
         let need = Need::Iter {
             iterable,
             elem: elem.clone(),
@@ -826,6 +827,7 @@ impl Checker {
         let mut items = Vec::new();
         for (iterable, _) in self.positional("zip", args, 0, usize::MAX, span)? {
             let elem = self.subst.fresh();
+            self.need(Need::NotIterator(iterable.clone()), span);
             let need = Need::Iter {
                 iterable,
                 elem: elem.clone(),

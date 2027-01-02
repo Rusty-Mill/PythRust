@@ -91,6 +91,8 @@ pub enum TokenKind {
     Lambda,
     /// `class`, only under `@dataclass(frozen=True)` (step 4, D132).
     Class,
+    /// `yield`, only as a statement in a generator def (step 7-2, D297).
+    Yield,
 
     // Arithmetic operators.
     Plus,

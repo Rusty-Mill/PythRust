@@ -13,6 +13,7 @@ use crate::text;
 mod builtins;
 #[path = "../../../pythrust-rt/src/fsum.rs"]
 mod fsum;
+mod gen;
 mod host;
 #[cfg(not(feature = "ui"))]
 use host::no_ui as ui;
@@ -347,6 +348,9 @@ impl<'m> Interp<'m, '_> {
                 let v = value.as_ref().map_or(Ok(Value::None), |e| self.eval(e))?;
                 return Ok(Flow::Return(v, stmt.span));
             }
+            StmtKind::Yield(_) | StmtKind::YieldFrom(_) => {
+                return Err(rt_err(stmt.span, "internal: a `yield` outside its generator".to_string()).into())
+            }
             StmtKind::Break => return Ok(Flow::Break(stmt.span)),
             StmtKind::Continue => return Ok(Flow::Continue(stmt.span)),
             StmtKind::Pass | StmtKind::Nonlocal(_) => {}
@@ -573,6 +577,15 @@ impl<'m> Interp<'m, '_> {
                 then(self, st)?;
                 match v {
                     Value::Results(r) => return self.each_result(&r, target, |s| step(s, st)),
+                    Value::Gen(g) => {
+                        while let Some(v) = self.resume(&g)? {
+                            self.assign(target, v)?;
+                            if let Some(flow) = step(self, st)? {
+                                return Ok(Some(flow));
+                            }
+                        }
+                        return Ok(None);
+                    }
                     Value::File(f) => {
                         return self.each_line(&f, target, iter.span, |s| step(s, st))
                     }
@@ -698,6 +711,7 @@ impl<'m> Interp<'m, '_> {
             def,
             defaults,
             locals: locals_of(def),
+            generator: def.is_generator(),
         };
         self.store(&def.name.name, Value::Func(Rc::new(func)));
         Ok(())
@@ -1115,8 +1129,16 @@ impl<'m> Interp<'m, '_> {
         // `any` and `all` take `map`'s results until one decides.
         let decides = matches!(callee, Value::Builtin(Builtin::Any | Builtin::All));
         let reads = matches!(callee, Value::Builtin(b) if crate::infer::reads_results(b.name()));
+        if let (Value::Builtin(b @ (Builtin::Any | Builtin::All)), [Value::Gen(g)]) =
+            (&callee, values.as_slice())
+        {
+            return self.decide_gen(g, *b == Builtin::Any);
+        }
+        let builtin = matches!(callee, Value::Builtin(_) | Value::Method(_));
         for (arg, v) in args.iter().zip(values) {
             let v = match v {
+                // `list`, `sorted`, `sum` and the rest take what it yields.
+                Value::Gen(g) if builtin => self.drain_gen(&g)?,
                 // `list`, `sorted`, `set`, `sum`, `min` or `max` of `map`'s results.
                 Value::Results(r) if !decides => tasks::drain(&r)?,
                 // A text file's lines (D91).
@@ -1490,6 +1512,9 @@ impl<'m> Interp<'m, '_> {
             .into());
         }
         let vars = bind(&func, args)?;
+        if func.generator {
+            return Ok(self.start(func, vars));
+        }
         let body = &func.def.body;
         self.frames.push(Frame {
             func: Rc::clone(&func),

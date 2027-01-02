@@ -551,7 +551,9 @@ impl<'a> Cx<'_, 'a> {
                 self.target(target, &mut out);
             }
             StmtKind::AnnAssign { value, .. } => self.expr(value, &mut out),
-            StmtKind::Expr(value) => self.expr(value, &mut out),
+            StmtKind::Expr(value) | StmtKind::Yield(value) | StmtKind::YieldFrom(value) => {
+                self.expr(value, &mut out)
+            }
             // A missing item is an untracked fault, as reading it is.
             StmtKind::Del { value, index } => {
                 self.expr(value, &mut out);

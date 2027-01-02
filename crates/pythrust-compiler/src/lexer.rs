@@ -27,7 +27,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>> {
 }
 
 /// Words reserved for later phases. The lexer rejects them.
-const RESERVED: &[&str] = &["assert", "yield", "async", "await", "global", "shared"];
+const RESERVED: &[&str] = &["assert", "async", "await", "global", "shared"];
 
 /// Python string prefixes, rejected with a clear message.
 mod fstring;
@@ -602,6 +602,7 @@ fn keyword(text: &str) -> Option<TokenKind> {
         "pause" => Pause,
         "lambda" => Lambda,
         "class" => Class,
+        "yield" => Yield,
         _ => return Option::None,
     };
     Some(kind)
@@ -1021,11 +1022,11 @@ mod tests {
     #[test]
     fn keywords_and_names() {
         let src = "def return if elif else while for in break continue pass nonlocal and or not \
-                   True False None temper try except finally raise del as import from with pause class lambda";
+                   True False None temper try except finally raise del as import from with pause class lambda yield";
         let expected = vec![
             Def, Return, If, Elif, Else, While, For, In, Break, Continue, Pass, Nonlocal, And, Or,
             Not, True, False, None, Temper, Try, Except, Finally, Raise, Del, As, Import, From,
-            With, Pause, Class, Lambda,
+            With, Pause, Class, Lambda, Yield,
         ];
         assert_eq!(line(src), expected);
         assert_eq!(

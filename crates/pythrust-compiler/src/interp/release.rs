@@ -172,6 +172,7 @@ mod tests {
                 def: &def,
                 defaults: Vec::new(),
                 locals: HashSet::new(),
+                generator: false,
             });
             let shared: Rc<str> = "kept".into();
             let tail = Rc::new(RefCell::new(vec![Value::Str(Rc::clone(&shared))]));

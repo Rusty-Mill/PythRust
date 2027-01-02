@@ -276,6 +276,8 @@ pub(crate) fn own_exprs(s: &Stmt) -> Vec<&Expr> {
         }
         StmtKind::AnnAssign { value, .. }
         | StmtKind::Expr(value)
+        | StmtKind::Yield(value)
+        | StmtKind::YieldFrom(value)
         | StmtKind::Raise(value)
         | StmtKind::With { value, .. } => vec![value],
         StmtKind::Return(value) => value.iter().collect(),
@@ -552,9 +554,11 @@ fn stmt_names<'a>(stmt: &'a Stmt, out: &mut Vec<(&'a str, Span)>) {
             e(value);
             target_exprs(target).into_iter().for_each(e);
         }
-        StmtKind::AnnAssign { value, .. } | StmtKind::Expr(value) | StmtKind::Raise(value) => {
-            e(value)
-        }
+        StmtKind::AnnAssign { value, .. }
+        | StmtKind::Expr(value)
+        | StmtKind::Yield(value)
+        | StmtKind::YieldFrom(value)
+        | StmtKind::Raise(value) => e(value),
         StmtKind::Return(value) => value.iter().for_each(e),
         StmtKind::Del { value, index } => [value, index].into_iter().for_each(e),
         StmtKind::If {

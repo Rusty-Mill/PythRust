@@ -153,6 +153,9 @@ impl FnBuilder<'_, '_> {
                 self.aug_assign(target, *op, value, s.span)
             }
             StmtKind::Return(value) => self.return_stmt(value.as_ref(), s.span),
+            StmtKind::Yield(_) | StmtKind::YieldFrom(_) => {
+                Err(unsupported(s.span, super::GENERATORS))
+            }
             StmtKind::Break => self.loop_jump(s.span, |l| l.exit),
             StmtKind::Continue => self.loop_jump(s.span, |l| l.next),
             StmtKind::Pass | StmtKind::Nonlocal(_) => Ok(()),

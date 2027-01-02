@@ -66,6 +66,8 @@ impl Checker {
                 self.aug_assign(target, *op, value, stmt.span)
             }
             StmtKind::Return(value) => self.ret(value.as_ref(), stmt.span),
+            StmtKind::Yield(value) => self.yielded(value, stmt.span),
+            StmtKind::YieldFrom(value) => self.yield_from(value, stmt.span),
             StmtKind::Break | StmtKind::Continue | StmtKind::Pass | StmtKind::Nonlocal(_) => Ok(()),
             StmtKind::DelName(name) => self.variable(&name.name, name.span).map(drop),
             StmtKind::Expr(e) => self.expr(e).map(drop),
@@ -303,6 +305,30 @@ impl Checker {
         });
         self.need(need, span);
         Ok(())
+    }
+
+    /// `yield e` (D297): one element type for every `yield` of the def (D3).
+    fn yielded(&mut self, value: &Expr, span: Span) -> Result<()> {
+        let Some(elem) = self.frame.yields.clone() else {
+            return Err(error(span, "`yield` outside a generator def".to_string()));
+        };
+        let found = self.checked(value, &elem)?;
+        self.expect(span, &elem, &found, "yielded value does not match the generator")
+    }
+
+    /// `yield from it`: `for x in it: yield x` (D298).
+    fn yield_from(&mut self, value: &Expr, span: Span) -> Result<()> {
+        let Some(elem) = self.frame.yields.clone() else {
+            return Err(error(span, "`yield` outside a generator def".to_string()));
+        };
+        let iterable = self.consumed(value)?;
+        let item = self.subst.fresh();
+        let need = Need::Iter {
+            iterable,
+            elem: item.clone(),
+        };
+        self.need(need, value.span);
+        self.expect(span, &elem, &item, "yielded value does not match the generator")
     }
 
     fn ret(&mut self, value: Option<&Expr>, span: Span) -> Result<()> {

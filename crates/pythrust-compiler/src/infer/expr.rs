@@ -817,6 +817,7 @@ impl Checker {
                 Type::Dyn
             }
             "list" => return self.list_annotation(args, t.span),
+            "Iterator" => return iterator_annotation(args, t.span),
             "dict" | "set" => return self.container_annotation(name, args, t.span),
             "tuple" if args.is_empty() => {
                 let msg = "`tuple` needs its element types, as in `tuple[int, str]`";
@@ -958,4 +959,15 @@ fn display(name: &str) -> String {
         return "a lambda".to_string();
     }
     format!("`{}`", source_name(name))
+}
+
+/// `Iterator[T]` (D297): a generator def's result, with its one element type.
+fn iterator_annotation(mut args: Vec<Type>, span: Span) -> Result<Type> {
+    match (args.pop(), args.is_empty()) {
+        (Some(elem), true) => Ok(Type::Iterator(Box::new(elem))),
+        _ => {
+            let msg = "`Iterator` takes one type argument, as in `Iterator[int]`";
+            Err(error(span, msg.to_string()))
+        }
+    }
 }

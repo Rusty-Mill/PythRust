@@ -64,6 +64,8 @@ pub(super) enum Value<'m> {
     /// What `map` returned: how each task ended, in order, taken by
     /// iterating once, as Python's generator is.
     Results(Rc<RefCell<VecDeque<Outcome<'m>>>>),
+    /// What a call of a generator def returns (step 7-2, D297).
+    Gen(Rc<super::gen::Generator<'m>>),
     /// A record's class, which constructs it (D132).
     Class(&'m RecordDef),
     /// A program's own exception class (D138), which builds, raises
@@ -237,6 +239,8 @@ pub(super) struct Func<'m> {
     pub def: &'m FuncDef,
     pub defaults: Vec<Option<Value<'m>>>,
     pub locals: HashSet<&'m str>,
+    /// Whether a call makes a generator (D297): its body has a `yield`.
+    pub generator: bool,
 }
 
 /// A file (D91), the runtime's state for it. Dropping the last
@@ -321,6 +325,7 @@ impl<'m> Value<'m> {
             | Value::Executor
             | Value::Future(_)
             | Value::Results(_)
+            | Value::Gen(_)
             | Value::Class(_)
             | Value::ExcClass(_)
             | Value::Record(_)
@@ -357,7 +362,7 @@ impl<'m> Value<'m> {
             Value::PyObj(_) => "object",
             Value::Executor => "ThreadPoolExecutor",
             Value::Future(_) => "Future",
-            Value::Results(_) => "generator",
+            Value::Results(_) | Value::Gen(_) => "generator",
             // Inference checks every use of these, so no message names one.
             Value::Class(_) | Value::ExcClass(_) => "type",
             Value::Record(_) => "object",
@@ -603,6 +608,7 @@ fn eq_at<'m>(a: &Value<'m>, b: &Value<'m>, depth: usize, span: Span) -> Result<b
         (Value::PyObj(x), Value::PyObj(y)) => Rc::ptr_eq(x, y),
         (Value::Future(x), Value::Future(y)) => Rc::ptr_eq(x, y),
         (Value::Results(x), Value::Results(y)) => Rc::ptr_eq(x, y),
+        (Value::Gen(x), Value::Gen(y)) => Rc::ptr_eq(x, y),
         (Value::Record(x), Value::Record(y)) if Rc::ptr_eq(x, y) => true,
         // A plain object is equal only to itself (D147).
         (Value::Record(x), _) if x.def.kind == RecordKind::Plain => false,
@@ -889,7 +895,7 @@ fn write_repr<'m>(
         Value::Match(m) => m.repr(str_repr),
         Value::PyObj(o) => o.show(true, span)?,
         // Never shown: inference refuses passing one to `print` or `str`.
-        Value::Executor | Value::Future(_) | Value::Results(_) => {
+        Value::Executor | Value::Future(_) | Value::Results(_) | Value::Gen(_) => {
             format!("<{}>", v.type_name())
         }
         Value::Range(r) if r.step == 1 => format!("range({}, {})", r.start, r.stop),

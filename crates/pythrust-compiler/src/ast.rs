@@ -78,6 +78,55 @@ impl Module {
     }
 }
 
+impl FuncDef {
+    /// Whether the def is a generator def (D297): a `yield` in its own body.
+    pub fn is_generator(&self) -> bool {
+        !yields(&self.body).is_empty()
+    }
+}
+
+/// Every `yield` and `yield from` statement of `block`, in source order,
+/// as its span: those inside nested blocks count, a nested `def`'s do not.
+pub fn yields(block: &[Stmt]) -> Vec<Span> {
+    let mut out = Vec::new();
+    for s in block {
+        match &s.kind {
+            StmtKind::Yield(_) | StmtKind::YieldFrom(_) => out.push(s.span),
+            _ => children(s).for_each(|b| out.extend(yields(b))),
+        }
+    }
+    out
+}
+
+/// The blocks directly inside `s`.
+pub(crate) fn children(s: &Stmt) -> std::vec::IntoIter<&[Stmt]> {
+    let blocks: Vec<&[Stmt]> = match &s.kind {
+        StmtKind::If {
+            branch,
+            elifs,
+            orelse,
+        } => std::iter::once(&branch.body)
+            .chain(elifs.iter().map(|b| &b.body))
+            .chain([orelse])
+            .map(Vec::as_slice)
+            .collect(),
+        StmtKind::While { branch, orelse } => vec![&branch.body, orelse],
+        StmtKind::For { body, orelse, .. } => vec![body, orelse],
+        StmtKind::Try {
+            body,
+            handlers,
+            finally,
+        } => std::iter::once(body)
+            .chain(handlers.iter().map(|h| &h.body))
+            .chain(finally)
+            .map(Vec::as_slice)
+            .collect(),
+        StmtKind::With { body, .. } => vec![body],
+        _ => Vec::new(),
+    };
+    blocks.into_iter()
+}
+
 /// The suffix of a cached function's hidden body (D269): the apostrophe
 /// no source can spell, so no method or name is taken for one.
 const CACHE_BODY: &str = ".body'";
@@ -229,6 +278,11 @@ pub enum StmtKind {
         body: Block,
         orelse: Block,
     },
+    /// `'yield' expr_list` in a generator def (step 7-2, D297): a
+    /// statement only, never an expression.
+    Yield(Expr),
+    /// `'yield' 'from' expr` as a statement (D298): `for x in it: yield x`.
+    YieldFrom(Expr),
     /// `'raise' expr`
     Raise(Expr),
     /// `'del' expr '[' expr ']'`: removes a list's item or a dict's key.
